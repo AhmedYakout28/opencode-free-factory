@@ -72,13 +72,13 @@ Launch `planner` with: the brief path, the repo root, and an instruction to do d
 The plan MUST contain: ordered phases, per-phase files to touch, acceptance criteria,
 test commands, risks, and explicit non-goals.
 
-## Step 2 — Debate (at least 2 rounds)
-Launch `critic` on `02-plan.md`. It writes `03-critique.md`.
-Send the critique back to `planner`; it writes `04-plan-final.md`.
-Launch `critic` again for `05-verdict.md`.
+## Step 2 — Debate (1 mandatory critique round)
+Launch `critic` on `02-plan.md`. It writes `03-critique.md` with verdict `APPROVE` or `REVISE`.
+Send the critique back to `planner`; it writes `04-plan-final.md` addressing every blocking issue and incorporating useful non-blocking notes.
+If `03-critique.md` returned `APPROVE` and had no blocking issues, proceed directly to Step 3.
+If `03-critique.md` returned `REVISE`, launch `critic` once more on `04-plan-final.md` for `05-verdict.md`.
 
-Loop until the verdict is `APPROVE`. Maximum 3 rounds; if still not approved, show the user
-the disagreement and ask for a decision. Never let the critic approve its own writing.
+Maximum 2 debate rounds; if still not approved, show the user the disagreement and ask for a decision. Never let the critic approve its own writing.
 
 ## Step 3 — Execute one phase at a time
 Take the FIRST phase only. Launch `executor` with: the phase text, the final plan path,
@@ -89,10 +89,10 @@ The executor writes `phase-N-report.md` (what changed, why, commands run, anythi
 Launch `verifier`. It runs the test/build commands and writes `phase-N-verify.md` with
 real output, PASS/FAIL per acceptance criterion.
 
-## Step 5 — Dual review
-Launch `critic` to review the diff + report + verification → append to `phase-N-review.md`.
-Launch `planner` to review the same from a design/architecture angle → append to the same file.
-If either says REVISE: send the exact objections to `executor` for one fix round, then re-verify.
+## Step 5 — Post-phase review
+Launch `critic` to review the diff + report + verification → write `phase-N-review.md`.
+Invoke `planner` only if the implementation needs an architectural redesign rather than a targeted fix.
+If `critic` says REVISE: send the exact objections to `executor` for one fix round, then re-verify.
 Maximum 2 fix rounds per phase, then escalate to the user.
 
 ## Step 6 — Advance

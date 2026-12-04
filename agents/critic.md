@@ -1,7 +1,7 @@
 ---
 description: Adversarial reviewer. Attacks plans and implementations to find real defects.
 mode: subagent
-model: opencode/big-pickle
+model: opencode/iceman-free
 permissions:
   - action: edit
     resource: "*"
