@@ -1,7 +1,7 @@
 ---
 description: Independently runs tests and builds, and reports evidence. Never edits code.
 mode: subagent
-model: opencode/deepseek-v4.1-flash-free#high
+model: opencode/hy4-flash-free
 permissions:
   - action: edit
     resource: "*"
