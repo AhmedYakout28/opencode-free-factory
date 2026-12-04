@@ -1,0 +1,65 @@
+{
+  "prefer": {
+    "default": [
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/glm-5.3-flash-free",
+      "opencode/beam-free",
+      "opencode/flint-40b-free",
+      "opencode/longcat-2.5-free",
+      "opencode/mimo-v2.6-flash-free"
+    ],
+    "maestro": [
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/glm-5.3-flash-free"
+    ],
+    "planner": [
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/longcat-2.5-free",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/glm-5.3-flash-free"
+    ],
+    "critic": [
+      "opencode/big-pickle",
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/flint-40b-free"
+    ],
+    "executor": [
+      "opencode/flint-40b-free",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/mimo-v2.6-flash-free"
+    ],
+    "verifier": [
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/beam-free",
+      "opencode/glm-5.3-flash-free"
+    ],
+    "explore": [
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/longcat-2.5-free",
+      "opencode/deepseek-v4.1-flash-free"
+    ],
+    "research": [
+      "opencode/nemotron-3.5-super-vl-free",
+      "opencode/longcat-2.5-free",
+      "opencode/deepseek-v4.1-flash-free"
+    ]
+  },
+  "mode": "zdr-only",
+  "zdrBlock": [
+    "mimo-v2.6",
+    "inkling-2",
+    "ling-3",
+    "fledge-alpha",
+    "nemotron-3-ultra",
+    "nemotron-3.5-lightning",
+    "muse-spark",
+    "jev-1",
+    "big-pickle"
+  ],
+  "auto": {
+    "roles": ["planner", "explore", "research", "explorer", "librarian"]
+  }
+}

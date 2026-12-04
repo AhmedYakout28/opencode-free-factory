@@ -1,0 +1,10 @@
+node_modules/
+package-lock.json
+bun.lock
+service.json
+*.log
+*.state.json
+.env
+.env.*
+!.env.example
+.opencode/work/
