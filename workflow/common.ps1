@@ -1,0 +1,591 @@
+# Shared helpers for OpenCode Free Factory v2 (Windows PowerShell 5.1 compatible, ASCII-only)
+
+function Initialize-OpenCodeEnv {
+    if (-not $env:HOME -or [string]::IsNullOrWhiteSpace($env:HOME)) {
+        $env:HOME = $env:USERPROFILE
+    }
+}
+
+function Get-Utf8NoBomEncoding {
+    return (New-Object System.Text.UTF8Encoding($false))
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Content
+    )
+    $parent = Split-Path -Parent $Path
+    if ($parent -and -not (Test-Path $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Content, (Get-Utf8NoBomEncoding))
+}
+
+function Resolve-OpenCodeCli {
+    $candidates = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($cmdName in @('opencode-cli.exe', 'opencode', 'opencode.exe')) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+
+    $desktopRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
+    if (Test-Path $desktopRoot) {
+        $found = Get-ChildItem -Path $desktopRoot -Filter 'opencode-cli.exe' -Recurse -File -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending
+        foreach ($f in $found) {
+            $candidates.Add($f.FullName)
+        }
+    }
+
+    $localBin = Join-Path $env:LOCALAPPDATA 'OpenCode\opencode-cli.exe'
+    if (Test-Path $localBin) {
+        $candidates.Add($localBin)
+    }
+
+    foreach ($c in $candidates) {
+        if (Test-Path $c) {
+            return $c
+        }
+    }
+
+    throw "OpenCode CLI not found. Checked PATH, '$desktopRoot', and '$localBin'."
+}
+
+function Invoke-OpenCodeCaptured {
+    param(
+        [Parameter(Mandatory = $true)][string]$CliPath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [string]$WorkingDirectory = (Get-Location).Path,
+        [int]$TimeoutSeconds = 45
+    )
+
+    Initialize-OpenCodeEnv
+    $uid = [guid]::NewGuid().ToString('N')
+    $inFile = Join-Path $env:TEMP "ocf_in_$uid.txt"
+    $outFile = Join-Path $env:TEMP "ocf_out_$uid.txt"
+    $errFile = Join-Path $env:TEMP "ocf_err_$uid.txt"
+
+    try {
+        Write-Utf8NoBom -Path $inFile -Content ''
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $proc = Start-Process -FilePath $CliPath `
+            -ArgumentList $Arguments `
+            -WorkingDirectory $WorkingDirectory `
+            -RedirectStandardInput $inFile `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile `
+            -NoNewWindow `
+            -PassThru
+
+        # Force .NET Process to retain native handle in PS 5.1 so WaitForExit/ExitCode work reliably
+        $procHandle = $proc.Handle
+        $finished = $proc.WaitForExit($TimeoutSeconds * 1000)
+        $sw.Stop()
+
+        if (-not $finished) {
+            try {
+                & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+            } catch {
+                try { $proc.Kill() } catch {}
+            }
+            return [pscustomobject]@{
+                TimedOut   = $true
+                ExitCode   = 124
+                ElapsedMs  = $sw.ElapsedMilliseconds
+                StdOut     = if (Test-Path $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                StdErr     = if (Test-Path $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+            }
+        }
+
+        $proc.WaitForExit()
+        $stdout = if (Test-Path $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+        $stderr = if (Test-Path $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+
+        return [pscustomobject]@{
+            TimedOut  = $false
+            ExitCode  = $proc.ExitCode
+            ElapsedMs = $sw.ElapsedMilliseconds
+            StdOut    = $stdout
+            StdErr    = $stderr
+        }
+    } finally {
+        Remove-Item $inFile, $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Strip-JsoncComments {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text
+    )
+
+    $sb = New-Object System.Text.StringBuilder($Text.Length)
+    $len = $Text.Length
+    $i = 0
+    $inString = $false
+    $escaped = $false
+    $inLineComment = $false
+    $inBlockComment = $false
+
+    while ($i -lt $len) {
+        $ch = $Text[$i]
+        $next = if ($i + 1 -lt $len) { $Text[$i + 1] } else { [char]0 }
+
+        if ($inLineComment) {
+            if ($ch -eq "`r" -or $ch -eq "`n") {
+                $inLineComment = $false
+                [void]$sb.Append($ch)
+            }
+            $i++
+            continue
+        }
+
+        if ($inBlockComment) {
+            if ($ch -eq '*' -and $next -eq '/') {
+                $inBlockComment = $false
+                $i += 2
+                continue
+            }
+            if ($ch -eq "`r" -or $ch -eq "`n") {
+                [void]$sb.Append($ch)
+            }
+            $i++
+            continue
+        }
+
+        if ($inString) {
+            [void]$sb.Append($ch)
+            if ($escaped) {
+                $escaped = $false
+            } elseif ($ch -eq '\') {
+                $escaped = $true
+            } elseif ($ch -eq '"') {
+                $inString = $false
+            }
+            $i++
+            continue
+        }
+
+        if ($ch -eq '"') {
+            $inString = $true
+            [void]$sb.Append($ch)
+            $i++
+            continue
+        }
+
+        if ($ch -eq '/' -and $next -eq '/') {
+            $inLineComment = $true
+            $i += 2
+            continue
+        }
+
+        if ($ch -eq '/' -and $next -eq '*') {
+            $inBlockComment = $true
+            $i += 2
+            continue
+        }
+
+        [void]$sb.Append($ch)
+        $i++
+    }
+
+    return $sb.ToString()
+}
+
+function Read-JsonFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) {
+        throw "JSON file not found: $Path"
+    }
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    return ($raw | ConvertFrom-Json)
+}
+
+function Read-JsoncFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) {
+        throw "JSONC file not found: $Path"
+    }
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $stripped = Strip-JsoncComments -Text $raw
+    return ($stripped | ConvertFrom-Json)
+}
+
+function Split-ModelRef {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModelRef
+    )
+    $trimmed = $ModelRef.Trim()
+    $slashIdx = $trimmed.IndexOf('/')
+    if ($slashIdx -lt 1 -or $slashIdx -ge ($trimmed.Length - 1)) {
+        throw "Invalid model reference '$ModelRef' (expected provider/model[#variant])."
+    }
+
+    $provider = $trimmed.Substring(0, $slashIdx)
+    $rest = $trimmed.Substring($slashIdx + 1)
+    $hashIdx = $rest.IndexOf('#')
+
+    if ($hashIdx -ge 0) {
+        $modelId = $rest.Substring(0, $hashIdx)
+        $variant = $rest.Substring($hashIdx + 1)
+    } else {
+        $modelId = $rest
+        $variant = $null
+    }
+
+    if ([string]::IsNullOrWhiteSpace($modelId)) {
+        throw "Invalid model reference '$ModelRef' (empty model id)."
+    }
+
+    return [pscustomobject]@{
+        Raw      = $trimmed
+        BaseId   = "$provider/$modelId"
+        Provider = $provider
+        ModelId  = $modelId
+        Variant  = if ([string]::IsNullOrWhiteSpace($variant)) { $null } else { $variant }
+    }
+}
+
+function Get-Allowlist {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot
+    )
+    $allowlistPath = Join-Path $ConfigRoot 'workflow\allowlist.json'
+    return (Read-JsonFile -Path $allowlistPath)
+}
+
+function Test-AllowedModelRef {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModelRef,
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName
+    )
+
+    try {
+        $parts = Split-ModelRef -ModelRef $ModelRef
+    } catch {
+        return [pscustomobject]@{ Valid = $false; Reason = $_.Exception.Message; Parts = $null }
+    }
+
+    if ($parts.Variant) {
+        $allowedVars = @($Allowlist.allowed_variants)
+        if ($allowedVars -notcontains $parts.Variant) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Variant '#$($parts.Variant)' is not in allowlist.allowed_variants."; Parts = $parts }
+        }
+    }
+
+    foreach ($prefix in @($Allowlist.forbidden_runtime_prefixes)) {
+        if ($parts.BaseId.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' uses forbidden prefix '$prefix'."; Parts = $parts }
+        }
+    }
+
+    $excludedProp = $Allowlist.excluded_broken_models.PSObject.Properties[$parts.BaseId]
+    if ($excludedProp) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is excluded: $($excludedProp.Value)"; Parts = $parts }
+    }
+
+    if ($parts.Provider -eq 'openrouter' -and ($parts.BaseId -notmatch ':free$')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "OpenRouter model '$($parts.BaseId)' does not end with ':free'."; Parts = $parts }
+    }
+
+    $modelEntry = $Allowlist.models.PSObject.Properties[$parts.BaseId]
+    if (-not $modelEntry) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is not in workflow/allowlist.json."; Parts = $parts }
+    }
+
+    $presetProp = $Allowlist.presets.PSObject.Properties[$PresetName]
+    if (-not $presetProp) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' is not defined in allowlist.json."; Parts = $parts }
+    }
+    $presetObj = $presetProp.Value
+
+    if ($presetObj.requires_env) {
+        $envVal = [Environment]::GetEnvironmentVariable($presetObj.requires_env)
+        if ($envVal -ne 'true') {
+            return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' requires `$env:$($presetObj.requires_env)='true'."; Parts = $parts }
+        }
+    }
+
+    $costClass = $modelEntry.Value.cost_class
+    if (@($presetObj.allowed_cost_classes) -notcontains $costClass) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' has cost_class '$costClass', which is disallowed by preset '$PresetName'."; Parts = $parts }
+    }
+
+    return [pscustomobject]@{
+        Valid     = $true
+        Reason    = 'OK'
+        Parts     = $parts
+        CostClass = $costClass
+        Tier      = [int]$modelEntry.Value.tier
+    }
+}
+
+function Get-AgentFrontmatterModel {
+    param(
+        [Parameter(Mandatory = $true)][string]$AgentFilePath
+    )
+    if (-not (Test-Path $AgentFilePath)) {
+        throw "Agent markdown not found: $AgentFilePath"
+    }
+    $text = [System.IO.File]::ReadAllText($AgentFilePath, [System.Text.Encoding]::UTF8)
+    $m = [regex]::Match($text, '\A---\r?\n([\s\S]*?)\r?\n---')
+    if (-not $m.Success) {
+        throw "Missing YAML frontmatter in $AgentFilePath"
+    }
+    $fm = $m.Groups[1].Value
+    $lineMatch = [regex]::Match($fm, '(?m)^model:\s*(.+?)\s*$')
+    if (-not $lineMatch.Success) {
+        throw "Missing 'model:' field in frontmatter of $AgentFilePath"
+    }
+    return $lineMatch.Groups[1].Value.Trim().Trim('"', "'")
+}
+
+function Set-AgentFrontmatterModel {
+    param(
+        [Parameter(Mandatory = $true)][string]$AgentFilePath,
+        [Parameter(Mandatory = $true)][string]$NewModel
+    )
+    if (-not (Test-Path $AgentFilePath)) {
+        throw "Agent markdown not found: $AgentFilePath"
+    }
+    $text = [System.IO.File]::ReadAllText($AgentFilePath, [System.Text.Encoding]::UTF8)
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $m = [regex]::Match($text, '\A(---\r?\n)([\s\S]*?)(\r?\n---)')
+    if (-not $m.Success) {
+        throw "Missing YAML frontmatter in $AgentFilePath"
+    }
+    $fm = $m.Groups[2].Value
+    if (-not [regex]::IsMatch($fm, '(?m)^model:\s*.+$')) {
+        throw "Missing 'model:' field in frontmatter of $AgentFilePath"
+    }
+    $updatedFm = [regex]::Replace($fm, '(?m)^model:\s*.+$', ("model: $NewModel"), 1)
+    $updatedText = $m.Groups[1].Value + $updatedFm + $m.Groups[3].Value + $text.Substring($m.Length)
+    $updatedText = $updatedText -replace "`r`n", "`n"
+    if ($newline -eq "`r`n") {
+        $updatedText = $updatedText -replace "`n", "`r`n"
+    }
+    Write-Utf8NoBom -Path $AgentFilePath -Content $updatedText
+}
+
+function Get-PrimaryAgentModels {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot
+    )
+    $map = [ordered]@{}
+    foreach ($agentName in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+        $path = Join-Path $ConfigRoot "agents\$agentName.md"
+        $map[$agentName] = Get-AgentFrontmatterModel -AgentFilePath $path
+    }
+    return $map
+}
+
+function Build-ChainForPool {
+    param(
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName,
+        [Parameter(Mandatory = $true)][string]$ExcludeBaseId,
+        [hashtable]$TierQuotas = @{ '1' = 4; '2' = 2; '3' = 2; '4' = 0 },
+        [int]$MaxLength = 8
+    )
+
+    $presetObj = $Allowlist.presets.PSObject.Properties[$PresetName].Value
+    $allowedClasses = @($presetObj.allowed_cost_classes)
+    $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
+
+    foreach ($prop in $Allowlist.models.PSObject.Properties) {
+        $baseId = $prop.Name
+        $meta = $prop.Value
+        if ($baseId -eq $ExcludeBaseId) { continue }
+        if ($allowedClasses -notcontains $meta.cost_class) { continue }
+        $t = [int]$meta.tier
+        if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
+        $byTier[$t] += $baseId
+    }
+
+    $selected = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+
+    foreach ($tierNum in @(1, 2, 4, 3)) {
+        $quota = if ($TierQuotas.ContainsKey("$tierNum")) { [int]$TierQuotas["$tierNum"] } else { 0 }
+        if ($quota -le 0) { continue }
+        $taken = 0
+        foreach ($candidate in $byTier[$tierNum]) {
+            if ($taken -ge $quota -or $selected.Count -ge $MaxLength) { break }
+            if ($seen.Add($candidate)) {
+                $selected.Add($candidate)
+                $taken++
+            }
+        }
+    }
+
+    foreach ($tierNum in @(1, 2, 4, 3)) {
+        if ($selected.Count -ge $MaxLength) { break }
+        foreach ($candidate in $byTier[$tierNum]) {
+            if ($selected.Count -ge $MaxLength) { break }
+            if ($seen.Add($candidate)) {
+                $selected.Add($candidate)
+            }
+        }
+    }
+
+    return @($selected)
+}
+
+function New-PresetFallbackConfig {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot,
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName
+    )
+
+    $presetProp = $Allowlist.presets.PSObject.Properties[$PresetName]
+    if (-not $presetProp) {
+        throw "Unknown preset '$PresetName'."
+    }
+    $presetObj = $presetProp.Value
+
+    if ($presetObj.requires_env) {
+        $envVal = [Environment]::GetEnvironmentVariable($presetObj.requires_env)
+        if ($envVal -ne 'true') {
+            throw "Preset '$PresetName' blocked: set `$env:$($presetObj.requires_env) = 'true' to confirm zero-billing Google project."
+        }
+    }
+
+    $opencodeCfg = Read-JsonFile -Path (Join-Path $ConfigRoot 'opencode.json')
+    $defaultCheck = Test-AllowedModelRef -ModelRef $opencodeCfg.model -Allowlist $Allowlist -PresetName $PresetName
+    if (-not $defaultCheck.Valid) {
+        throw "Default model '$($opencodeCfg.model)' in opencode.json violates preset '$PresetName': $($defaultCheck.Reason)"
+    }
+    if ($opencodeCfg.small_model) {
+        $smallCheck = Test-AllowedModelRef -ModelRef $opencodeCfg.small_model -Allowlist $Allowlist -PresetName $PresetName
+        if (-not $smallCheck.Valid) {
+            throw "small_model '$($opencodeCfg.small_model)' in opencode.json violates preset '$PresetName': $($smallCheck.Reason)"
+        }
+    }
+
+    $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+    foreach ($agentName in $primaries.Keys) {
+        $check = Test-AllowedModelRef -ModelRef $primaries[$agentName] -Allowlist $Allowlist -PresetName $PresetName
+        if (-not $check.Valid) {
+            throw "Agent '$agentName' primary model '$($primaries[$agentName])' violates preset '$PresetName': $($check.Reason)"
+        }
+    }
+
+    switch ($PresetName) {
+        'free-plus-copilot' {
+            $globalQuotas = @{ '1' = 6; '2' = 2; '3' = 2; '4' = 0 }
+            $agentQuotas = @{ '1' = 4; '2' = 2; '3' = 2; '4' = 0 }
+        }
+        'strict-free-no-copilot' {
+            $globalQuotas = @{ '1' = 6; '2' = 4; '3' = 0; '4' = 0 }
+            $agentQuotas = @{ '1' = 6; '2' = 2; '3' = 0; '4' = 0 }
+        }
+        'free-plus-copilot-and-google' {
+            $globalQuotas = @{ '1' = 5; '2' = 2; '4' = 2; '3' = 1 }
+            $agentQuotas = @{ '1' = 3; '2' = 2; '4' = 2; '3' = 1 }
+        }
+        default {
+            throw "Unsupported preset '$PresetName'."
+        }
+    }
+
+    $defaultBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
+    $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength 10
+
+    $agentsSection = [ordered]@{}
+    foreach ($agentName in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+        $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
+        $agentsSection[$agentName] = [ordered]@{
+            fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength 8)
+        }
+    }
+    $agentsSection['build'] = [ordered]@{
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength 8)
+    }
+    $plannerBase = (Split-ModelRef -ModelRef $primaries['planner']).BaseId
+    $agentsSection['plan'] = [ordered]@{
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $plannerBase -TierQuotas $agentQuotas -MaxLength 8)
+    }
+
+    $maxLen = $globalChain.Count
+    foreach ($k in $agentsSection.Keys) {
+        if ($agentsSection[$k].fallback_models.Count -gt $maxLen) {
+            $maxLen = $agentsSection[$k].fallback_models.Count
+        }
+    }
+
+    $obj = [ordered]@{
+        enabled                = $true
+        active_preset          = $PresetName
+        cooldown_seconds       = 180
+        timeout_seconds        = 45
+        max_fallback_attempts  = [Math]::Max(10, $maxLen)
+        notify_on_fallback     = $true
+        retryable_status_codes = @(408, 429, 500, 502, 503, 504, 529)
+        retryable_error_patterns = @(
+            'rate_limit',
+            'rate limit',
+            'too many requests',
+            'quota',
+            'free-models-per-day',
+            'overloaded',
+            'capacity',
+            'unavailable',
+            'model is unavailable',
+            'timeout',
+            'timed out',
+            'connection',
+            '503',
+            '529',
+            '429'
+        )
+        fallback_models        = @($globalChain)
+        agents                 = $agentsSection
+    }
+
+    $header = @(
+        '// Generated deterministically by workflow/common.ps1 (New-PresetFallbackConfig).',
+        "// Active preset: $PresetName",
+        '// All models validated against workflow/allowlist.json (no paid/local/broken endpoints).'
+    ) -join "`n"
+
+    $jsonBody = $obj | ConvertTo-Json -Depth 10
+    $fullContent = "$header`n$jsonBody`n"
+    $targetPath = Join-Path $ConfigRoot 'opencode-fallback.jsonc'
+    Write-Utf8NoBom -Path $targetPath -Content $fullContent
+    return $targetPath
+}
+
+function Get-LiveCatalogSnapshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$CliPath
+    )
+    $res = Invoke-OpenCodeCaptured -CliPath $CliPath -Arguments @('models', '--standalone') -TimeoutSeconds 30
+    if ($res.TimedOut -or $res.ExitCode -ne 0) {
+        throw "Failed to fetch live catalog via '$CliPath models --standalone' (exit=$($res.ExitCode), err=$($res.StdErr))."
+    }
+
+    $models = $res.StdOut -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | Sort-Object -CaseSensitive
+    $joined = ($models -join "`n")
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
+    $sha = ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($m in $models) {
+        [void]$set.Add($m)
+    }
+
+    return [pscustomobject]@{
+        Models = @($models)
+        Set    = $set
+        Count  = $models.Count
+        Sha256 = $sha
+    }
+}
