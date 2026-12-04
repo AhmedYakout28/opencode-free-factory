@@ -1,0 +1,302 @@
+{
+  "activePreset": "ultimate-free-factory",
+  "activeMode": "budget",
+  "presets": {
+    "ultimate-free-factory": {
+      "fast": {
+        "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "costRatio": 1,
+        "steps": 30,
+        "description": "FREE: Nemotron 3.5 Super VL - 120B MoE, 1M context, tools, vision"
+      },
+      "medium": {
+        "model": "openrouter/google/gemini-3.8-flash:free",
+        "costRatio": 2,
+        "steps": 60,
+        "description": "FREE: Gemini 3.8 Flash - 1M context, best free coding model"
+      },
+      "heavy": {
+        "model": "openrouter/anthropic/claude-3.5-haiku",
+        "costRatio": 5,
+        "steps": 120,
+        "description": "CHEAP PAID: Claude 3.5 Haiku - $0.25/M in, $1.25/M out, strong reasoning"
+      }
+    },
+    "openrouter-free": {
+      "fast": {
+        "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "costRatio": 1,
+        "steps": 30
+      },
+      "medium": {
+        "model": "openrouter/google/gemini-3.8-flash:free",
+        "costRatio": 2,
+        "steps": 60
+      },
+      "heavy": {
+        "model": "openrouter/qwen/qwen3-coder:free",
+        "costRatio": 3,
+        "steps": 100
+      }
+    },
+    "google-free": {
+      "fast": {
+        "model": "google/gemini-3.5-flash-lite",
+        "costRatio": 1,
+        "steps": 30
+      },
+      "medium": {
+        "model": "google/gemini-3.8-flash",
+        "costRatio": 2,
+        "steps": 60
+      },
+      "heavy": {
+        "model": "google/gemini-3.8-flash",
+        "costRatio": 2,
+        "steps": 120
+      }
+    },
+    "groq-free": {
+      "fast": {
+        "model": "groq/llama-3.3-70b",
+        "costRatio": 1,
+        "steps": 30
+      },
+      "medium": {
+        "model": "groq/qwen-3.8-27b",
+        "costRatio": 1,
+        "steps": 60
+      },
+      "heavy": {
+        "model": "groq/gpt-oss-120b",
+        "costRatio": 1,
+        "steps": 120
+      }
+    },
+    "local-unlimited": {
+      "fast": {
+        "model": "ollama/mimo-v2.6-9b",
+        "costRatio": 0,
+        "steps": 30
+      },
+      "medium": {
+        "model": "ollama/qwen3-coder-30b",
+        "costRatio": 0,
+        "steps": 80
+      },
+      "heavy": {
+        "model": "ollama/flint-40b",
+        "costRatio": 0,
+        "steps": 150
+      }
+    },
+    "cloudflare-free": {
+      "fast": {
+        "model": "cloudflare/llama-3.2-3b",
+        "costRatio": 0,
+        "steps": 30
+      },
+      "medium": {
+        "model": "cloudflare/gemma-4-26b",
+        "costRatio": 0,
+        "steps": 60
+      },
+      "heavy": {
+        "model": "cloudflare/qwen-3.8-27b",
+        "costRatio": 0,
+        "steps": 120
+      }
+    }
+  },
+  "fallback": {
+    "global": {
+      "ultimate-free-factory": [
+        "openrouter-free",
+        "google-free",
+        "groq-free",
+        "requesty-free",
+        "unorouter-free",
+        "kilo-free",
+        "nvidia-trial",
+        "cloudflare-free",
+        "github-copilot-free",
+        "local-unlimited"
+      ],
+      "openrouter-free": [
+        "google-free",
+        "groq-free",
+        "requesty-free",
+        "unorouter-free",
+        "kilo-free",
+        "local-unlimited"
+      ],
+      "google-free": [
+        "openrouter-free",
+        "groq-free",
+        "requesty-free",
+        "local-unlimited"
+      ],
+      "groq-free": [
+        "openrouter-free",
+        "google-free",
+        "local-unlimited"
+      ],
+      "requesty-free": [
+        "openrouter-free",
+        "google-free",
+        "unorouter-free",
+        "local-unlimited"
+      ],
+      "unorouter-free": [
+        "openrouter-free",
+        "requesty-free",
+        "local-unlimited"
+      ],
+      "kilo-free": [
+        "openrouter-free",
+        "google-free",
+        "local-unlimited"
+      ],
+      "nvidia-trial": [
+        "openrouter-free",
+        "google-free",
+        "local-unlimited"
+      ],
+      "cloudflare-free": [
+        "openrouter-free",
+        "google-free",
+        "groq-free",
+        "local-unlimited"
+      ],
+      "github-copilot-free": [
+        "openrouter-free",
+        "google-free",
+        "local-unlimited"
+      ],
+      "local-unlimited": []
+    }
+  },
+  "modes": {
+    "budget": {
+      "defaultTier": "fast",
+      "description": "Maximum savings - defaults to @fast, escalates only when necessary",
+      "overrideRules": [
+        "default→@fast unless edits/complex-reasoning needed",
+        "@medium ONLY: multi-file-edit/refactor/test-suite/build-fix/implement-phase",
+        "@heavy ONLY: user-requested OR ≥2 @medium failures OR arch-design/debug(≥3fail)/sec-audit",
+        "trivial (grep/read/glob/ls) → direct, spends orchestrator read-only allowance",
+        "plan:fast/cheap → @fast | plan:medium → @medium | plan:heavy → @heavy",
+        "[tier:X] tag in plan → delegate to X"
+      ]
+    },
+    "quality": {
+      "defaultTier": "medium",
+      "description": "Quality-first - liberal use of @medium/@heavy",
+      "overrideRules": [
+        "default→@medium for implementation",
+        "@heavy for architecture/debug/security/tradeoff-analysis by default",
+        "@fast for exploration/search/read-only",
+        "prefer @medium over @fast when context > 10 files"
+      ]
+    },
+    "deep": {
+      "defaultTier": "heavy",
+      "description": "Deep analysis - heavy-first for architecture/debug with long runs",
+      "overrideRules": [
+        "default→@heavy for architecture/debug/security/tradeoff-analysis",
+        "@medium for implementation and multi-file changes",
+        "allow long heavy runs before fallback; avoid premature downshift",
+        "trivial(grep/read/glob)→direct, spends orchestrator read-only allowance",
+        "if task is composite and phases are separable: prefer explore@fast then execute@heavy"
+      ]
+    },
+    "local-only": {
+      "defaultTier": "medium",
+      "description": "Local models only - zero cost, unlimited, private",
+      "overrideRules": [
+        "force preset: local-unlimited",
+        "disable all cloud fallbacks",
+        "prefer qwen3-coder-30b for coding, flint-40b for heavy tasks",
+        "use nemotron-3.5-lightning for 1M context needs"
+      ]
+    }
+  },
+  "taskPatterns": {
+    "fast": [
+      "search/grep/read", "git-info/ls", "lookup-docs/types",
+      "count/exists-check", "explore-codebase", "find-references",
+      "analyze-imports", "check-types", "web-search", "read-docs",
+      "list-files", "get-definition", "get-references", "symbol-search"
+    ],
+    "medium": [
+      "impl-feature/refactor", "write-tests/bugfix(≤2)",
+      "build-fix/create-file", "edit-logic/code-review",
+      "db-migrate/api-endpoint/config-update", "rename",
+      "write-plan", "create-spec", "implement-phase",
+      "apply-patch", "run-tests", "lint-fix", "format-code"
+    ],
+    "heavy": [
+      "arch-design/debug(≥3fail)", "sec-audit/perf-opt",
+      "migrate-strategy/rca", "tradeoff-analysis",
+      "multi-system-integration", "design-new-module",
+      "critique-plan", "adversarial-review", "verify-results",
+      "root-cause-analysis", "performance-profiling", "security-review"
+    ]
+  },
+  "rules": [
+    "[tier:X] tag in plan → delegate to X",
+    "plan:fast/cheap→@fast | plan:medium→@medium | plan:heavy→@heavy",
+    "default preference: read-only work → @fast; implementation → @medium; critique/arch → @heavy",
+    "orchestrate=self, execute=subagent (info-gathering IS execution, not orchestration)",
+    "trivial (≤1 tool call, no expected follow-up) → direct, spent from orchestrator read-only allowance",
+    "orchestrator read-only allowance (TARGET): dispatch is default; ≤2 direct read-only calls per turn; 3rd need → dispatch @fast",
+    "dispatch caps baseline: @fast=CAP:8, @medium=CAP:5, @heavy=CAP:3",
+    "before dispatching @heavy: gather context first (usually via @fast); if context sufficient, dispatch directly",
+    "if self is opus/sonnet: skip-@heavy (do locally); still prefer routing broader read-only exploration to @fast",
+    "min(cost, adequate-tier)",
+    "critic MUST use different model family than planner/executor for genuine disagreement",
+    "verifier runs tests and returns ONLY evidence (pass/fail, logs, coverage)",
+    "on rate limit/quota error: trigger provider fallback chain immediately",
+    "on model failure: cooldown 180s, try next in chain, max 10 attempts",
+    "local models (ollama/lmstudio/vllm) are ALWAYS available as final fallback - costRatio: 0"
+  ],
+  "agents": {
+    "maestro": {
+      "tier": "medium",
+      "description": "Orchestrates - delegates to subagents, needs reasoning"
+    },
+    "planner": {
+      "tier": "fast",
+      "readOnly": true,
+      "description": "Deep research + plan writing - web/search/read only"
+    },
+    "critic": {
+      "tier": "heavy",
+      "description": "Adversarial review - needs different perspective, strong reasoning"
+    },
+    "executor": {
+      "tier": "medium",
+      "description": "Implements one phase - coding specialist"
+    },
+    "verifier": {
+      "tier": "medium",
+      "description": "Runs tests, records evidence - attention to detail"
+    }
+  },
+  "enforcement": {
+    "mode": "advisory",
+    "verify": {
+      "graderTemperatureModels": ["openrouter/anthropic/claude-3.5-sonnet", "openrouter/openai/gpt-5"]
+    }
+  },
+  "costRatio": {
+    "fast": 1,
+    "medium": 3,
+    "heavy": 8
+  },
+  "tierCaps": {
+    "fast": 8,
+    "medium": 5,
+    "heavy": 3
+  }
+}
