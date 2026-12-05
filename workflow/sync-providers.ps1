@@ -68,7 +68,9 @@ function Get-BenchmarkRoleScores {
 
     if ($slug -match 'deepseek-v4') { $family = 'deepseek'; $eff = 'high'; $m = 96; $e = 92; $a = 93 }
     elseif ($slug -match 'kimi-k3') { $family = 'kimi'; $eff = 'high'; $m = 94; $e = 93; $a = 91 }
+    elseif ($slug -match 'qwen3-coder-next') { $family = 'qwen'; $eff = 'high'; $m = 86; $e = 94; $a = 86 }
     elseif ($slug -match 'qwen3-coder') { $family = 'qwen'; $eff = 'high'; $m = 85; $e = 94; $a = 86 }
+    elseif ($slug -match 'qwen3\.6-35b') { $family = 'qwen'; $eff = 'high'; $m = 88; $e = 89; $a = 88 }
     elseif ($slug -match 'qwen(3\.8|4)-max') { $family = 'qwen'; $eff = 'high'; $m = 93; $e = 91; $a = 92 }
     elseif ($slug -match 'qwen3-235b.*thinking') { $family = 'qwen'; $eff = 'medium'; $m = 91; $e = 88; $a = 92 }
     elseif ($slug -match 'qwen3\.8-flash|qwen3\.8-27b|qwen-3\.8-27b') { $family = 'qwen'; $eff = 'high'; $m = 86; $e = 89; $a = 86 }
@@ -87,6 +89,10 @@ function Get-BenchmarkRoleScores {
     elseif ($slug -match 'gemma-4-31b') { $family = 'gemma'; $eff = 'medium'; $m = 81; $e = 82; $a = 83 }
     elseif ($slug -match 'gemma-4-26b') { $family = 'gemma'; $eff = 'high'; $m = 77; $e = 80; $a = 79 }
     elseif ($slug -match 'flint') { $family = 'flint'; $eff = 'high'; $m = 83; $e = 91; $a = 81 }
+    elseif ($slug -match 'orcarouter/free') { $family = 'orcarouter'; $eff = 'high'; $m = 85; $e = 86; $a = 85 }
+    elseif ($slug -match 'ernie-5\.5') { $family = 'ernie'; $eff = 'high'; $m = 82; $e = 83; $a = 82 }
+    elseif ($slug -match 'beam-contributor') { $family = 'beam'; $eff = 'high'; $m = 84; $e = 85; $a = 84 }
+    elseif ($slug -match 'laguna-xs') { $family = 'poolside'; $eff = 'high'; $m = 80; $e = 84; $a = 80 }
     elseif ($slug -match 'kilo-auto/free|kilo-auto') { $family = 'kilo'; $eff = 'high'; $m = 84; $e = 86; $a = 84 }
     elseif ($slug -match 'step-5|mimo|llama-3\.3-70b') {
         $family = 'open-weight'; $eff = 'high'
@@ -111,6 +117,15 @@ function Get-BenchmarkRoleScores {
 $newlyAdmitted = [System.Collections.Generic.List[string]]::new()
 $newlyExcluded = [System.Collections.Generic.List[string]]::new()
 
+$probeDir = $null
+if ($ProbeLive -and -not $WhatIf) {
+    $probeDir = Join-Path $env:TEMP ("ocf-sync-probe-" + [guid]::NewGuid().ToString('N'))
+    $probeOcDir = Join-Path $probeDir '.opencode'
+    New-Item -ItemType Directory -Force -Path $probeOcDir | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $probeOcDir 'opencode-fallback.jsonc') -Content '{"enabled":false}'
+}
+
+try {
 foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     if ($nonAutoProviders -contains $prov) { continue }
     $isDevTier = ($devTierProviders -contains $prov)
@@ -164,7 +179,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
         if ($ProbeLive -and -not $WhatIf) {
             $probe = Invoke-OpenCodeCaptured -CliPath $cli `
                 -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
-                -WorkingDirectory $ConfigRoot -TimeoutSeconds 25
+                -WorkingDirectory $probeDir -TimeoutSeconds 25
             $baseOk = (-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.StdOut -match 'PONG')
             $ok = if ($isDevTier) { $baseOk } else { $baseOk -and ($probe.StdOut -match '"cost":0') }
             if ($ok) {
@@ -207,6 +222,11 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
                 $newlyAdmitted.Add($cand.BaseId)
             }
         }
+    }
+}
+} finally {
+    if ($probeDir -and (Test-Path $probeDir)) {
+        Remove-Item -Recurse -Force $probeDir -ErrorAction SilentlyContinue
     }
 }
 
