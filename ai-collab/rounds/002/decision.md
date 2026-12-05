@@ -152,3 +152,21 @@ SUMMARY: PASS=13 WARN=0 FAIL=0
 
 [PASS] All live primary, tool-call, status-only, and cross-provider smoke probes succeeded at cost=0.
 ```
+
+---
+
+## Round 002 Patch 2 — Live Multi-Provider Expansion, Benchmark Role Ranking & Efficiency Skills (`2026-12-05`)
+
+1. **Multi-Provider Live Expansion & Probe Isolation (`workflow/sync-providers.ps1`, `workflow/common.ps1`)**:
+   - Connected 10 external free providers cleanly on host (`opencode`, `openrouter`, `nvidia`, `kilo`, `cohere`, `zai`, plus `aihubmix`, `modelscope`, `groq`, `sambanova`, `mistral`); removed `cerebras` from zero-card batch wizard after discovering it requires credit card setup.
+   - Live `sync-providers.ps1 -ProbeLive` admitted **19 additional `$0/0` tool-call models** across **`nvidia`**, **`kilo`**, **`cohere`**, **`zai`**, and **`openrouter`** (totaling **31** verified `$0/0` models in `workflow/allowlist.json` and expanding `strict-free-no-copilot` to **15** interleaved global / **14** per-agent fallbacks across **6** independent zero-billing providers).
+   - Fixed Windows PS 5.1 temp-file lock race in `Invoke-OpenCodeCaptured` (`Read-SharedTempText` using `FileShare.ReadWrite`) and isolated `sync-providers.ps1 -ProbeLive` probes in a disposable `.opencode/opencode-fallback.jsonc` (`{"enabled":false}`) workspace so `opencode-runtime-fallback` cannot intercept candidate health probes.
+2. **Honest Live Probe Results on Additional Routes**:
+   - `google/gemini-3.5-flash-lite`: live-verified `PASS_PONG (3563ms)` under `free-plus-google` (kept **opt-in only** on live host via `OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`; repo default remains `strict-free-no-copilot`).
+   - `github-copilot/*`: all 4 configured models returned `provider.no-route: Model unavailable` on live probes -> kept disabled.
+   - `groq`: live free tier returned `Request too large` against OpenCode's system/tool prompt (`on_demand` TPM cap); `aihubmix`: selected `*-free` slugs returned HTTP 404.
+   - `foxswat/opencode-qwen-auth` v0.3.4: verified `package.json` targets OpenCode v1 SDK (`@opencode-ai/plugin ^1.0.150` + `"plugin"` key) -> **not** installed into OpenCode v2.4.5 `opencode.json` (documented transparently in `workflow/PROVIDERS-CATALOG.md` and `workflow/SKILLS-AND-PLUGINS-GUIDE.md`).
+   - Added 4 extra HTTP-200 verified `$0/0` gateways (`inferx`, `tokenharbor`, `orcarouter`, `unorouter`) under `.\workflow\connect-free-providers.ps1 -Group ExtraGateways`.
+3. **Benchmark-Weighted Per-Role Chains & 3 Bundled Efficiency Skills**:
+   - Added `family`, `efficiency`, and `role_scores` (`maestro`, `executor`, `auditor`) to `allowlist.json` + `Get-ModelRoleScore` / role-aware `Build-ChainForPool` in `common.ps1` + [MODEL-BENCHMARKS-GUIDE.md](../../../workflow/MODEL-BENCHMARKS-GUIDE.md).
+   - Bundled 3 OpenCode-native skills under `skills/` (`concise-output`, `systematic-debugging`, `strict-verification`) deployed to `~/.config/opencode/skills/`, plus [SKILLS-AND-PLUGINS-GUIDE.md](../../../workflow/SKILLS-AND-PLUGINS-GUIDE.md) and **14-group** regression suite (`workflow/test-deploy.ps1`).

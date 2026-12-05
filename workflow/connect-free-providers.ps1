@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Interactive batch wizard to connect all 10 recommended zero-card free OpenCode providers,
+    Interactive batch wizard to connect all 14 recommended zero-card free OpenCode providers,
     validate and import API keys safely without exposing secrets, probe models, and deploy live.
 #>
 
 param(
     [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
     [string[]]$Providers,
-    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly')]
+    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways')]
     [string]$Group = 'All',
     [switch]$ReconnectExisting,
     [switch]$StatusOnly,
@@ -139,6 +139,54 @@ $providerCatalog = @(
         KeyUrl      = 'https://console.mistral.ai/api-keys'
         SampleModel = 'mistral/ministral-14b-latest'
         Hint        = 'Sign in (Free Experiment tier, no card) -> API Keys -> Create new key.'
+    },
+    [pscustomobject]@{
+        Order       = 11
+        Id          = 'inferx'
+        Label       = 'InferX'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'INFERX_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://model.inferx.net/catalog/endpoints'
+        SampleModel = 'inferx/Qwen3-Coder-Next-FP8-no-thinking'
+        Hint        = 'Sign up on inferx.net -> Dashboard -> API Keys (11 $0/0 tool-call models).'
+    },
+    [pscustomobject]@{
+        Order       = 12
+        Id          = 'tokenharbor'
+        Label       = 'Token Harbor'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'TOKENHARBOR_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://tokenharbor.ai/'
+        SampleModel = 'tokenharbor/deepseek-v4.1-flash:free'
+        Hint        = 'Sign up -> Dashboard -> API Keys (deepseek-v4.1-flash:free, mimo-v2.6-flash:free).'
+    },
+    [pscustomobject]@{
+        Order       = 13
+        Id          = 'orcarouter'
+        Label       = 'OrcaRouter'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'ORCAROUTER_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://www.orcarouter.ai/'
+        SampleModel = 'orcarouter/free'
+        Hint        = 'Sign up (no card, Hacker free tier) -> Dashboard -> API Keys.'
+    },
+    [pscustomobject]@{
+        Order       = 14
+        Id          = 'unorouter'
+        Label       = 'UnoRouter'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'UNOROUTER_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://unorouter.com/'
+        SampleModel = 'unorouter/nemotron-3-ultra-550b-a55b:free'
+        Hint        = 'Sign up -> Dashboard -> API Keys (free rotating models).'
     }
 )
 
@@ -401,7 +449,7 @@ if ($StatusOnly) {
         Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-18} | {4}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl) -ForegroundColor $color
     }
     Write-Host ''
-    Write-Host '  Optional OAuth plugin: qwen (https://github.com/foxswat/opencode-qwen-auth, ~2,000 free req/day).' -ForegroundColor Gray
+    Write-Host '  Note: foxswat/opencode-qwen-auth v0.3.4 targets OpenCode v1 SDK (@opencode-ai/plugin ^1.0.150); not compatible with v2.4.5 plugins[].' -ForegroundColor Gray
     if ($AuditSkills) {
         Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
     }
@@ -411,6 +459,7 @@ if ($StatusOnly) {
 $selected = @($providerCatalog | Where-Object {
     if ($Group -eq 'StrictZeroOnly' -and $_.CostClass -ne 'zero_billing') { return $false }
     if ($Group -eq 'DevTiersOnly' -and $_.CostClass -ne 'dev_free_tier_only') { return $false }
+    if ($Group -eq 'ExtraGateways' -and $_.Tag -ne 'ExtraGateway') { return $false }
     if ($Providers -and $Providers.Count -gt 0) { return ($Providers -contains $_.Id) }
     return $true
 })
@@ -421,7 +470,7 @@ if ($selected.Count -eq 0) {
 }
 
 Write-Host '======================================================================' -ForegroundColor Cyan
-Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (10 FREE PROVIDERS)     ' -ForegroundColor Cyan
+Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (14 FREE PROVIDERS)     ' -ForegroundColor Cyan
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
@@ -439,7 +488,7 @@ foreach ($prov in $selected) {
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $ReconnectExisting) {
-        Write-Host ("[SKIP] {0}/10 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
+        Write-Host ("[SKIP] {0}/14 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -471,17 +520,12 @@ foreach ($prov in $selected) {
         }
         Write-Host "[PASS] Stored $($prov.Id): $($cleaned.MaskedPreview)" -ForegroundColor Green
         $storedNow.Add($prov.Id)
-        if ($AuditSkills -and -not $StatusOnly) {
-    Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
-    exit 0
-}
-
-$credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
+        $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
         continue
     }
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
-    Write-Host ("[{0}/10] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host ("[{0}/14] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
     Write-Host "  Key URL : $($prov.KeyUrl)"
     Write-Host "  Steps   : $($prov.Hint)"
     if ($prov.CostClass -eq 'dev_free_tier_only') {
