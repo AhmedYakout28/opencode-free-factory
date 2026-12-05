@@ -324,7 +324,15 @@ function Test-StoredProviderKey {
     if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
         $argsList += $ExtraArgs
     }
-    $probe = Invoke-OpenCodeCaptured -CliPath $Cli -Arguments $argsList -WorkingDirectory $ConfigRoot -TimeoutSeconds 18
+    try {
+        $probe = Invoke-OpenCodeCaptured -CliPath $Cli -Arguments $argsList -WorkingDirectory $ConfigRoot -TimeoutSeconds 18
+    } catch {
+        return [pscustomobject]@{
+            AuthFailed = $false
+            ProbeOk    = $false
+            Detail     = "Stored (probe skipped after local IO warning: $($_.Exception.Message))"
+        }
+    }
     $combined = "$($probe.StdOut)`n$($probe.StdErr)"
     if ($combined -match '(?i)(401|unauthorized|invalid[_\s-]*api[_\s-]*key|authentication\s*failed|invalid\s*token)') {
         return [pscustomobject]@{ AuthFailed = $true; ProbeOk = $false; Detail = 'Provider returned an authentication error.' }

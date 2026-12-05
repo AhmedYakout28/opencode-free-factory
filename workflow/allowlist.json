@@ -1,308 +1,484 @@
 {
-  "schema_version": 1,
-  "catalog_snapshot": {
-    "cli_version": "2.4.5",
-    "captured_at_utc": "2026-12-05T12:50:00Z",
-    "model_count": 405,
-    "sha256": "d9313a4a5e89d333a070f76ab627589161930d2e48558fcca88eed15f3f4910c"
-  },
-  "allowed_variants": [
-    "low",
-    "medium",
-    "high"
-  ],
-  "forbidden_runtime_prefixes": [
-    "ollama/",
-    "lmstudio/",
-    "vllm/",
-    "anthropic/",
-    "openai/"
-  ],
-  "excluded_broken_models": {
-    "opencode/seaglass-alpha-free": "Timed out (>15s) during live probe on 2026-12-04",
-    "opencode/tidepool-alpha-free": "HTTP 400 Model is unavailable during live probe on 2026-12-04",
-    "opencode/big-pickle": "Excluded per v1 audit privacy/ZDR contradiction",
-    "openrouter/google/gemma-4-31b-it:free": "Timed out (>25s) during live probe on 2026-12-05"
-  },
-  "presets": {
-    "strict-free-no-copilot": {
-      "description": "Default zero-billing preset: strictly $0/0 free endpoints (opencode/*-free, openrouter/*:free, and verified 0/0 synced providers). Zero github-copilot/* and zero google/* routes.",
-      "allowed_cost_classes": [
-        "zero_billing"
-      ],
-      "requires_envs": []
-    },
-    "free-plus-dev-tiers": {
-      "description": "Adds zero-card developer free-tier providers (groq, cerebras, sambanova, mistral) alongside $0/0 routes. Fail-closed behind OPENCODE_DEV_FREE_TIERS_CONFIRMED=true confirming zero-card developer accounts with no paid overage.",
-      "allowed_cost_classes": [
-        "zero_billing",
-        "dev_free_tier_only"
-      ],
-      "requires_envs": [
-        "OPENCODE_DEV_FREE_TIERS_CONFIRMED"
-      ]
-    },
-    "free-plus-copilot": {
-      "description": "Adds GitHub Copilot fallbacks limited to the account's included AI Credits allowance. NOT unconditionally zero-billing: requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming a $0.00 additional-usage budget with stop-usage behavior in GitHub Billing.",
-      "allowed_cost_classes": [
-        "zero_billing",
-        "copilot_entitlement"
-      ],
-      "requires_envs": [
-        "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED"
-      ]
-    },
-    "free-plus-google": {
-      "description": "Adds Google AI Studio models ONLY when OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirms an unbilled AI Studio project.",
-      "allowed_cost_classes": [
-        "zero_billing",
-        "google_free_tier_only"
-      ],
-      "requires_envs": [
-        "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
-      ]
-    },
-    "free-plus-copilot-and-google": {
-      "description": "Adds both Copilot (included AI Credits with $0 stop-usage budget) and Google AI Studio (unbilled project); requires both confirmation env vars.",
-      "allowed_cost_classes": [
-        "zero_billing",
-        "copilot_entitlement",
-        "google_free_tier_only"
-      ],
-      "requires_envs": [
-        "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED",
-        "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
-      ]
-    }
-  },
-  "models": {
-    "opencode/deepseek-v4.1-flash-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "deepseek",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 96,
-        "executor": 92,
-        "auditor": 93
-      },
-      "notes": "Live-verified free completion (cost=0); maestro default"
-    },
-    "opencode/nemotron-3.5-super-vl-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "nemotron",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 90,
-        "executor": 87,
-        "auditor": 89
-      },
-      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
-    },
-    "opencode/flint-40b-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "flint",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 82,
-        "executor": 94,
-        "auditor": 80
-      },
-      "notes": "Live-verified completion & read tool-call (cost=0); executor default"
-    },
-    "opencode/iceman-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "iceman",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 85,
-        "executor": 82,
-        "auditor": 92
-      },
-      "notes": "Live-verified free completion (cost=0); auditor default"
-    },
-    "opencode/hy4-flash-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "hy4",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 84,
-        "executor": 84,
-        "auditor": 84
-      },
-      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
-    },
-    "opencode/nemotron-3.5-lightning-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "nemotron",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 76,
-        "executor": 83,
-        "auditor": 75
-      },
-      "notes": "Live-verified fast free completion (cost=0); small_model & fallback"
-    },
-    "opencode/mimo-v2.6-flash-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "mimo",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 79,
-        "executor": 85,
-        "auditor": 78
-      },
-      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
-    },
-    "openrouter/nvidia/nemotron-3.5-super-vl:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "nemotron",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 89,
-        "executor": 90,
-        "auditor": 88
-      },
-      "notes": "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
-    },
-    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "nemotron",
-      "efficiency": "medium",
-      "role_scores": {
-        "maestro": 93,
-        "executor": 88,
-        "auditor": 94
-      },
-      "notes": "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
-    },
-    "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "nemotron",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 80,
-        "executor": 82,
-        "auditor": 82
-      },
-      "notes": "OpenRouter :free tier; tier 2 fallback"
-    },
-    "openrouter/google/gemma-4-26b-a4b-it:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "gemma",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 77,
-        "executor": 80,
-        "auditor": 79
-      },
-      "notes": "OpenRouter :free tier; tier 2 fallback"
-    },
-    "openrouter/recursive/flint-v1.1:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "flint",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 83,
-        "executor": 91,
-        "auditor": 81
-      },
-      "notes": "OpenRouter :free tier; tier 2 fallback"
-    },
-    "github-copilot/gpt-5.4-nano": {
-      "cost_class": "copilot_entitlement",
-      "tier": 3,
-      "family": "openai",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 84,
-        "executor": 86,
-        "auditor": 85
-      },
-      "notes": "Copilot AI Credits (June 2026+) included-allowance safety net; gated behind OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming $0 additional-usage stop-usage budget"
-    },
-    "github-copilot/mai-code-2-flash": {
-      "cost_class": "copilot_entitlement",
-      "tier": 3,
-      "family": "mai",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 80,
-        "executor": 89,
-        "auditor": 82
-      },
-      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
-    },
-    "github-copilot/gemini-3.8-flash": {
-      "cost_class": "copilot_entitlement",
-      "tier": 3,
-      "family": "google",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 87,
-        "executor": 88,
-        "auditor": 87
-      },
-      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
-    },
-    "github-copilot/gpt-5.3-codex": {
-      "cost_class": "copilot_entitlement",
-      "tier": 3,
-      "family": "openai",
-      "efficiency": "medium",
-      "role_scores": {
-        "maestro": 90,
-        "executor": 95,
-        "auditor": 92
-      },
-      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
-    },
-    "google/gemini-3.5-flash-lite": {
-      "cost_class": "google_free_tier_only",
-      "tier": 4,
-      "family": "google",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 76,
-        "executor": 79,
-        "auditor": 75
-      },
-      "notes": "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project"
-    },
-    "google/gemini-3.8-flash": {
-      "cost_class": "google_free_tier_only",
-      "tier": 4,
-      "family": "google",
-      "efficiency": "high",
-      "role_scores": {
-        "maestro": 87,
-        "executor": 88,
-        "auditor": 87
-      },
-      "notes": "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project"
-    },
-    "google/gemma-4-31b-it": {
-      "cost_class": "google_free_tier_only",
-      "tier": 4,
-      "family": "gemma",
-      "efficiency": "medium",
-      "role_scores": {
-        "maestro": 81,
-        "executor": 82,
-        "auditor": 83
-      },
-      "notes": "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
-    }
-  }
+    "schema_version":  1,
+    "catalog_snapshot":  {
+                             "cli_version":  "2.4.5",
+                             "captured_at_utc":  "2026-12-05T13:48:56Z",
+                             "model_count":  1081,
+                             "sha256":  "df8aef81309fd770e67041a082fceebfb9c428dda3c1ef125181c6fa3f0a28bf"
+                         },
+    "allowed_variants":  [
+                             "low",
+                             "medium",
+                             "high"
+                         ],
+    "forbidden_runtime_prefixes":  [
+                                       "ollama/",
+                                       "lmstudio/",
+                                       "vllm/",
+                                       "anthropic/",
+                                       "openai/"
+                                   ],
+    "excluded_broken_models":  {
+                                   "opencode/seaglass-alpha-free":  "Timed out (\u003e15s) during live probe on 2026-12-04",
+                                   "opencode/tidepool-alpha-free":  "HTTP 400 Model is unavailable during live probe on 2026-12-04",
+                                   "opencode/big-pickle":  "Excluded per v1 audit privacy/ZDR contradiction",
+                                   "openrouter/google/gemma-4-31b-it:free":  "Timed out (\u003e25s) during live probe on 2026-12-05",
+                                   "aihubmix/nemotron-3-ultra-550b-a55b-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/qwen3.8-max-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.2-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.3-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.3-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/openrouter/auto":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/ZhipuAI/GLM-4.6":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/ZhipuAI/GLM-4.5":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/moonshotai/kimi-k3.1-pro":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/z-ai/glm-5.3-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "openrouter/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "openrouter/scaledown/toolcall:free":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "zai/glm-4.7-flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "zai/glm-4.6v-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)"
+                               },
+    "presets":  {
+                    "strict-free-no-copilot":  {
+                                                   "description":  "Default zero-billing preset: strictly $0/0 free endpoints (opencode/*-free, openrouter/*:free, and verified 0/0 synced providers). Zero github-copilot/* and zero google/* routes.",
+                                                   "allowed_cost_classes":  [
+                                                                                "zero_billing"
+                                                                            ],
+                                                   "requires_envs":  [
+
+                                                                     ]
+                                               },
+                    "free-plus-dev-tiers":  {
+                                                "description":  "Adds zero-card developer free-tier providers (groq, cerebras, sambanova, mistral) alongside $0/0 routes. Fail-closed behind OPENCODE_DEV_FREE_TIERS_CONFIRMED=true confirming zero-card developer accounts with no paid overage.",
+                                                "allowed_cost_classes":  [
+                                                                             "zero_billing",
+                                                                             "dev_free_tier_only"
+                                                                         ],
+                                                "requires_envs":  [
+                                                                      "OPENCODE_DEV_FREE_TIERS_CONFIRMED"
+                                                                  ]
+                                            },
+                    "free-plus-copilot":  {
+                                              "description":  "Adds GitHub Copilot fallbacks limited to the account\u0027s included AI Credits allowance. NOT unconditionally zero-billing: requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming a $0.00 additional-usage budget with stop-usage behavior in GitHub Billing.",
+                                              "allowed_cost_classes":  [
+                                                                           "zero_billing",
+                                                                           "copilot_entitlement"
+                                                                       ],
+                                              "requires_envs":  [
+                                                                    "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED"
+                                                                ]
+                                          },
+                    "free-plus-google":  {
+                                             "description":  "Adds Google AI Studio models ONLY when OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirms an unbilled AI Studio project.",
+                                             "allowed_cost_classes":  [
+                                                                          "zero_billing",
+                                                                          "google_free_tier_only"
+                                                                      ],
+                                             "requires_envs":  [
+                                                                   "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+                                                               ]
+                                         },
+                    "free-plus-copilot-and-google":  {
+                                                         "description":  "Adds both Copilot (included AI Credits with $0 stop-usage budget) and Google AI Studio (unbilled project); requires both confirmation env vars.",
+                                                         "allowed_cost_classes":  [
+                                                                                      "zero_billing",
+                                                                                      "copilot_entitlement",
+                                                                                      "google_free_tier_only"
+                                                                                  ],
+                                                         "requires_envs":  [
+                                                                               "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED",
+                                                                               "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+                                                                           ]
+                                                     }
+                },
+    "models":  {
+                   "opencode/deepseek-v4.1-flash-free":  {
+                                                             "cost_class":  "zero_billing",
+                                                             "tier":  1,
+                                                             "family":  "deepseek",
+                                                             "efficiency":  "high",
+                                                             "role_scores":  {
+                                                                                 "maestro":  96,
+                                                                                 "executor":  92,
+                                                                                 "auditor":  93
+                                                                             },
+                                                             "notes":  "Live-verified free completion (cost=0); maestro default"
+                                                         },
+                   "opencode/nemotron-3.5-super-vl-free":  {
+                                                               "cost_class":  "zero_billing",
+                                                               "tier":  1,
+                                                               "family":  "nemotron",
+                                                               "efficiency":  "high",
+                                                               "role_scores":  {
+                                                                                   "maestro":  90,
+                                                                                   "executor":  87,
+                                                                                   "auditor":  89
+                                                                               },
+                                                               "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                                           },
+                   "opencode/flint-40b-free":  {
+                                                   "cost_class":  "zero_billing",
+                                                   "tier":  1,
+                                                   "family":  "flint",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  82,
+                                                                       "executor":  94,
+                                                                       "auditor":  80
+                                                                   },
+                                                   "notes":  "Live-verified completion \u0026 read tool-call (cost=0); executor default"
+                                               },
+                   "opencode/iceman-free":  {
+                                                "cost_class":  "zero_billing",
+                                                "tier":  1,
+                                                "family":  "iceman",
+                                                "efficiency":  "high",
+                                                "role_scores":  {
+                                                                    "maestro":  85,
+                                                                    "executor":  82,
+                                                                    "auditor":  92
+                                                                },
+                                                "notes":  "Live-verified free completion (cost=0); auditor default"
+                                            },
+                   "opencode/hy4-flash-free":  {
+                                                   "cost_class":  "zero_billing",
+                                                   "tier":  1,
+                                                   "family":  "hy4",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  84,
+                                                                       "executor":  84,
+                                                                       "auditor":  84
+                                                                   },
+                                                   "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                               },
+                   "opencode/nemotron-3.5-lightning-free":  {
+                                                                "cost_class":  "zero_billing",
+                                                                "tier":  1,
+                                                                "family":  "nemotron",
+                                                                "efficiency":  "high",
+                                                                "role_scores":  {
+                                                                                    "maestro":  76,
+                                                                                    "executor":  83,
+                                                                                    "auditor":  75
+                                                                                },
+                                                                "notes":  "Live-verified fast free completion (cost=0); small_model \u0026 fallback"
+                                                            },
+                   "opencode/mimo-v2.6-flash-free":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  1,
+                                                         "family":  "mimo",
+                                                         "efficiency":  "high",
+                                                         "role_scores":  {
+                                                                             "maestro":  79,
+                                                                             "executor":  85,
+                                                                             "auditor":  78
+                                                                         },
+                                                         "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                                     },
+                   "openrouter/nvidia/nemotron-3.5-super-vl:free":  {
+                                                                        "cost_class":  "zero_billing",
+                                                                        "tier":  2,
+                                                                        "family":  "nemotron",
+                                                                        "efficiency":  "high",
+                                                                        "role_scores":  {
+                                                                                            "maestro":  89,
+                                                                                            "executor":  90,
+                                                                                            "auditor":  88
+                                                                                        },
+                                                                        "notes":  "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
+                                                                    },
+                   "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free":  {
+                                                                             "cost_class":  "zero_billing",
+                                                                             "tier":  2,
+                                                                             "family":  "nemotron",
+                                                                             "efficiency":  "medium",
+                                                                             "role_scores":  {
+                                                                                                 "maestro":  93,
+                                                                                                 "executor":  88,
+                                                                                                 "auditor":  94
+                                                                                             },
+                                                                             "notes":  "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
+                                                                         },
+                   "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free":  {
+                                                                                         "cost_class":  "zero_billing",
+                                                                                         "tier":  2,
+                                                                                         "family":  "nemotron",
+                                                                                         "efficiency":  "high",
+                                                                                         "role_scores":  {
+                                                                                                             "maestro":  80,
+                                                                                                             "executor":  82,
+                                                                                                             "auditor":  82
+                                                                                                         },
+                                                                                         "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                                                     },
+                   "openrouter/google/gemma-4-26b-a4b-it:free":  {
+                                                                     "cost_class":  "zero_billing",
+                                                                     "tier":  2,
+                                                                     "family":  "gemma",
+                                                                     "efficiency":  "high",
+                                                                     "role_scores":  {
+                                                                                         "maestro":  77,
+                                                                                         "executor":  80,
+                                                                                         "auditor":  79
+                                                                                     },
+                                                                     "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                                 },
+                   "openrouter/recursive/flint-v1.1:free":  {
+                                                                "cost_class":  "zero_billing",
+                                                                "tier":  2,
+                                                                "family":  "flint",
+                                                                "efficiency":  "high",
+                                                                "role_scores":  {
+                                                                                    "maestro":  83,
+                                                                                    "executor":  91,
+                                                                                    "auditor":  81
+                                                                                },
+                                                                "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                            },
+                   "github-copilot/gpt-5.4-nano":  {
+                                                       "cost_class":  "copilot_entitlement",
+                                                       "tier":  3,
+                                                       "family":  "openai",
+                                                       "efficiency":  "high",
+                                                       "role_scores":  {
+                                                                           "maestro":  84,
+                                                                           "executor":  86,
+                                                                           "auditor":  85
+                                                                       },
+                                                       "notes":  "Copilot AI Credits (June 2026+) included-allowance safety net; gated behind OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming $0 additional-usage stop-usage budget"
+                                                   },
+                   "github-copilot/mai-code-2-flash":  {
+                                                           "cost_class":  "copilot_entitlement",
+                                                           "tier":  3,
+                                                           "family":  "mai",
+                                                           "efficiency":  "high",
+                                                           "role_scores":  {
+                                                                               "maestro":  80,
+                                                                               "executor":  89,
+                                                                               "auditor":  82
+                                                                           },
+                                                           "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                       },
+                   "github-copilot/gemini-3.8-flash":  {
+                                                           "cost_class":  "copilot_entitlement",
+                                                           "tier":  3,
+                                                           "family":  "google",
+                                                           "efficiency":  "high",
+                                                           "role_scores":  {
+                                                                               "maestro":  87,
+                                                                               "executor":  88,
+                                                                               "auditor":  87
+                                                                           },
+                                                           "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                       },
+                   "github-copilot/gpt-5.3-codex":  {
+                                                        "cost_class":  "copilot_entitlement",
+                                                        "tier":  3,
+                                                        "family":  "openai",
+                                                        "efficiency":  "medium",
+                                                        "role_scores":  {
+                                                                            "maestro":  90,
+                                                                            "executor":  95,
+                                                                            "auditor":  92
+                                                                        },
+                                                        "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                    },
+                   "google/gemini-3.5-flash-lite":  {
+                                                        "cost_class":  "google_free_tier_only",
+                                                        "tier":  4,
+                                                        "family":  "google",
+                                                        "efficiency":  "high",
+                                                        "role_scores":  {
+                                                                            "maestro":  76,
+                                                                            "executor":  79,
+                                                                            "auditor":  75
+                                                                        },
+                                                        "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project"
+                                                    },
+                   "google/gemini-3.8-flash":  {
+                                                   "cost_class":  "google_free_tier_only",
+                                                   "tier":  4,
+                                                   "family":  "google",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  87,
+                                                                       "executor":  88,
+                                                                       "auditor":  87
+                                                                   },
+                                                   "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project"
+                                               },
+                   "google/gemma-4-31b-it":  {
+                                                 "cost_class":  "google_free_tier_only",
+                                                 "tier":  4,
+                                                 "family":  "gemma",
+                                                 "efficiency":  "medium",
+                                                 "role_scores":  {
+                                                                     "maestro":  81,
+                                                                     "executor":  82,
+                                                                     "auditor":  83
+                                                                 },
+                                                 "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
+                                             },
+                   "cohere/command-a-plus-05-2026":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  2,
+                                                         "family":  "cohere",
+                                                         "efficiency":  "medium",
+                                                         "role_scores":  {
+                                                                             "maestro":  86,
+                                                                             "executor":  83,
+                                                                             "auditor":  87
+                                                                         },
+                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1560ms)"
+                                                     },
+                   "cohere/north-mini-code-1.0":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "code-spec",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  78,
+                                                                          "executor":  88,
+                                                                          "auditor":  81
+                                                                      },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (943ms)"
+                                                  },
+                   "cohere/north-mini-code-1-0":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "code-spec",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  78,
+                                                                          "executor":  88,
+                                                                          "auditor":  81
+                                                                      },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (942ms)"
+                                                  },
+                   "kilo/nvidia/nemotron-3-ultra-550b-a55b:free":  {
+                                                                       "cost_class":  "zero_billing",
+                                                                       "tier":  2,
+                                                                       "family":  "nemotron",
+                                                                       "efficiency":  "medium",
+                                                                       "role_scores":  {
+                                                                                           "maestro":  93,
+                                                                                           "executor":  88,
+                                                                                           "auditor":  94
+                                                                                       },
+                                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2627ms)"
+                                                                   },
+                   "kilo/nvidia/nemotron-3.5-super-vl:free":  {
+                                                                  "cost_class":  "zero_billing",
+                                                                  "tier":  2,
+                                                                  "family":  "nemotron",
+                                                                  "efficiency":  "high",
+                                                                  "role_scores":  {
+                                                                                      "maestro":  89,
+                                                                                      "executor":  90,
+                                                                                      "auditor":  88
+                                                                                  },
+                                                                  "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1641ms)"
+                                                              },
+                   "kilo/baidu/ernie-5.5-flash-preview:free":  {
+                                                                   "cost_class":  "zero_billing",
+                                                                   "tier":  2,
+                                                                   "family":  "other",
+                                                                   "efficiency":  "high",
+                                                                   "role_scores":  {
+                                                                                       "maestro":  82,
+                                                                                       "executor":  78,
+                                                                                       "auditor":  79
+                                                                                   },
+                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2950ms)"
+                                                               },
+                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  {
+                                                                    "cost_class":  "zero_billing",
+                                                                    "tier":  2,
+                                                                    "family":  "nemotron",
+                                                                    "efficiency":  "medium",
+                                                                    "role_scores":  {
+                                                                                        "maestro":  93,
+                                                                                        "executor":  88,
+                                                                                        "auditor":  94
+                                                                                    },
+                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1890ms)"
+                                                                },
+                   "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "nemotron",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  89,
+                                                                                             "executor":  90,
+                                                                                             "auditor":  88
+                                                                                         },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1322ms)"
+                                                                     },
+                   "nvidia/mistralai/mistral-large-4-1t-a52b":  {
+                                                                    "cost_class":  "zero_billing",
+                                                                    "tier":  2,
+                                                                    "family":  "mistral",
+                                                                    "efficiency":  "medium",
+                                                                    "role_scores":  {
+                                                                                        "maestro":  92,
+                                                                                        "executor":  90,
+                                                                                        "auditor":  93
+                                                                                    },
+                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (10759ms)"
+                                                                },
+                   "openrouter/baidu/ernie-5.5-flash-preview:free":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "other",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  82,
+                                                                                             "executor":  78,
+                                                                                             "auditor":  79
+                                                                                         },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1131ms)"
+                                                                     },
+                   "openrouter/nvidia/nemotron-3.5-lightning:free":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "nemotron",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  76,
+                                                                                             "executor":  83,
+                                                                                             "auditor":  75
+                                                                                         },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1016ms)"
+                                                                     },
+                   "openrouter/liquid/lfm-3-1.7b:free":  {
+                                                             "cost_class":  "zero_billing",
+                                                             "tier":  2,
+                                                             "family":  "other",
+                                                             "efficiency":  "high",
+                                                             "role_scores":  {
+                                                                                 "maestro":  82,
+                                                                                 "executor":  78,
+                                                                                 "auditor":  79
+                                                                             },
+                                                             "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1035ms)"
+                                                         },
+                   "zai/glm-4.5-flash":  {
+                                             "cost_class":  "zero_billing",
+                                             "tier":  2,
+                                             "family":  "glm",
+                                             "efficiency":  "high",
+                                             "role_scores":  {
+                                                                 "maestro":  82,
+                                                                 "executor":  84,
+                                                                 "auditor":  83
+                                                             },
+                                             "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3192ms)"
+                                         }
+               }
 }
