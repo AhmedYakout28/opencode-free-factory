@@ -1,9 +1,48 @@
 # Shared helpers for OpenCode Free Factory v2 (Windows PowerShell 5.1 compatible, ASCII-only)
 
-function Initialize-OpenCodeEnv {
-    if (-not $env:HOME -or [string]::IsNullOrWhiteSpace($env:HOME)) {
-        $env:HOME = $env:USERPROFILE
+function Get-OpenCodeHomeDir {
+    if ($env:USERPROFILE -and -not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        return $env:USERPROFILE
     }
+    return [Environment]::GetFolderPath('UserProfile')
+}
+
+function Initialize-OpenCodeEnv {
+    param(
+        [string]$TargetConfigRoot
+    )
+    if ($TargetConfigRoot) {
+        try {
+            $norm = [System.IO.Path]::GetFullPath($TargetConfigRoot).TrimEnd('\', '/')
+            $parent = Split-Path -Parent $norm
+            $leaf = Split-Path -Leaf $norm
+            if ($leaf -ieq 'opencode' -and $parent -and ((Split-Path -Leaf $parent) -ieq '.config')) {
+                $derivedHome = Split-Path -Parent $parent
+                if ($derivedHome) {
+                    $env:HOME = $derivedHome
+                    return $env:HOME
+                }
+            }
+        } catch {}
+    }
+
+    $canonicalHome = Get-OpenCodeHomeDir
+    $env:HOME = $canonicalHome
+    return $env:HOME
+}
+
+function Get-CliVersionKey {
+    param(
+        [Parameter(Mandatory = $true)][string]$FullPath
+    )
+    $dirName = Split-Path -Leaf (Split-Path -Parent $FullPath)
+    $m = [regex]::Match($dirName, '^(\d+(?:\.\d+){1,3})')
+    if ($m.Success) {
+        try {
+            return [version]$m.Groups[1].Value
+        } catch {}
+    }
+    return [version]'0.0.0'
 }
 
 function Get-Utf8NoBomEncoding {
@@ -35,7 +74,7 @@ function Resolve-OpenCodeCli {
     $desktopRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
     if (Test-Path $desktopRoot) {
         $found = Get-ChildItem -Path $desktopRoot -Filter 'opencode-cli.exe' -Recurse -File -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending
+            Sort-Object -Property @{ Expression = { Get-CliVersionKey -FullPath $_.FullName }; Descending = $true }, @{ Expression = { $_.FullName }; Descending = $true }
         foreach ($f in $found) {
             $candidates.Add($f.FullName)
         }
@@ -529,12 +568,14 @@ function New-PresetFallbackConfig {
         timeout_seconds        = 45
         max_fallback_attempts  = [Math]::Max(10, $maxLen)
         notify_on_fallback     = $true
-        retryable_status_codes = @(408, 429, 500, 502, 503, 504, 529)
+        retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)
         retryable_error_patterns = @(
             'rate_limit',
             'rate limit',
             'too many requests',
             'quota',
+            'quotaexceeded',
+            'free usage limit reached',
             'free-models-per-day',
             'overloaded',
             'capacity',

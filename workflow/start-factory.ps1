@@ -11,16 +11,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
-Initialize-OpenCodeEnv
 
 if (-not $ConfigRoot) {
-    $liveDefault = Join-Path $env:USERPROFILE '.config\opencode'
+    $liveDefault = Join-Path (Get-OpenCodeHomeDir) '.config\opencode'
     if (Test-Path (Join-Path $liveDefault 'workflow\allowlist.json')) {
         $ConfigRoot = $liveDefault
     } else {
         $ConfigRoot = Split-Path -Parent $PSScriptRoot
     }
 }
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
 Write-Host '==============================================================' -ForegroundColor Cyan
 Write-Host '       OPENCODE FREE FACTORY v2 - CLOUD-ONLY STARTUP          ' -ForegroundColor Cyan

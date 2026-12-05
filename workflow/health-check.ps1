@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
-Initialize-OpenCodeEnv
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
 $script:PassCount = 0
 $script:WarnCount = 0
@@ -42,6 +42,8 @@ $requiredFiles = @(
     'workflow\switch-models.ps1',
     'workflow\health-check.ps1',
     'workflow\deploy.ps1',
+    'workflow\test-deploy.ps1',
+    'workflow\smoke-test.ps1',
     'workflow\start-factory.ps1',
     'workflow\README.md',
     'agents\maestro.md',
@@ -84,10 +86,14 @@ try {
     $fallbackCfg = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
     $allowlist = Get-Allowlist -ConfigRoot $ConfigRoot
     $plugins = @($opencodeCfg.plugins)
-    if ($plugins.Count -eq 1 -and $plugins[0] -eq 'opencode-runtime-fallback') {
-        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail 'Valid JSON/JSONC; single plugin opencode-runtime-fallback enabled.'
-    } else {
+    $hasRetryOnErrors = ($null -ne $fallbackCfg.PSObject.Properties['retry_on_errors']) -and (@($fallbackCfg.retry_on_errors).Count -gt 0)
+    $hasLegacyStatusKey = ($null -ne $fallbackCfg.PSObject.Properties['retryable_status_codes'])
+    if (-not ($plugins.Count -eq 1 -and $plugins[0] -eq 'opencode-runtime-fallback')) {
         Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins array: " + ($plugins -join ', '))
+    } elseif ($hasLegacyStatusKey -or -not $hasRetryOnErrors) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Fallback config must define non-empty 'retry_on_errors' and must NOT contain 'retryable_status_codes'."
+    } else {
+        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail "Valid JSON/JSONC; single plugin opencode-runtime-fallback; retry_on_errors=$(@($fallbackCfg.retry_on_errors) -join ',')."
     }
 } catch {
     Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail $_.Exception.Message
@@ -325,7 +331,7 @@ if ($isGitRepo) {
                 ($_ -match '(^|/)\.env(\.|$)' -and $_ -notmatch '\.env\.example$')
             })
             $lsOthers = @(git ls-files --others --exclude-standard)
-            $secretRegex = '(github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35})'
+            $secretRegex = '(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35}|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9\-_]{20,})'
             foreach ($rel in ($lsTracked + $lsOthers | Select-Object -Unique)) {
                 $full = Join-Path $ConfigRoot $rel
                 if ((Test-Path $full) -and $rel -ne 'workflow\health-check.ps1' -and $rel -ne 'workflow/health-check.ps1') {

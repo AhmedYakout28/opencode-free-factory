@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
-Initialize-OpenCodeEnv
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
 if (-not $List -and -not $Preset -and -not ($Agent -and $Model)) {
     Write-Host '[INFO] Usage:' -ForegroundColor Cyan
