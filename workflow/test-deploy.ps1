@@ -35,6 +35,7 @@ try {
     # 1. Seed dummy v1 target with sentinel credential + node_modules + v1 leftovers
     New-Item -ItemType Directory -Path (Join-Path $tempTarget 'node_modules\dummy-pkg') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $tempTarget 'plugins') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'agents') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $tempTarget 'commands') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $tempTarget 'workflow') -Force | Out-Null
 
@@ -49,6 +50,9 @@ try {
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'opencode-model-router.overrides.jsonc') -Content '{}'
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'free-model-router.json') -Content '{"v1_router":true}'
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'plugins\free-model-router.ts') -Content 'export default {};'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\planner.md') -Content 'old planner'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\critic.md') -Content 'old critic'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\verifier.md') -Content 'old verifier'
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'commands\free.md') -Content 'v1'
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'workflow\setup-local-models.ps1') -Content 'Write-Output v1'
 
@@ -67,11 +71,11 @@ try {
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'service.json'))) -eq $serviceSentinel) 'service.json survived deployment intact'
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'node_modules\dummy-pkg\index.js'))) -eq $pkgSentinel) 'node_modules survived deployment intact'
 
-    foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1')) {
-        Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1 file removed on deploy: $oldRel"
+    foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
+        Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\allowlist.json', 'agents\critic.md')) {
-        Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2 file deployed: $newRel"
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+        Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
     # Check backup does NOT leak service.json
@@ -88,6 +92,7 @@ try {
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'node_modules\dummy-pkg\index.js'))) -eq $pkgSentinel) 'node_modules survived rollback intact'
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'opencode.json'))) -eq $v1OpencodeSentinel) 'Original v1 opencode.json restored by rollback'
     Assert-True (Test-Path (Join-Path $tempTarget 'free-model-router.json')) 'Original v1 free-model-router.json restored by rollback'
+    Assert-True (Test-Path (Join-Path $tempTarget 'agents\planner.md')) 'Retired agents\planner.md restored cleanly by rollback'
 
     # 5. HOME alignment test (Codex finding 1)
     $origHome = $env:HOME

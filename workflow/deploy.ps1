@@ -25,10 +25,8 @@ $managedFiles = @(
     'opencode-fallback.jsonc',
     'package.json',
     'agents\maestro.md',
-    'agents\planner.md',
-    'agents\critic.md',
     'agents\executor.md',
-    'agents\verifier.md',
+    'agents\auditor.md',
     'commands\build.md',
     'commands\resume.md',
     'workflow\allowlist.json',
@@ -48,7 +46,10 @@ $v1ObsoleteFiles = @(
     'free-model-router.json',
     'plugins\free-model-router.ts',
     'commands\free.md',
-    'workflow\setup-local-models.ps1'
+    'workflow\setup-local-models.ps1',
+    'agents\planner.md',
+    'agents\critic.md',
+    'agents\verifier.md'
 )
 
 function Copy-FileEnsuringDir {
@@ -207,6 +208,14 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($ReloadService) {
     $cli = Resolve-OpenCodeCli
+    if (-not $OfflineCatalogOnly) {
+        $dcpCacheDir = Join-Path (Get-OpenCodeHomeDir) '.cache\opencode\npm\opencode-dcp@latest'
+        $hasDcp = (Test-Path $dcpCacheDir) -and (@(Get-ChildItem -Path $dcpCacheDir -Filter '.staging-*' -ErrorAction SilentlyContinue)).Count -eq 0
+        if (-not $hasDcp) {
+            Write-Host '[INFO] Installing opencode-dcp plugin cache...'
+            [void](Invoke-OpenCodeCaptured -CliPath $cli -Arguments @('plugin', 'add', 'opencode-dcp') -WorkingDirectory $TargetRoot -TimeoutSeconds 110)
+        }
+    }
     $reloadRes = Invoke-OpenCodeCaptured -CliPath $cli -Arguments @('reload') -WorkingDirectory $TargetRoot -TimeoutSeconds 20
     if ($reloadRes.TimedOut -or $reloadRes.ExitCode -ne 0) {
         Write-Host "[WARN] OpenCode reload returned exit=$($reloadRes.ExitCode) timedOut=$($reloadRes.TimedOut): $($reloadRes.StdErr)" -ForegroundColor Yellow

@@ -47,28 +47,29 @@ $requiredFiles = @(
     'workflow\start-factory.ps1',
     'workflow\README.md',
     'agents\maestro.md',
-    'agents\planner.md',
-    'agents\critic.md',
     'agents\executor.md',
-    'agents\verifier.md',
+    'agents\auditor.md',
     'commands\build.md',
     'commands\resume.md'
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {
-    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2 files present."
+    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.1 files present."
 } else {
     Report-Check -Status 'FAIL' -Label '01-RequiredFiles' -Detail ("Missing: " + ($missingReq -join ', '))
 }
 
-# Check 2: Obsolete v1 files absent
+# Check 2: Obsolete v1 / retired split-role files absent
 $obsoleteFiles = @(
     'opencode.jsonc',
     'opencode-model-router.overrides.jsonc',
     'free-model-router.json',
     'plugins\free-model-router.ts',
     'commands\free.md',
-    'workflow\setup-local-models.ps1'
+    'workflow\setup-local-models.ps1',
+    'agents\planner.md',
+    'agents\critic.md',
+    'agents\verifier.md'
 )
 $foundObsolete = @($obsoleteFiles | Where-Object { Test-Path (Join-Path $ConfigRoot $_) })
 if ($foundObsolete.Count -eq 0) {
@@ -85,15 +86,18 @@ try {
     $opencodeCfg = Read-JsonFile -Path (Join-Path $ConfigRoot 'opencode.json')
     $fallbackCfg = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
     $allowlist = Get-Allowlist -ConfigRoot $ConfigRoot
-    $plugins = @($opencodeCfg.plugins)
+    $pluginPkgs = @(Get-ConfiguredPluginPackages -OpencodeCfg $opencodeCfg)
+    $allowedPlugins = @('opencode-runtime-fallback', 'opencode-dcp')
+    $unknownPlugins = @($pluginPkgs | Where-Object { $allowedPlugins -notcontains $_ })
+    $hasFallbackPlugin = ($pluginPkgs -contains 'opencode-runtime-fallback')
     $hasRetryOnErrors = ($null -ne $fallbackCfg.PSObject.Properties['retry_on_errors']) -and (@($fallbackCfg.retry_on_errors).Count -gt 0)
     $hasLegacyStatusKey = ($null -ne $fallbackCfg.PSObject.Properties['retryable_status_codes'])
-    if (-not ($plugins.Count -eq 1 -and $plugins[0] -eq 'opencode-runtime-fallback')) {
-        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins array: " + ($plugins -join ', '))
+    if (-not $hasFallbackPlugin -or $unknownPlugins.Count -gt 0 -or $pluginPkgs.Count -lt 1) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins: [" + ($pluginPkgs -join ', ') + "]; allowed=[opencode-runtime-fallback, opencode-dcp]")
     } elseif ($hasLegacyStatusKey -or -not $hasRetryOnErrors) {
         Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Fallback config must define non-empty 'retry_on_errors' and must NOT contain 'retryable_status_codes'."
     } else {
-        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail "Valid JSON/JSONC; single plugin opencode-runtime-fallback; retry_on_errors=$(@($fallbackCfg.retry_on_errors) -join ',')."
+        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Valid JSON/JSONC; plugins=[" + ($pluginPkgs -join ', ') + "]; retry_on_errors=" + (@($fallbackCfg.retry_on_errors) -join ','))
     }
 } catch {
     Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail $_.Exception.Message
@@ -199,11 +203,21 @@ if ($allowFailures.Count -eq 0 -and $presetValid) {
     Report-Check -Status 'FAIL' -Label '06-AllowlistCompliance' -Detail $msg
 }
 
-# Check 7: Variant normalization, duplicate BaseId detection, and primary exclusion
+# Check 7: Variant normalization, duplicate BaseId, primary exclusion, cross-family & interleaving
 $dupFailures = [System.Collections.Generic.List[string]]::new()
+if ($primaries) {
+    $primaryBaseSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($pRole in $primaries.Keys) {
+        $pBase = (Split-ModelRef -ModelRef $primaries[$pRole]).BaseId
+        if (-not $primaryBaseSet.Add($pBase)) {
+            $dupFailures.Add("cross-family violation: duplicate primary BaseId '$pBase' on '$pRole'")
+        }
+    }
+}
 if ($fallbackCfg) {
+    $gModels = @($fallbackCfg.fallback_models)
     $gSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    foreach ($m in @($fallbackCfg.fallback_models)) {
+    foreach ($m in $gModels) {
         try {
             $b = (Split-ModelRef -ModelRef $m).BaseId
             if (-not $gSeen.Add($b)) {
@@ -213,21 +227,28 @@ if ($fallbackCfg) {
             $dupFailures.Add("global invalid '$m'")
         }
     }
+    if ($gModels.Count -ge 2) {
+        $gProviders = @($gModels | ForEach-Object { (Split-ModelRef -ModelRef $_).Provider } | Select-Object -Unique)
+        if ($gProviders.Count -ge 2 -and ((Split-ModelRef -ModelRef $gModels[0]).Provider -eq (Split-ModelRef -ModelRef $gModels[1]).Provider)) {
+            $dupFailures.Add("global chain is not provider-interleaved at index 0->1")
+        }
+    }
 
     if ($fallbackCfg.agents -and $primaries) {
         foreach ($prop in $fallbackCfg.agents.PSObject.Properties) {
             $aName = $prop.Name
+            $aModels = @($prop.Value.fallback_models)
             $aSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $primaryBase = $null
             if ($primaries.Contains($aName)) {
                 $primaryBase = (Split-ModelRef -ModelRef $primaries[$aName]).BaseId
             } elseif ($aName -eq 'build' -and $opencodeCfg) {
                 $primaryBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
-            } elseif ($aName -eq 'plan' -and $primaries.Contains('planner')) {
-                $primaryBase = (Split-ModelRef -ModelRef $primaries['planner']).BaseId
+            } elseif ($aName -eq 'plan' -and $primaries.Contains('maestro')) {
+                $primaryBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
             }
 
-            foreach ($m in @($prop.Value.fallback_models)) {
+            foreach ($m in $aModels) {
                 try {
                     $b = (Split-ModelRef -ModelRef $m).BaseId
                     if (-not $aSeen.Add($b)) {
@@ -240,11 +261,17 @@ if ($fallbackCfg) {
                     $dupFailures.Add("${aName}: invalid '$m'")
                 }
             }
+            if ($aModels.Count -ge 2) {
+                $aProviders = @($aModels | ForEach-Object { (Split-ModelRef -ModelRef $_).Provider } | Select-Object -Unique)
+                if ($aProviders.Count -ge 2 -and ((Split-ModelRef -ModelRef $aModels[0]).Provider -eq (Split-ModelRef -ModelRef $aModels[1]).Provider)) {
+                    $dupFailures.Add("${aName}: chain is not provider-interleaved at index 0->1")
+                }
+            }
         }
     }
 }
 if ($dupFailures.Count -eq 0 -and $fallbackCfg) {
-    Report-Check -Status 'PASS' -Label '07-ChainUniqueness' -Detail 'Zero duplicate BaseIds and zero primary-model self-fallbacks.'
+    Report-Check -Status 'PASS' -Label '07-ChainUniqueness' -Detail 'Cross-family primaries distinct, chains provider-interleaved, zero duplicate BaseIds or self-fallbacks.'
 } else {
     Report-Check -Status 'FAIL' -Label '07-ChainUniqueness' -Detail ($dupFailures -join ' | ')
 }

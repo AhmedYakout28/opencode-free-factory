@@ -44,7 +44,7 @@ $cli = Resolve-OpenCodeCli
 
 Write-Host ''
 Write-Host '=== FACTORY STATUS DASHBOARD ===' -ForegroundColor Cyan
-Write-Host "  Plugin       : $($opencodeCfg.plugins -join ', ')"
+Write-Host "  Plugins      : $((Get-ConfiguredPluginPackages -OpencodeCfg $opencodeCfg) -join ', ')"
 Write-Host "  ActivePreset : $($fallbackCfg.active_preset)"
 Write-Host "  DefaultModel : $($opencodeCfg.model)"
 Write-Host "  SmallModel   : $($opencodeCfg.small_model)"
@@ -52,7 +52,7 @@ Write-Host "  MaxAttempts  : $($fallbackCfg.max_fallback_attempts)"
 Write-Host "  GlobalChain  : $(@($fallbackCfg.fallback_models).Count) models"
 Write-Host ''
 Write-Host '  Agents (from agents/*.md):' -ForegroundColor Cyan
-foreach ($a in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+foreach ($a in @('maestro', 'executor', 'auditor')) {
     $len = if ($fallbackCfg.agents.$a.fallback_models) { @($fallbackCfg.agents.$a.fallback_models).Count } else { 0 }
     Write-Host ("    {0,-9} -> {1,-42} (fallback={2})" -f $a, $primaries[$a], $len)
 }

@@ -82,7 +82,7 @@ try {
     # --- 1. Primary agent completion probes ---
     Write-Host ''
     Write-Host '[1/3] Primary Agent Completion Probes (bounded 1-word prompt):' -ForegroundColor Cyan
-    foreach ($agentName in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+    foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $modelRef = $primaries[$agentName]
         $norm = Split-ModelRef -ModelRef $modelRef
         $res = Invoke-OpenCodeCaptured -CliPath $cli `

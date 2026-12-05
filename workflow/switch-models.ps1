@@ -6,11 +6,12 @@
 param(
     [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
     [switch]$List,
-    [ValidateSet('maestro', 'planner', 'critic', 'executor', 'verifier')]
+    [ValidateSet('maestro', 'executor', 'auditor')]
     [string]$Agent,
     [string]$Model,
     [ValidateSet('free-plus-copilot', 'strict-free-no-copilot', 'free-plus-copilot-and-google')]
     [string]$Preset,
+    [switch]$AllowSharedPrimary,
     [switch]$SkipLiveCatalogCheck
 )
 
@@ -82,6 +83,18 @@ if ($Agent -or $Model) {
     if (-not $check.Valid) {
         Write-Host "[FAIL] Model rejected before editing any file: $($check.Reason)" -ForegroundColor Red
         exit 1
+    }
+
+    if (-not $AllowSharedPrimary) {
+        $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+        foreach ($otherName in $primaries.Keys) {
+            if ($otherName -eq $Agent) { continue }
+            $otherBase = (Split-ModelRef -ModelRef $primaries[$otherName]).BaseId
+            if ($otherBase -eq $check.Parts.BaseId) {
+                Write-Host "[FAIL] Cross-family diversity rule: '$otherName' already uses '$otherBase'. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+                exit 1
+            }
+        }
     }
 
     if (-not $SkipLiveCatalogCheck) {
