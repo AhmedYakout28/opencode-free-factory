@@ -1,9 +1,9 @@
 // Generated deterministically by workflow/common.ps1 (New-PresetFallbackConfig).
-// Active preset: free-plus-dev-tiers
+// Active preset: strict-free-no-copilot
 // All models validated against workflow/allowlist.json (no paid/local/broken endpoints).
 {
     "enabled":  true,
-    "active_preset":  "free-plus-dev-tiers",
+    "active_preset":  "strict-free-no-copilot",
     "cooldown_seconds":  180,
     "timeout_seconds":  45,
     "max_fallback_attempts":  15,
@@ -50,7 +50,7 @@
                             "openrouter/nvidia/nemotron-3.5-super-vl:free",
                             "opencode/iceman-free",
                             "cohere/north-mini-code-1.0",
-                            "kilo/baidu/ernie-5.5-flash-preview:free",
+                            "kilo/kilo-auto/free",
                             "opencode/flint-40b-free",
                             "opencode/hy4-flash-free",
                             "opencode/mimo-v2.6-flash-free"
@@ -69,27 +69,27 @@
                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                            "opencode/iceman-free",
                                                            "cohere/north-mini-code-1.0",
-                                                           "kilo/baidu/ernie-5.5-flash-preview:free",
+                                                           "kilo/kilo-auto/free",
                                                            "opencode/hy4-flash-free",
                                                            "opencode/flint-40b-free"
                                                        ]
                                },
                    "executor":  {
                                     "fallback_models":  [
-                                                            "opencode/deepseek-v4.1-flash-free",
+                                                            "opencode/flint-40b-free",
+                                                            "kilo/recursive/flint-v1.1:free",
                                                             "openrouter/recursive/flint-v1.1:free",
-                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                             "nvidia/mistralai/mistral-large-4-1t-a52b",
                                                             "cohere/north-mini-code-1.0",
                                                             "zai/glm-4.5-flash",
-                                                            "opencode/nemotron-3.5-super-vl-free",
+                                                            "opencode/deepseek-v4.1-flash-free",
+                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                             "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                            "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                             "cohere/north-mini-code-1-0",
-                                                            "opencode/mimo-v2.6-flash-free",
-                                                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                            "opencode/hy4-flash-free"
+                                                            "opencode/nemotron-3.5-super-vl-free",
+                                                            "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                            "opencode/mimo-v2.6-flash-free"
                                                         ]
                                 },
                    "auditor":  {
@@ -105,7 +105,7 @@
                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "cohere/north-mini-code-1.0",
-                                                           "kilo/baidu/ernie-5.5-flash-preview:free",
+                                                           "kilo/kilo-auto/free",
                                                            "opencode/hy4-flash-free",
                                                            "opencode/flint-40b-free"
                                                        ]
@@ -113,18 +113,18 @@
                    "build":  {
                                  "fallback_models":  [
                                                          "opencode/flint-40b-free",
+                                                         "kilo/recursive/flint-v1.1:free",
                                                          "openrouter/recursive/flint-v1.1:free",
-                                                         "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                          "nvidia/mistralai/mistral-large-4-1t-a52b",
                                                          "cohere/north-mini-code-1.0",
                                                          "zai/glm-4.5-flash",
                                                          "opencode/nemotron-3.5-super-vl-free",
+                                                         "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                          "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                         "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                          "cohere/north-mini-code-1-0",
                                                          "opencode/mimo-v2.6-flash-free",
-                                                         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                         "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                          "opencode/hy4-flash-free"
                                                      ]
                              },
@@ -141,7 +141,7 @@
                                                         "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                         "opencode/iceman-free",
                                                         "cohere/north-mini-code-1.0",
-                                                        "kilo/baidu/ernie-5.5-flash-preview:free",
+                                                        "kilo/kilo-auto/free",
                                                         "opencode/hy4-flash-free",
                                                         "opencode/flint-40b-free"
                                                     ]

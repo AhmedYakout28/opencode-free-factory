@@ -315,7 +315,11 @@ try {
         Assert-True ((@($devFb.fallback_models).Count -gt 10) -and (@($devFb.agents.executor.fallback_models).Count -gt 8)) 'Multi-provider Tier-2 dynamic sizing expands global (>10) and agent (>8) chains cleanly'
 
         $devHcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
-        Assert-True (($LASTEXITCODE -ne 0) -and ($devHcOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'health-check.ps1 fails closed when dev-tier models present without OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
+        Assert-True (($LASTEXITCODE -eq 0) -and ($devHcOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 passes and emits 04b-AccountBillingUnverifiable WARN when dev-tier gate is active'
+
+        Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        $devHcFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($devHcFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'health-check.ps1 fails closed when dev-tier preset active without OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
     } finally {
         if ($null -ne $origDevGate) {
             $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = $origDevGate
