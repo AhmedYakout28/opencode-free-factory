@@ -39,76 +39,76 @@
                                      "429"
                                  ],
     "fallback_models":  [
+                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                             "opencode/nemotron-3.5-super-vl-free",
                             "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                            "opencode/flint-40b-free",
-                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                             "opencode/iceman-free",
+                            "openrouter/recursive/flint-v1.1:free",
+                            "opencode/flint-40b-free",
                             "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                             "opencode/hy4-flash-free",
                             "openrouter/google/gemma-4-26b-a4b-it:free",
-                            "opencode/nemotron-3.5-lightning-free",
-                            "openrouter/recursive/flint-v1.1:free"
+                            "opencode/mimo-v2.6-flash-free"
                         ],
     "agents":  {
                    "maestro":  {
                                    "fallback_models":  [
+                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                           "opencode/flint-40b-free",
-                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                            "opencode/iceman-free",
-                                                           "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                                                           "openrouter/recursive/flint-v1.1:free",
                                                            "opencode/hy4-flash-free",
-                                                           "openrouter/google/gemma-4-26b-a4b-it:free"
+                                                           "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                                                           "opencode/flint-40b-free"
                                                        ]
                                },
                    "executor":  {
                                     "fallback_models":  [
                                                             "opencode/deepseek-v4.1-flash-free",
-                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                            "openrouter/recursive/flint-v1.1:free",
                                                             "opencode/nemotron-3.5-super-vl-free",
+                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                            "opencode/mimo-v2.6-flash-free",
                                                             "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                            "opencode/iceman-free",
-                                                            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                                                             "opencode/hy4-flash-free",
-                                                            "openrouter/google/gemma-4-26b-a4b-it:free"
+                                                            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
                                                         ]
                                 },
                    "auditor":  {
                                    "fallback_models":  [
+                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                            "opencode/deepseek-v4.1-flash-free",
                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                            "opencode/nemotron-3.5-super-vl-free",
-                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                           "opencode/flint-40b-free",
                                                            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                                                            "opencode/hy4-flash-free",
-                                                           "openrouter/google/gemma-4-26b-a4b-it:free"
+                                                           "openrouter/recursive/flint-v1.1:free",
+                                                           "opencode/flint-40b-free"
                                                        ]
                                },
                    "build":  {
                                  "fallback_models":  [
+                                                         "opencode/flint-40b-free",
+                                                         "openrouter/recursive/flint-v1.1:free",
                                                          "opencode/nemotron-3.5-super-vl-free",
                                                          "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                         "opencode/flint-40b-free",
+                                                         "opencode/mimo-v2.6-flash-free",
                                                          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                         "opencode/iceman-free",
-                                                         "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                                                          "opencode/hy4-flash-free",
-                                                         "openrouter/google/gemma-4-26b-a4b-it:free"
+                                                         "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
                                                      ]
                              },
                    "plan":  {
                                 "fallback_models":  [
+                                                        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                         "opencode/nemotron-3.5-super-vl-free",
                                                         "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                        "opencode/flint-40b-free",
-                                                        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
                                                         "opencode/iceman-free",
-                                                        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                                                        "openrouter/recursive/flint-v1.1:free",
                                                         "opencode/hy4-flash-free",
-                                                        "openrouter/google/gemma-4-26b-a4b-it:free"
+                                                        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                                                        "opencode/flint-40b-free"
                                                     ]
                             }
                }

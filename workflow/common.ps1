@@ -429,6 +429,9 @@ function Test-AllowedModelRef {
     if ($costClass -eq 'google_free_tier_only' -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true' confirming unbilled AI Studio project."; Parts = $parts }
     }
+    if ($costClass -eq 'dev_free_tier_only' -and ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true' confirming zero-card developer free-tier accounts."; Parts = $parts }
+    }
 
     if (@($presetObj.allowed_cost_classes) -notcontains $costClass) {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' has cost_class '$costClass', which is disallowed by preset '$PresetName'."; Parts = $parts }
@@ -519,43 +522,77 @@ function Get-ConfiguredPluginPackages {
     return @($pkgs)
 }
 
+function Get-ModelRoleScore {
+    param(
+        [Parameter(Mandatory = $true)]$ModelMeta,
+        [string]$Role = 'global'
+    )
+    if ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores'] -and $ModelMeta.role_scores) {
+        $rs = $ModelMeta.role_scores
+        if ($Role -in @('maestro', 'executor', 'auditor')) {
+            $rp = $rs.PSObject.Properties[$Role]
+            if ($rp -and $null -ne $rp.Value) {
+                return [int]$rp.Value
+            }
+        } else {
+            $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
+            $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
+            $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
+            return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
+        }
+    }
+    return 70
+}
+
 function Build-ChainForPool {
     param(
         [Parameter(Mandatory = $true)]$Allowlist,
         [Parameter(Mandatory = $true)][string]$PresetName,
         [Parameter(Mandatory = $true)][string]$ExcludeBaseId,
         [hashtable]$TierQuotas = @{ '1' = 4; '2' = 2; '3' = 2; '4' = 0 },
-        [int]$MaxLength = 8
+        [int]$MaxLength = 8,
+        [string]$Role = 'global'
     )
 
     $presetObj = $Allowlist.presets.PSObject.Properties[$PresetName].Value
     $allowedClasses = @($presetObj.allowed_cost_classes)
     $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
+    $scoreByBase = @{}
 
     foreach ($prop in $Allowlist.models.PSObject.Properties) {
         $baseId = $prop.Name
         $meta = $prop.Value
         if ($baseId -eq $ExcludeBaseId) { continue }
         if ($allowedClasses -notcontains $meta.cost_class) { continue }
+        $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role
         $t = [int]$meta.tier
         if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
         $byTier[$t] += $baseId
     }
 
-    # Pre-interleave within each tier so multi-provider tiers (e.g. openrouter, nvidia, kilo, zai) are represented evenly
+    # Pre-interleave within each tier: strongest benchmark+efficiency score first per provider, then top providers first for this Role
     foreach ($tierKey in @($byTier.Keys)) {
         $tierList = @($byTier[$tierKey])
         if ($tierList.Count -le 1) { continue }
-        $tProvOrder = [System.Collections.Generic.List[string]]::new()
-        $tBuckets = @{}
+        $tBucketsRaw = @{}
         foreach ($cand in $tierList) {
             $prov = (Split-ModelRef -ModelRef $cand).Provider
-            if (-not $tBuckets.ContainsKey($prov)) {
-                $tProvOrder.Add($prov)
-                $tBuckets[$prov] = [System.Collections.Generic.Queue[string]]::new()
+            if (-not $tBucketsRaw.ContainsKey($prov)) {
+                $tBucketsRaw[$prov] = [System.Collections.Generic.List[string]]::new()
             }
-            $tBuckets[$prov].Enqueue($cand)
+            $tBucketsRaw[$prov].Add($cand)
         }
+        $tProvStats = [System.Collections.Generic.List[object]]::new()
+        $tBuckets = @{}
+        foreach ($prov in $tBucketsRaw.Keys) {
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+            $topScore = [int]$scoreByBase[$sortedProvCands[0]]
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+            $q = [System.Collections.Generic.Queue[string]]::new()
+            foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
+            $tBuckets[$prov] = $q
+        }
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
         $tierMixed = [System.Collections.Generic.List[string]]::new()
         while ($tierMixed.Count -lt $tierList.Count) {
             foreach ($prov in $tProvOrder) {
@@ -593,17 +630,26 @@ function Build-ChainForPool {
         }
     }
 
-    # Round-robin interleave by provider so cross-provider fallback starts at index 1
-    $providerOrder = [System.Collections.Generic.List[string]]::new()
-    $buckets = @{}
+    # Round-robin interleave by provider, sorting each provider's selected models by Role score desc and provider order by top Role score desc
+    $bucketsRaw = @{}
     foreach ($item in $selected) {
         $prov = (Split-ModelRef -ModelRef $item).Provider
-        if (-not $buckets.ContainsKey($prov)) {
-            $providerOrder.Add($prov)
-            $buckets[$prov] = [System.Collections.Generic.Queue[string]]::new()
+        if (-not $bucketsRaw.ContainsKey($prov)) {
+            $bucketsRaw[$prov] = [System.Collections.Generic.List[string]]::new()
         }
-        $buckets[$prov].Enqueue($item)
+        $bucketsRaw[$prov].Add($item)
     }
+    $provStats = [System.Collections.Generic.List[object]]::new()
+    $buckets = @{}
+    foreach ($prov in $bucketsRaw.Keys) {
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+        $topScore = [int]$scoreByBase[$sortedItems[0]]
+        $provStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+        $q = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($si in $sortedItems) { $q.Enqueue($si) }
+        $buckets[$prov] = $q
+    }
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
 
     $interleaved = [System.Collections.Generic.List[string]]::new()
     while ($interleaved.Count -lt $selected.Count) {
@@ -662,6 +708,10 @@ function New-PresetFallbackConfig {
             $globalQuotas = @{ '1' = 5; '2' = 5; '3' = 0; '4' = 0 }
             $agentQuotas = @{ '1' = 4; '2' = 4; '3' = 0; '4' = 0 }
         }
+        'free-plus-dev-tiers' {
+            $globalQuotas = @{ '1' = 5; '2' = 5; '3' = 0; '4' = 0 }
+            $agentQuotas = @{ '1' = 4; '2' = 4; '3' = 0; '4' = 0 }
+        }
         'free-plus-copilot' {
             $globalQuotas = @{ '1' = 5; '2' = 3; '3' = 2; '4' = 0 }
             $agentQuotas = @{ '1' = 3; '2' = 3; '3' = 2; '4' = 0 }
@@ -679,22 +729,38 @@ function New-PresetFallbackConfig {
         }
     }
 
+    $allowedClassesForPreset = @($presetObj.allowed_cost_classes)
+    $tier2ProvSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($mProp in $Allowlist.models.PSObject.Properties) {
+        if (($allowedClassesForPreset -contains $mProp.Value.cost_class) -and ([int]$mProp.Value.tier -eq 2)) {
+            [void]$tier2ProvSet.Add((Split-ModelRef -ModelRef $mProp.Name).Provider)
+        }
+    }
+    $globalMaxLen = 10
+    $agentMaxLen = 8
+    if ($tier2ProvSet.Count -ge 2) {
+        $globalQuotas['2'] = [Math]::Min(14, [Math]::Max([int]$globalQuotas['2'], $tier2ProvSet.Count * 2))
+        $agentQuotas['2']  = [Math]::Min(12, [Math]::Max([int]$agentQuotas['2'], $tier2ProvSet.Count * 2))
+        $globalMaxLen = [Math]::Min(20, [int]$globalQuotas['1'] + [int]$globalQuotas['2'] + [int]$globalQuotas['3'] + [int]$globalQuotas['4'])
+        $agentMaxLen  = [Math]::Min(16, [int]$agentQuotas['1'] + [int]$agentQuotas['2'] + [int]$agentQuotas['3'] + [int]$agentQuotas['4'])
+    }
+
     $defaultBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
-    $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength 10
+    $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength $globalMaxLen -Role 'global'
 
     $agentsSection = [ordered]@{}
     foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
         $agentsSection[$agentName] = [ordered]@{
-            fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength 8)
+            fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role $agentName)
         }
     }
     $agentsSection['build'] = [ordered]@{
-        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength 8)
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'executor')
     }
     $maestroBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
     $agentsSection['plan'] = [ordered]@{
-        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength 8)
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'maestro')
     }
 
     $maxLen = $globalChain.Count

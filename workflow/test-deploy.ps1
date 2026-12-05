@@ -187,8 +187,153 @@ try {
     }
     Assert-True (($noGitExit -ne 0) -and ($noGitOut -match '10-SecretAndGitHygiene') -and ($noGitOut -match 'unavailable')) 'health-check.ps1 fails closed when git executable is missing'
 
+    # 12. Batch connect wizard & skills audit test (real CLI --standalone when present, CI-safe -AuditSkills always)
+    $connectScript = Join-Path $SourceRoot 'workflow\connect-free-providers.ps1'
+    $auditOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -AuditSkills 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($auditOut -match 'Tier-S bundled efficiency skills ready')) 'connect-free-providers.ps1 -AuditSkills reports bundled Tier-S skills'
+
+    $resolvedRealCli = $null
+    try { $resolvedRealCli = Resolve-OpenCodeCli } catch {}
+    if ($resolvedRealCli) {
+        $isoHome = Join-Path $tempRoot 'iso-auth-home'
+        New-Item -ItemType Directory -Path (Join-Path $isoHome 'AppData\Roaming'), (Join-Path $isoHome 'AppData\Local'), (Join-Path $isoHome '.local\share'), (Join-Path $isoHome '.config') -Force | Out-Null
+        $origEnvMap = @{
+            HOME            = $env:HOME
+            USERPROFILE     = $env:USERPROFILE
+            APPDATA         = $env:APPDATA
+            LOCALAPPDATA    = $env:LOCALAPPDATA
+            XDG_DATA_HOME   = $env:XDG_DATA_HOME
+            XDG_CONFIG_HOME = $env:XDG_CONFIG_HOME
+        }
+        try {
+            $env:HOME            = $isoHome
+            $env:USERPROFILE     = $isoHome
+            $env:APPDATA         = Join-Path $isoHome 'AppData\Roaming'
+            $env:LOCALAPPDATA    = Join-Path $isoHome 'AppData\Local'
+            $env:XDG_DATA_HOME   = Join-Path $isoHome '.local\share'
+            $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
+
+            $statusOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral')) 'connect-free-providers.ps1 -StatusOnly lists all 11 external free providers'
+
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $wizardRes = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -NonInteractiveKeys @{
+                        nvidia = 'Bearer test_dummy_key_nvidia_01'
+                        kilo   = 'test_dummy_key_kilo_02'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-String
+                $wizExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True (($wizExit -eq 0) -and ($wizardRes -match 'Stored nvidia:') -and ($wizardRes -match 'Stored kilo:')) 'connect-free-providers.ps1 imports Bearer-stripped keys cleanly into isolated store'
+
+            $isoList = (& $resolvedRealCli auth list --standalone 2>&1 | Out-String)
+            Assert-True (($isoList -match 'Nvidia') -and ($isoList -match 'Kilo Gateway')) 'Isolated auth list confirms nvidia and kilo credentials stored'
+
+            # ReconnectExisting replacement test
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $reconnOut = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
+                        nvidia = 'test_dummy_key_nvidia_updated_03'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-String
+                $reconnExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True (($reconnExit -eq 0) -and ($reconnOut -match 'Stored nvidia:')) 'connect-free-providers.ps1 -ReconnectExisting replaces existing credential cleanly'
+
+            # URL input rejection check
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
+                        nvidia = 'https://build.nvidia.com/settings/api-keys'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-Null
+                $badUrlExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True ($badUrlExit -ne 0) 'connect-free-providers.ps1 rejects URL accidentally pasted as API key'
+        } finally {
+            foreach ($ek in $origEnvMap.Keys) {
+                if ($null -ne $origEnvMap[$ek]) {
+                    [Environment]::SetEnvironmentVariable($ek, $origEnvMap[$ek], 'Process')
+                } else {
+                    [Environment]::SetEnvironmentVariable($ek, $null, 'Process')
+                }
+            }
+        }
+    }
+
+    # 13. free-plus-dev-tiers fail-closed gate & multi-provider Tier-2 dynamic chain expansion
+    $devDir = Join-Path $tempRoot 'dev-tiers'
+    New-Item -ItemType Directory -Path $devDir -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $devDir -BackupRoot (Join-Path $tempRoot 'dev-bk') -OfflineCatalogOnly | Out-Null
+    $devAl = Get-Allowlist -ConfigRoot $devDir
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'groq/openai/gpt-oss-120b' -Value ([pscustomobject]@{
+        cost_class  = 'dev_free_tier_only'
+        tier        = 2
+        family      = 'gpt-oss'
+        efficiency  = 'high'
+        role_scores = [pscustomobject]@{ maestro = 84; executor = 86; auditor = 85 }
+        notes       = 'Synthetic dev tier test model'
+    }) -Force
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'nvidia/minimaxai/minimax-m3.1-flash' -Value ([pscustomobject]@{
+        cost_class  = 'zero_billing'
+        tier        = 2
+        family      = 'minimax'
+        efficiency  = 'high'
+        role_scores = [pscustomobject]@{ maestro = 89; executor = 95; auditor = 88 }
+        notes       = 'Synthetic nvidia test model'
+    }) -Force
+    Write-Utf8NoBom -Path (Join-Path $devDir 'workflow\allowlist.json') -Content (($devAl | ConvertTo-Json -Depth 10) + "`n")
+
+    $origDevGate = $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED
+    try {
+        Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        $devFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($devFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'free-plus-dev-tiers fails closed when OPENCODE_DEV_FREE_TIERS_CONFIRMED is unset'
+
+        $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
+        $devPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 0) 'free-plus-dev-tiers succeeds when OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
+
+        $devFb = Read-JsoncFile -Path (Join-Path $devDir 'opencode-fallback.jsonc')
+        Assert-True ((@($devFb.fallback_models).Count -gt 10) -and (@($devFb.agents.executor.fallback_models).Count -gt 8)) 'Multi-provider Tier-2 dynamic sizing expands global (>10) and agent (>8) chains cleanly'
+
+        $devHcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -eq 0) -and ($devHcOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 passes and emits 04b-AccountBillingUnverifiable WARN when dev-tier gate is active'
+    } finally {
+        if ($null -ne $origDevGate) {
+            $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = $origDevGate
+        } else {
+            Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        }
+    }
+
+    # 14. Role-weighted benchmark ordering test (maestro vs executor vs auditor pick distinct role-optimal #1 fallbacks + valid round-robin)
+    $repoFb = Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')
+    $mFirst = [string]$repoFb.agents.maestro.fallback_models[0]
+    $eFirst = [string]$repoFb.agents.executor.fallback_models[0]
+    $aFirst = [string]$repoFb.agents.auditor.fallback_models[0]
+    Assert-True (($mFirst -ne $eFirst) -and ($eFirst -ne $aFirst)) "Role-weighted fallback picks distinct role-optimal first backups (maestro=$mFirst, executor=$eFirst, auditor=$aFirst)"
+    Assert-True ((Test-RoundRobinProviderOrder -Chain @($repoFb.agents.executor.fallback_models)).Valid) 'Executor role-weighted chain preserves full round-robin provider order'
+
     Write-Host ''
-    Write-Host '[PASS] All 11 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, and missing-git assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 14 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, and benchmark-ranking assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

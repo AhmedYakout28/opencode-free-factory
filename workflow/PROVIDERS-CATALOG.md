@@ -1,17 +1,29 @@
-# Complete OpenCode v2.4.4 Provider & Services Catalog
+# Complete OpenCode Provider & Services Catalog
 
-- **Generated from**: local OpenCode cache `models.json` (`opencode v2.4.4`)
+- **Generated from**: local OpenCode cache `models.json` (`opencode v2.4.5`)
 - **Total providers in catalog**: **327** (**74** with `$0/0` entries, **253** paid/BYOK/enterprise)
 - **Links Verified**: Live HTTP check completed on `2026-12-05` (see status column; `403 Browser-Only` indicates anti-bot challenge that works in a normal browser)
+- **See Also**: [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md) (ranked 3-stage model tables) & [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md) (skills & plugins efficiency guide)
 
 ## Quick-Start: How to Register, Connect Keys in OpenCode & Auto-Sync
 
-1. **Register & copy an API key** from any recommended provider in Section 1 below (start with `nvidia`, `openrouter`, `kilo`, `modelscope`, `aihubmix`, `zai`, and `cohere`).
+0. **Recommended Single-Command Batch Wizard (Opens Each Key Page, Syncs & Audits Skills)**:
+   ```powershell
+   Set-Location 'C:\AIClipAgent\opencode-free-factory'
+   .\workflow\connect-free-providers.ps1 -StatusOnly
+   .\workflow\connect-free-providers.ps1
+   .\workflow\connect-free-providers.ps1 -AuditSkills
+   ```
+   *(The wizard skips providers already connected in OpenCode, opens each remaining key URL one by one, accepts direct masked paste or `c` + Enter from Clipboard, runs `sync-providers.ps1 -ProbeLive`, deploys live, and runs a skills/plugins audit automatically.)*
+
+1. **Or manually register & copy an API key** from any recommended provider in Section 1 below (start with `nvidia`, `openrouter`, `kilo`, `modelscope`, `aihubmix`, `zai`, and `cohere`).
 2. **Connect the key in OpenCode** using either option:
    - **Option A (Inside OpenCode TUI / Desktop)**: Run `/connect`, type the **Provider ID** (exact ID from the table below, e.g. `nvidia`), and paste the API key.
-   - **Option B (From PowerShell CLI)**:
+   - **Option B (From PowerShell CLI — resolves latest installed CLI dynamically)**:
      ```powershell
-     & "C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe" auth login
+     Set-Location 'C:\AIClipAgent\opencode-free-factory'
+     . .\workflow\common.ps1
+     & (Resolve-OpenCodeCli) auth login
      ```
 3. **Auto-sync `allowlist.json`, rebuild interleaved fallback chains & deploy live**:
    ```powershell

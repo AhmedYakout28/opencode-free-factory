@@ -23,14 +23,15 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 | Preset | Allowed `cost_class` | Policy & Fail-Closed Billing Gate |
 |---|---|---|
 | **`strict-free-no-copilot`** *(default)* | `zero_billing` | Unconditional zero-billing cloud endpoints only (`opencode/*-free`, `openrouter/*:free`, and verified `$0/0` synced providers). Zero `github-copilot/*` and zero `google/*` routes. |
+| `free-plus-dev-tiers` | `zero_billing`, `dev_free_tier_only` | **Fail-closed**: adds zero-card developer free-tier providers (`groq`, `cerebras`, `sambanova`, `mistral`); requires `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'`. |
 | `free-plus-copilot` | `zero_billing`, `copilot_entitlement` | **Not unconditionally zero-billing**: GitHub moved Copilot to **AI Credits usage-based billing (June 2026+)** where included credits can run out and incur overage charges unless additional usage is capped at `$0.00` with stop-usage enabled in GitHub Billing. Fail-closed behind `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'`. Account billing settings cannot be verified automatically via OAuth. |
 | `free-plus-google` | `zero_billing`, `google_free_tier_only` | **Fail-closed**: requires `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED = 'true'` confirming an unbilled Google AI Studio project. |
 | `free-plus-copilot-and-google` | `zero_billing`, `copilot_entitlement`, `google_free_tier_only` | **Fail-closed**: requires both `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'` and `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED = 'true'`. |
 
-### Provider Verification & Dynamic Adaptation
+### Provider Verification, Benchmark Ranking & Skills Guides
 - **Live-verified zero-billing routes**: `opencode/*` (7 models + controlled fallback) and `openrouter/*:free` (cross-provider fallback verified live).
-- **Account-gated / unverified routes on default host**: `github-copilot/*` and `google/*` are disabled by default and fail closed unless their billing confirmation env vars are explicitly set. Do not treat them as live-verified until your own account completes `smoke-test.ps1`.
-- **Adding any new OpenCode provider (`sync-providers.ps1`)**: See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md) for all **327** OpenCode v2.4.4 providers (**74** with `$0/0` entries). After running `opencode-cli.exe auth login` (or `/connect`) for any new zero-card provider (e.g. `nvidia`, `kilo`, `modelscope`, `zai`, `cohere`), run `.\workflow\sync-providers.ps1 -ProbeLive` to test new `$0/0` tool-call models, admit passing ones into `allowlist.json`, and rebuild round-robin interleaved chains automatically.
+- **Account-gated / unverified routes on default host**: `github-copilot/*`, `google/*`, and `dev_free_tier_only` (`groq`, `cerebras`, `sambanova`, `mistral`) are disabled by default and fail closed unless their confirmation env vars are explicitly set. Do not treat them as live-verified until your own account completes `smoke-test.ps1`.
+- **Adding providers & ranking fallback chains**: Run `.\workflow\connect-free-providers.ps1` to connect all 11 free external providers interactively, probe live models, rank them per role (`maestro`, `executor`, `auditor`) via `role_scores` in `allowlist.json`, deploy, and audit skills. See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md), [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md), and [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md).
 
 ## Honest Privacy Disclosure (Non-ZDR)
 
@@ -42,8 +43,16 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 # 1. Validate 3-role crew, billing gates, full round-robin interleaving, secret hygiene, and live catalog
 powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1
 
-# 2. Dynamically admit $0/0 tool-call models from newly connected OpenCode providers & rebuild chains
+# 2. Interactive batch wizard: connect all 11 free external providers, auto-sync, deploy & audit skills
+.\workflow\connect-free-providers.ps1 -StatusOnly
+.\workflow\connect-free-providers.ps1
+.\workflow\connect-free-providers.ps1 -AuditSkills
+
+# 3. Dynamically admit $0/0 tool-call models from newly connected OpenCode providers & rebuild chains
 .\workflow\sync-providers.ps1 -ProbeLive
+# Or include verified zero-card developer free tiers:
+$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
+.\workflow\sync-providers.ps1 -ProbeLive -IncludeDevFreeTiers
 
 # 3. Inspect active models or switch role / preset (strict-free-no-copilot is default)
 .\workflow\switch-models.ps1 -List
