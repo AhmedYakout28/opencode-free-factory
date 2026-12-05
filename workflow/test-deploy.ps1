@@ -74,7 +74,7 @@ try {
     foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
         Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
         Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
@@ -283,7 +283,7 @@ try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $devDir -BackupRoot (Join-Path $tempRoot 'dev-bk') -OfflineCatalogOnly | Out-Null
     $devAl = Get-Allowlist -ConfigRoot $devDir
-    $devAl.models | Add-Member -MemberType NoteProperty -Name 'groq/openai/gpt-oss-120b' -Value ([pscustomobject]@{
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'groq/synthetic/dev-tier-test-model' -Value ([pscustomobject]@{
         cost_class  = 'dev_free_tier_only'
         tier        = 2
         family      = 'gpt-oss'
@@ -336,8 +336,216 @@ try {
     Assert-True (($mFirst -ne $eFirst) -and ($eFirst -ne $aFirst)) "Role-weighted fallback picks distinct role-optimal first backups (maestro=$mFirst, executor=$eFirst, auditor=$aFirst)"
     Assert-True ((Test-RoundRobinProviderOrder -Chain @($repoFb.agents.executor.fallback_models)).Valid) 'Executor role-weighted chain preserves full round-robin provider order'
 
+    # 15. Full-cost metadata validator (Test-ZeroCostMetadata)
+    $pureZeroCost = [pscustomobject]@{
+        input = 0; output = 0; cache_read = 0; cache_write = 0
+        context_over_200k = [pscustomobject]@{ input = 0; output = 0 }
+        tiers = @([pscustomobject]@{ input = 0; output = 0; tier = [pscustomobject]@{ type = 'context'; size = 272000 } })
+    }
+    $badCacheRead = [pscustomobject]@{ input = 0; output = 0; cache_read = 0.01 }
+    $badCacheWrite = [pscustomobject]@{ input = 0; output = 0; cache_write = 0.02 }
+    $badOver200k = [pscustomobject]@{ input = 0; output = 0; context_over_200k = [pscustomobject]@{ input = 0.5; output = 0 } }
+    $badTierOut = [pscustomobject]@{ input = 0; output = 0; tiers = @([pscustomobject]@{ input = 0; output = 0.1; tier = [pscustomobject]@{ type = 'context'; size = 200000 } }) }
+    $missingOut = [pscustomobject]@{ input = 0 }
+    Assert-True (Test-ZeroCostMetadata -CostObj $pureZeroCost) 'Test-ZeroCostMetadata accepts $0/0 with zero cache_read/cache_write/tiers and context threshold descriptor'
+    Assert-True ((-not (Test-ZeroCostMetadata -CostObj $badCacheRead)) -and (-not (Test-ZeroCostMetadata -CostObj $badCacheWrite)) -and (-not (Test-ZeroCostMetadata -CostObj $badOver200k)) -and (-not (Test-ZeroCostMetadata -CostObj $badTierOut)) -and (-not (Test-ZeroCostMetadata -CostObj $missingOut)) -and (-not (Test-ZeroCostMetadata -CostObj $null))) 'Test-ZeroCostMetadata rejects non-zero cache_read, cache_write, context_over_200k, tiers, missing output, or null cost'
+
+    # 16. sync-providers fail-closed unprobed candidates + secondary cost rejection
+    $syncIso = Join-Path $tempRoot 'sync-iso'
+    New-Item -ItemType Directory -Path $syncIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $syncIso -BackupRoot (Join-Path $tempRoot 'sync-bk') -OfflineCatalogOnly | Out-Null
+    $syncAl = Get-Allowlist -ConfigRoot $syncIso
+    $stubCatalogList = @($syncAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder', 'synthetic/sneaky-cache')
+    $stubModelsTxt = Join-Path $tempRoot 'stub-models.txt'
+    Write-Utf8NoBom -Path $stubModelsTxt -Content (($stubCatalogList -join "`n") + "`n")
+    $stubCmd = Join-Path $tempRoot 'stub-opencode.cmd'
+    Write-Utf8NoBom -Path $stubCmd -Content ("@echo off`r`nif `"%1`"==`"models`" (`r`n  type `"$stubModelsTxt`"`r`n  exit /b 0`r`n)`r`necho unknown cmd`r`nexit /b 1`r`n")
+    $fakeModelsJson = Join-Path $tempRoot 'fake-models.json'
+    $fakeDbObj = @{
+        synthetic = @{
+            models = @{
+                'free-coder' = @{
+                    tool_call = $true
+                    reasoning = $true
+                    limit = @{ context = 256000; output = 64000 }
+                    cost = @{ input = 0; output = 0; cache_read = 0; cache_write = 0 }
+                }
+                'sneaky-cache' = @{
+                    tool_call = $true
+                    reasoning = $true
+                    limit = @{ context = 256000; output = 64000 }
+                    cost = @{ input = 0; output = 0; cache_read = 0.05 }
+                }
+            }
+        }
+    }
+    Write-Utf8NoBom -Path $fakeModelsJson -Content ($fakeDbObj | ConvertTo-Json -Depth 10)
+    $syncScriptPath = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
+    $syncOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $syncIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+    Assert-True ($LASTEXITCODE -eq 0) 'sync-providers.ps1 exits 0 cleanly in unprobed discovery mode'
+    $syncAlAfter = Get-Allowlist -ConfigRoot $syncIso
+    $syncFbRaw = [System.IO.File]::ReadAllText((Join-Path $syncIso 'opencode-fallback.jsonc'), [System.Text.Encoding]::UTF8)
+    $freeCheck = Test-AllowedModelRef -ModelRef 'synthetic/free-coder' -Allowlist $syncAlAfter -PresetName 'strict-free-no-copilot'
+    Assert-True (($null -ne $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/free-coder']) -and ($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/free-coder']) -and ($syncFbRaw -notmatch 'synthetic/free-coder') -and (-not $freeCheck.Valid)) 'Unprobed sync places free-coder only in pending_unverified_candidates, never allowlist.models or fallback chains'
+    Assert-True (($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/sneaky-cache']) -and ($null -eq $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/sneaky-cache'])) 'sync-providers.ps1 rejects sneaky-cache model with non-zero cache_read'
+
+    # 17. Atomic rollback when sync-providers fails after modifying allowlist
+    $atomicIso = Join-Path $tempRoot 'atomic-iso'
+    New-Item -ItemType Directory -Path $atomicIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $atomicIso -BackupRoot (Join-Path $tempRoot 'atomic-bk') -OfflineCatalogOnly | Out-Null
+    $atomicOcPath = Join-Path $atomicIso 'opencode.json'
+    $atomicOcObj = Read-JsonFile -Path $atomicOcPath
+    $atomicOcObj.model = 'synthetic/unlisted-broken-model'
+    Write-Utf8NoBom -Path $atomicOcPath -Content (($atomicOcObj | ConvertTo-Json -Depth 10) + "`n")
+    $atomicAlPath = Join-Path $atomicIso 'workflow\allowlist.json'
+    $atomicAlBefore = [System.IO.File]::ReadAllText($atomicAlPath, [System.Text.Encoding]::UTF8)
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $atomicOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $atomicIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+        $atomicExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    $atomicAlAfter = [System.IO.File]::ReadAllText($atomicAlPath, [System.Text.Encoding]::UTF8)
+    Assert-True (($atomicExit -ne 0) -and ($atomicAlAfter -eq $atomicAlBefore)) 'sync-providers.ps1 rolls back allowlist.json cleanly if fallback regeneration fails'
+
+    # 18. Cross-family diversity / opaque auto-router rejection + factory-auto-router.js Node unit tests
+    $divAutoIso = Join-Path $tempRoot 'div-auto-iso'
+    New-Item -ItemType Directory -Path $divAutoIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $divAutoIso -BackupRoot (Join-Path $tempRoot 'div-auto-bk') -OfflineCatalogOnly | Out-Null
+    Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'kilo/kilo-auto/free'
+    $divAutoOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($divAutoOut -match 'auto-router')) 'health-check.ps1 Check 07 rejects opaque auto-router as a fixed primary model'
+
+    Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'tokenharbor/deepseek-v4.1-flash:free'
+    $divFamOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($divFamOut -match 'duplicate primary family')) 'health-check.ps1 Check 07 rejects duplicate model family across fixed primaries'
+
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    Assert-True ($null -ne $nodeCmd) 'Node.js runtime available for factory-auto-router.js unit tests'
+    $routerJsUri = ([System.Uri](Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri
+    $allowlistFsPath = (Join-Path $SourceRoot 'workflow\allowlist.json').Replace('\', '\\')
+    $testMjs = Join-Path $tempRoot 'test-auto-router.mjs'
+    $mjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { selectOptimalRoute, resolveSafeVariant, computeDesiredEffort } from "$routerJsUri";
+
+const allowlist = JSON.parse(fs.readFileSync("$allowlistFsPath", "utf8"));
+allowlist.pending_unverified_candidates = {
+  "synthetic/unprobed-god-model": {
+    cost_class: "zero_billing",
+    tier: 1,
+    family: "synthetic",
+    efficiency: "high",
+    role_scores: { maestro: 100, executor: 100, auditor: 100 }
+  }
+};
+
+const avail = new Map([
+  ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high", "max"])],
+  ["opencode/flint-40b-free", new Set(["low", "medium", "high", "xhigh", "max"])],
+  ["opencode/iceman-free", new Set([])],
+  ["kilo/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["none", "medium", "high"])],
+  ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
+  ["tokenharbor/deepseek-v4.1-flash:free", new Set(["low", "high", "max"])],
+  ["google/gemini-3.5-flash-lite", new Set(["low", "medium"])],
+  ["synthetic/unprobed-god-model", new Set(["low", "medium", "high"])],
+]);
+
+// 1. Maestro complex -> high effort + never pending_unverified_candidates
+const rMaestroComplex = selectOptimalRoute({
+  agent: "plan",
+  promptText: "Design a multi-file architecture refactor across auth and routing",
+  fileCount: 3,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.notEqual(rMaestroComplex.baseId, "synthetic/unprobed-god-model");
+assert.equal(rMaestroComplex.role, "maestro");
+assert.equal(rMaestroComplex.desiredEffort, "high");
+assert.equal(rMaestroComplex.variant, "high");
+
+// 2. Executor simple -> low effort + executor complex -> high
+const rExecSimple = selectOptimalRoute({
+  agent: "build",
+  promptText: "Fix typo in README",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.equal(rExecSimple.role, "executor");
+assert.equal(rExecSimple.complexity, "simple");
+assert.equal(rExecSimple.desiredEffort, "low");
+
+const rExecComplex = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Debug complex race condition in async retry worker across multiple files",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.equal(rExecComplex.complexity, "complex");
+assert.equal(rExecComplex.desiredEffort, "high");
+
+// 3. Quota protection caps verbose efficiency=medium models at medium
+assert.equal(computeDesiredEffort("auditor", "complex", "medium"), "medium");
+const cool = new Map([
+  ["provider:opencode", Date.now() + 60000],
+  ["tokenharbor/deepseek-v4.1-flash:free", Date.now() + 60000],
+]);
+const rAuditorFallback = selectOptimalRoute({
+  agent: "auditor",
+  promptText: "Audit git diff carefully",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+  cooldownMap: cool,
+});
+assert.equal(rAuditorFallback.baseId, "kilo/nvidia/nemotron-3-ultra-550b-a55b:free");
+assert.equal(rAuditorFallback.desiredEffort, "medium");
+assert.equal(rAuditorFallback.variant, "medium");
+
+// 4. Fail-safe variants
+assert.equal(resolveSafeVariant("high", new Set([])), undefined);
+assert.equal(resolveSafeVariant("medium", new Set(["low", "high", "max"])), "low");
+assert.equal(resolveSafeVariant("low", new Set(["none", "medium", "high"])), "none");
+
+// 5. Billing gate fail-closed even if preset requested without env confirmation
+const rBlockedGoogle = selectOptimalRoute({
+  agent: "build",
+  promptText: "Refactor helper",
+  allowlist,
+  activePreset: "free-plus-google",
+  env: {},
+  availableModels: new Map([["google/gemini-3.5-flash-lite", new Set(["low"])], ["opencode/flint-40b-free", new Set(["medium"])]]),
+});
+assert.equal(rBlockedGoogle.baseId, "opencode/flint-40b-free");
+console.log("AUTO_ROUTER_UNIT_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testMjs -Content $mjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $nodeOut = (& $nodeCmd.Source $testMjs 2>&1 | Out-String)
+        $nodeExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($nodeExit -eq 0) -and ($nodeOut -match 'AUTO_ROUTER_UNIT_TESTS_OK')) 'factory-auto-router.js Node unit tests passed (role/complexity/effort/quota-cap/safe-variants/cooldown/billing-gates)'
+
     Write-Host ''
-    Write-Host '[PASS] All 14 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, and benchmark-ranking assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 18 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, and Auto-router assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

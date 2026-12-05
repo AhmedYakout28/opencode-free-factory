@@ -86,12 +86,26 @@ if ($Agent -or $Model) {
     }
 
     if (-not $AllowSharedPrimary) {
+        $targetEntryProp = $allowlist.models.PSObject.Properties[$check.Parts.BaseId]
+        $targetEntry = if ($targetEntryProp) { $targetEntryProp.Value } else { $null }
+        if ($targetEntry -and $targetEntry.PSObject.Properties['is_auto_router'] -and $targetEntry.is_auto_router -eq $true) {
+            Write-Host "[FAIL] Cross-family diversity rule: opaque auto-router '$($check.Parts.BaseId)' cannot be set as a fixed primary. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+            exit 1
+        }
+        $targetFamily = if ($targetEntry -and $targetEntry.PSObject.Properties['family']) { ([string]$targetEntry.family).ToLowerInvariant() } else { '' }
+
         $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
         foreach ($otherName in $primaries.Keys) {
             if ($otherName -eq $Agent) { continue }
             $otherBase = (Split-ModelRef -ModelRef $primaries[$otherName]).BaseId
             if ($otherBase -eq $check.Parts.BaseId) {
                 Write-Host "[FAIL] Cross-family diversity rule: '$otherName' already uses '$otherBase'. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+                exit 1
+            }
+            $otherProp = $allowlist.models.PSObject.Properties[$otherBase]
+            $otherFamily = if ($otherProp -and $otherProp.Value.PSObject.Properties['family']) { ([string]$otherProp.Value.family).ToLowerInvariant() } else { '' }
+            if ($targetFamily -and $otherFamily -and ($targetFamily -eq $otherFamily)) {
+                Write-Host "[FAIL] Cross-family diversity rule: '$otherName' ($otherBase) already uses family '$otherFamily'. Pass -AllowSharedPrimary to override." -ForegroundColor Red
                 exit 1
             }
         }

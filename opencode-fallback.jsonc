@@ -2,149 +2,163 @@
 // Active preset: strict-free-no-copilot
 // All models validated against workflow/allowlist.json (no paid/local/broken endpoints).
 {
-  "enabled": true,
-  "active_preset": "strict-free-no-copilot",
-  "cooldown_seconds": 180,
-  "timeout_seconds": 45,
-  "max_fallback_attempts": 15,
-  "notify_on_fallback": true,
-  "retry_on_errors": [
-    401,
-    402,
-    408,
-    429,
-    500,
-    502,
-    503,
-    504,
-    529
-  ],
-  "retryable_error_patterns": [
-    "rate_limit",
-    "rate limit",
-    "too many requests",
-    "quota",
-    "quotaexceeded",
-    "free usage limit reached",
-    "free-models-per-day",
-    "overloaded",
-    "capacity",
-    "unavailable",
-    "model is unavailable",
-    "timeout",
-    "timed out",
-    "connection",
-    "503",
-    "529",
-    "429"
-  ],
-  "fallback_models": [
-    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/mistralai/mistral-large-4-1t-a52b",
-    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-    "opencode/nemotron-3.5-super-vl-free",
-    "cohere/command-a-plus-05-2026",
-    "zai/glm-4.5-flash",
-    "kilo/nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
-    "openrouter/nvidia/nemotron-3.5-super-vl:free",
-    "opencode/iceman-free",
-    "cohere/north-mini-code-1-0",
-    "kilo/kilo-auto/free",
-    "opencode/flint-40b-free",
-    "opencode/hy4-flash-free",
-    "opencode/mimo-v2.6-flash-free"
-  ],
-  "agents": {
-    "maestro": {
-      "fallback_models": [
-        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
-        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "opencode/nemotron-3.5-super-vl-free",
-        "cohere/command-a-plus-05-2026",
-        "zai/glm-4.5-flash",
-        "kilo/nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
-        "opencode/iceman-free",
-        "cohere/north-mini-code-1-0",
-        "kilo/kilo-auto/free",
-        "opencode/hy4-flash-free",
-        "opencode/flint-40b-free"
-      ]
-    },
-    "executor": {
-      "fallback_models": [
-        "opencode/flint-40b-free",
-        "kilo/recursive/flint-v1.1:free",
-        "openrouter/recursive/flint-v1.1:free",
-        "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "cohere/north-mini-code-1-0",
-        "zai/glm-4.5-flash",
-        "opencode/deepseek-v4.1-flash-free",
-        "kilo/nvidia/nemotron-3.5-super-vl:free",
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "cohere/north-mini-code-1.0",
-        "opencode/nemotron-3.5-super-vl-free",
-        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "opencode/mimo-v2.6-flash-free"
-      ]
-    },
-    "auditor": {
-      "fallback_models": [
-        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
-        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "opencode/deepseek-v4.1-flash-free",
-        "cohere/command-a-plus-05-2026",
-        "zai/glm-4.5-flash",
-        "kilo/nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
-        "opencode/nemotron-3.5-super-vl-free",
-        "cohere/north-mini-code-1-0",
-        "kilo/kilo-auto/free",
-        "opencode/hy4-flash-free",
-        "opencode/flint-40b-free"
-      ]
-    },
-    "build": {
-      "fallback_models": [
-        "opencode/flint-40b-free",
-        "kilo/recursive/flint-v1.1:free",
-        "openrouter/recursive/flint-v1.1:free",
-        "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "cohere/north-mini-code-1-0",
-        "zai/glm-4.5-flash",
-        "opencode/nemotron-3.5-super-vl-free",
-        "kilo/nvidia/nemotron-3.5-super-vl:free",
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "cohere/north-mini-code-1.0",
-        "opencode/mimo-v2.6-flash-free",
-        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "opencode/hy4-flash-free"
-      ]
-    },
-    "plan": {
-      "fallback_models": [
-        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
-        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "opencode/nemotron-3.5-super-vl-free",
-        "cohere/command-a-plus-05-2026",
-        "zai/glm-4.5-flash",
-        "kilo/nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
-        "opencode/iceman-free",
-        "cohere/north-mini-code-1-0",
-        "kilo/kilo-auto/free",
-        "opencode/hy4-flash-free",
-        "opencode/flint-40b-free"
-      ]
-    }
-  }
+    "enabled":  true,
+    "active_preset":  "strict-free-no-copilot",
+    "cooldown_seconds":  180,
+    "timeout_seconds":  45,
+    "max_fallback_attempts":  19,
+    "notify_on_fallback":  true,
+    "retry_on_errors":  [
+                            401,
+                            402,
+                            408,
+                            429,
+                            500,
+                            502,
+                            503,
+                            504,
+                            529
+                        ],
+    "retryable_error_patterns":  [
+                                     "rate_limit",
+                                     "rate limit",
+                                     "too many requests",
+                                     "quota",
+                                     "quotaexceeded",
+                                     "free usage limit reached",
+                                     "free-models-per-day",
+                                     "overloaded",
+                                     "capacity",
+                                     "unavailable",
+                                     "model is unavailable",
+                                     "timeout",
+                                     "timed out",
+                                     "connection",
+                                     "503",
+                                     "529",
+                                     "429"
+                                 ],
+    "fallback_models":  [
+                            "tokenharbor/deepseek-v4.1-flash:free",
+                            "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+                            "nvidia/mistralai/mistral-large-4-1t-a52b",
+                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                            "inferx/Qwen3-Coder-Next-FP8",
+                            "opencode/nemotron-3.5-super-vl-free",
+                            "cohere/command-a-plus-05-2026",
+                            "zai/glm-4.5-flash",
+                            "tokenharbor/deepseek-v4-flash:free",
+                            "kilo/nvidia/nemotron-3.5-super-vl:free",
+                            "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                            "inferx/Qwen3.6-35B-A3B-FP8",
+                            "opencode/iceman-free",
+                            "cohere/north-mini-code-1.0",
+                            "tokenharbor/mimo-v2.5:free",
+                            "opencode/flint-40b-free",
+                            "opencode/hy4-flash-free",
+                            "opencode/mimo-v2.6-flash-free"
+                        ],
+    "agents":  {
+                   "maestro":  {
+                                   "fallback_models":  [
+                                                           "tokenharbor/deepseek-v4.1-flash:free",
+                                                           "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                           "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                           "opencode/nemotron-3.5-super-vl-free",
+                                                           "inferx/Qwen3.6-35B-A3B-FP8",
+                                                           "cohere/command-a-plus-05-2026",
+                                                           "zai/glm-4.5-flash",
+                                                           "tokenharbor/deepseek-v4-flash:free",
+                                                           "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                           "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                           "opencode/iceman-free",
+                                                           "inferx/Qwen3-Coder-Next-FP8",
+                                                           "opencode/hy4-flash-free",
+                                                           "opencode/flint-40b-free"
+                                                       ]
+                               },
+                   "executor":  {
+                                    "fallback_models":  [
+                                                            "inferx/Qwen3-Coder-Next-FP8",
+                                                            "kilo/recursive/flint-v1.1:free",
+                                                            "openrouter/recursive/flint-v1.1:free",
+                                                            "opencode/deepseek-v4.1-flash-free",
+                                                            "tokenharbor/deepseek-v4.1-flash:free",
+                                                            "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                            "cohere/north-mini-code-1.0",
+                                                            "zai/glm-4.5-flash",
+                                                            "inferx/Qwen3.6-35B-A3B-FP8",
+                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                            "opencode/nemotron-3.5-super-vl-free",
+                                                            "tokenharbor/deepseek-v4-flash:free",
+                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+                                                            "opencode/mimo-v2.6-flash-free",
+                                                            "opencode/hy4-flash-free"
+                                                        ]
+                                },
+                   "auditor":  {
+                                   "fallback_models":  [
+                                                           "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                           "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                           "opencode/deepseek-v4.1-flash-free",
+                                                           "tokenharbor/deepseek-v4.1-flash:free",
+                                                           "inferx/Qwen3.6-35B-A3B-FP8",
+                                                           "cohere/command-a-plus-05-2026",
+                                                           "zai/glm-4.5-flash",
+                                                           "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                           "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                           "opencode/nemotron-3.5-super-vl-free",
+                                                           "tokenharbor/deepseek-v4-flash:free",
+                                                           "inferx/Qwen3-Coder-Next-FP8",
+                                                           "opencode/hy4-flash-free",
+                                                           "opencode/flint-40b-free"
+                                                       ]
+                               },
+                   "build":  {
+                                 "fallback_models":  [
+                                                         "inferx/Qwen3-Coder-Next-FP8",
+                                                         "opencode/flint-40b-free",
+                                                         "kilo/recursive/flint-v1.1:free",
+                                                         "openrouter/recursive/flint-v1.1:free",
+                                                         "tokenharbor/deepseek-v4.1-flash:free",
+                                                         "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                         "cohere/north-mini-code-1.0",
+                                                         "zai/glm-4.5-flash",
+                                                         "inferx/Qwen3.6-35B-A3B-FP8",
+                                                         "opencode/nemotron-3.5-super-vl-free",
+                                                         "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                         "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                         "tokenharbor/deepseek-v4-flash:free",
+                                                         "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+                                                         "opencode/mimo-v2.6-flash-free",
+                                                         "opencode/hy4-flash-free"
+                                                     ]
+                             },
+                   "plan":  {
+                                "fallback_models":  [
+                                                        "tokenharbor/deepseek-v4.1-flash:free",
+                                                        "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+                                                        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                        "opencode/nemotron-3.5-super-vl-free",
+                                                        "inferx/Qwen3.6-35B-A3B-FP8",
+                                                        "cohere/command-a-plus-05-2026",
+                                                        "zai/glm-4.5-flash",
+                                                        "tokenharbor/deepseek-v4-flash:free",
+                                                        "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                        "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                        "opencode/iceman-free",
+                                                        "inferx/Qwen3-Coder-Next-FP8",
+                                                        "opencode/hy4-flash-free",
+                                                        "opencode/flint-40b-free"
+                                                    ]
+                            }
+               }
 }
