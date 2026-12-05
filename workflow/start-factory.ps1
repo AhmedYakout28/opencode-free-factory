@@ -5,6 +5,7 @@
 
 param(
     [string]$ConfigRoot,
+    [switch]$SyncProviders,
     [switch]$NoOpenCode,
     [switch]$SkipHealthCheck
 )
@@ -26,6 +27,16 @@ Write-Host '==============================================================' -For
 Write-Host '       OPENCODE FREE FACTORY v2 - CLOUD-ONLY STARTUP          ' -ForegroundColor Cyan
 Write-Host '==============================================================' -ForegroundColor Cyan
 Write-Host "ConfigRoot: $ConfigRoot"
+
+if ($SyncProviders) {
+    Write-Host ''
+    $syncPath = Join-Path $ConfigRoot 'workflow\sync-providers.ps1'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $syncPath -ConfigRoot $ConfigRoot
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[FAIL] Provider sync failed.' -ForegroundColor Red
+        exit 1
+    }
+}
 
 if (-not $SkipHealthCheck) {
     Write-Host ''

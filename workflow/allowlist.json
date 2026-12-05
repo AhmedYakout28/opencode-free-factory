@@ -2,9 +2,9 @@
   "schema_version": 1,
   "catalog_snapshot": {
     "cli_version": "2.4.4",
-    "captured_at_utc": "2026-12-04T19:15:16Z",
-    "model_count": 409,
-    "sha256": "0e2f46f12cd4049e01eb8a288d27cb780e6555bfbdc695600cdbad7c1a947519"
+    "captured_at_utc": "2026-12-05T01:38:58Z",
+    "model_count": 408,
+    "sha256": "d55cc671320f8f0877e1f6017a7a96630528d3c32f0d971a9e41e88f8dd2d6dd"
   },
   "allowed_variants": [
     "low",
@@ -16,97 +16,107 @@
     "lmstudio/",
     "vllm/",
     "anthropic/",
-    "openai/",
-    "groq/",
-    "requesty/",
-    "unorouter/",
-    "kilo/",
-    "nvidia/",
-    "cloudflare/"
+    "openai/"
   ],
   "excluded_broken_models": {
     "opencode/seaglass-alpha-free": "Timed out (>15s) during live probe on 2026-12-04",
     "opencode/tidepool-alpha-free": "HTTP 400 Model is unavailable during live probe on 2026-12-04",
-    "opencode/big-pickle": "Excluded per v1 audit privacy/ZDR contradiction"
+    "opencode/big-pickle": "Excluded per v1 audit privacy/ZDR contradiction",
+    "openrouter/google/gemma-4-31b-it:free": "Timed out (>25s) during live probe on 2026-12-05"
   },
   "presets": {
+    "strict-free-no-copilot": {
+      "description": "Default zero-billing preset: strictly $0/0 free endpoints (opencode/*-free, openrouter/*:free, and verified 0/0 synced providers). Zero github-copilot/* and zero google/* routes.",
+      "allowed_cost_classes": [
+        "zero_billing"
+      ],
+      "requires_envs": []
+    },
     "free-plus-copilot": {
-      "description": "Zero-billing cloud models (opencode/*-free + openrouter/*:free) with github-copilot/* subscription safety net. Excludes google/* unless explicitly opted in.",
+      "description": "Adds GitHub Copilot fallbacks limited to the account's included AI Credits allowance. NOT unconditionally zero-billing: requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming a $0.00 additional-usage budget with stop-usage behavior in GitHub Billing.",
       "allowed_cost_classes": [
         "zero_billing",
         "copilot_entitlement"
       ],
-      "requires_env": null
+      "requires_envs": [
+        "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED"
+      ]
     },
-    "strict-free-no-copilot": {
-      "description": "Strictly zero-billing endpoints only (opencode/*-free + openrouter/*:free). Zero github-copilot/* and zero google/* entries.",
+    "free-plus-google": {
+      "description": "Adds Google AI Studio models ONLY when OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirms an unbilled AI Studio project.",
       "allowed_cost_classes": [
-        "zero_billing"
+        "zero_billing",
+        "google_free_tier_only"
       ],
-      "requires_env": null
+      "requires_envs": [
+        "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+      ]
     },
     "free-plus-copilot-and-google": {
-      "description": "Adds google/* models ONLY when OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirms an unbilled AI Studio project.",
+      "description": "Adds both Copilot (included AI Credits with $0 stop-usage budget) and Google AI Studio (unbilled project); requires both confirmation env vars.",
       "allowed_cost_classes": [
         "zero_billing",
         "copilot_entitlement",
         "google_free_tier_only"
       ],
-      "requires_env": "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+      "requires_envs": [
+        "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED",
+        "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+      ]
     }
   },
   "models": {
     "opencode/deepseek-v4.1-flash-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified free completion on 2026-12-04 (~5000ms, cost=0); orchestrator default"
+      "notes": "Live-verified free completion (cost=0); maestro default"
     },
     "opencode/nemotron-3.5-super-vl-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified free completion on 2026-12-04 (2507ms, cost=0); deep planner default"
+      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
     },
     "opencode/flint-40b-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified completion & read tool-call on 2026-12-04 (3775ms, cost=0); executor default"
+      "notes": "Live-verified completion & read tool-call (cost=0); executor default"
     },
     "opencode/iceman-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified free completion on 2026-12-04 (2647ms, cost=0); critic default"
+      "notes": "Live-verified free completion (cost=0); auditor default"
     },
     "opencode/hy4-flash-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified free completion on 2026-12-04 (3906ms, cost=0); verifier default"
+      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
     },
     "opencode/nemotron-3.5-lightning-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified fast free completion on 2026-12-04 (2472ms, cost=0); small_model & fast fallback"
+      "notes": "Live-verified fast free completion (cost=0); small_model & fallback"
     },
     "opencode/mimo-v2.6-flash-free": {
       "cost_class": "zero_billing",
       "tier": 1,
-      "notes": "Live-verified free completion on 2026-12-04 (7229ms, cost=0); fallback tier 1"
-    },
-    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "notes": "OpenRouter :free tier (50 req/day cap without credit); tier 2 fallback"
+      "notes": "Live-verified free completion (cost=0); tier 1 fallback"
     },
     "openrouter/nvidia/nemotron-3.5-super-vl:free": {
       "cost_class": "zero_billing",
       "tier": 2,
-      "notes": "OpenRouter :free tier; tier 2 fallback"
+      "notes": "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
+    },
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "notes": "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
     },
     "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
       "cost_class": "zero_billing",
       "tier": 2,
       "notes": "OpenRouter :free tier; tier 2 fallback"
     },
-    "openrouter/google/gemma-4-31b-it:free": {
+    "openrouter/google/gemma-4-26b-a4b-it:free": {
       "cost_class": "zero_billing",
       "tier": 2,
       "notes": "OpenRouter :free tier; tier 2 fallback"
@@ -119,22 +129,22 @@
     "github-copilot/gpt-5.4-nano": {
       "cost_class": "copilot_entitlement",
       "tier": 3,
-      "notes": "Copilot lightweight safety-net fallback; skipped automatically if account has no Copilot entitlement"
+      "notes": "Copilot AI Credits (June 2026+) included-allowance safety net; gated behind OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming $0 additional-usage stop-usage budget"
     },
     "github-copilot/mai-code-2-flash": {
       "cost_class": "copilot_entitlement",
       "tier": 3,
-      "notes": "Copilot coding safety-net fallback; skipped automatically if unavailable"
+      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
     },
     "github-copilot/gemini-3.8-flash": {
       "cost_class": "copilot_entitlement",
       "tier": 3,
-      "notes": "Copilot safety-net fallback; skipped automatically if unavailable"
+      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
     },
     "github-copilot/gpt-5.3-codex": {
       "cost_class": "copilot_entitlement",
       "tier": 3,
-      "notes": "Copilot coding safety-net fallback; skipped automatically if unavailable"
+      "notes": "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
     },
     "google/gemini-3.5-flash-lite": {
       "cost_class": "google_free_tier_only",

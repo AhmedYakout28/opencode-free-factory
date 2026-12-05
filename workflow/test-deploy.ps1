@@ -134,8 +134,61 @@ try {
     $hcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $secretRepo 'workflow\health-check.ps1') -ConfigRoot $secretRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($hcOut -match 'Secret matches:')) 'health-check.ps1 Check 10 detects synthetic gho_ GitHub OAuth token and exits non-zero'
 
+    # 9. Copilot AI Credits fail-closed billing gate (Codex P1 #1)
+    $gateCopy = Join-Path $tempRoot 'gate-copy'
+    New-Item -ItemType Directory -Path $gateCopy -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $gateCopy -BackupRoot (Join-Path $tempRoot 'gate-bk') -OfflineCatalogOnly | Out-Null
+    $origCopilotGate = $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED
+    try {
+        Remove-Item Env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED -ErrorAction SilentlyContinue
+        $swFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($swFailOut -match 'OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED')) 'free-plus-copilot fails closed when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED is unset'
+
+        $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'
+        $swPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 0) 'free-plus-copilot succeeds when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true'
+        $hcWarnOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\health-check.ps1') -ConfigRoot $gateCopy -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -eq 0) -and ($hcWarnOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 emits 04b-AccountBillingUnverifiable WARN when Copilot gate is active'
+    } finally {
+        if ($null -ne $origCopilotGate) {
+            $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = $origCopilotGate
+        } else {
+            Remove-Item Env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED -ErrorAction SilentlyContinue
+        }
+    }
+
+    # 10. Malformed later-segment provider interleaving rejection (Codex P2 #3)
+    $badOrderDir = Join-Path $tempRoot 'bad-order'
+    New-Item -ItemType Directory -Path $badOrderDir -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $badOrderDir -BackupRoot (Join-Path $tempRoot 'bad-order-bk') -OfflineCatalogOnly | Out-Null
+    $badFbObj = Read-JsoncFile -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc')
+    # Index 0!=1 (passes naive first-pair check), but index 3 violates round-robin!
+    $badFbObj.fallback_models = @(
+        'opencode/nemotron-3.5-super-vl-free',
+        'openrouter/nvidia/nemotron-3.5-super-vl:free',
+        'opencode/flint-40b-free',
+        'opencode/iceman-free',
+        'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'
+    )
+    Write-Utf8NoBom -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc') -Content ($badFbObj | ConvertTo-Json -Depth 10)
+    $badOrderOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $badOrderDir 'workflow\health-check.ps1') -ConfigRoot $badOrderDir -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($badOrderOut -match 'Round-robin order violated at index 3')) 'health-check.ps1 rejects misordered later segment at index 3'
+
+    # 11. Missing-git executable fail-closed secret scan test (Codex P2 #4)
+    $origPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$PSHome"
+        $noGitOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $SourceRoot 'workflow\health-check.ps1') -ConfigRoot $SourceRoot -OfflineCatalogOnly 2>&1 | Out-String)
+        $noGitExit = $LASTEXITCODE
+    } finally {
+        $env:PATH = $origPath
+    }
+    Assert-True (($noGitExit -ne 0) -and ($noGitOut -match '10-SecretAndGitHygiene') -and ($noGitOut -match 'unavailable')) 'health-check.ps1 fails closed when git executable is missing'
+
     Write-Host ''
-    Write-Host '[PASS] All isolated deploy, rollback, HOME, semver, preflight, and secret assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 11 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, and missing-git assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

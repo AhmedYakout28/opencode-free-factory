@@ -1,0 +1,41 @@
+name: Windows PowerShell 5.1 CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'ai/**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    name: PS 5.1 Health Check & Deploy Regression Suite
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Windows PowerShell 5.1 runtime
+        shell: powershell
+        run: |
+          Write-Host "PSVersion=$($PSVersionTable.PSVersion)"
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+
+      - name: Run offline health-check suite
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1 -OfflineCatalogOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run isolated deploy, rollback, interleaving, billing-gate, and secret-hygiene tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\test-deploy.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
