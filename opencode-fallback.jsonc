@@ -40,99 +40,75 @@
                                  ],
     "fallback_models":  [
                             "opencode/nemotron-3.5-super-vl-free",
+                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                            "github-copilot/gpt-5.4-nano",
                             "opencode/flint-40b-free",
+                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                            "github-copilot/mai-code-2-flash",
                             "opencode/iceman-free",
                             "opencode/hy4-flash-free",
                             "opencode/nemotron-3.5-lightning-free",
-                            "opencode/mimo-v2.6-flash-free",
-                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                            "github-copilot/gpt-5.4-nano",
-                            "github-copilot/mai-code-2-flash"
+                            "opencode/mimo-v2.6-flash-free"
                         ],
     "agents":  {
                    "maestro":  {
                                    "fallback_models":  [
                                                            "opencode/nemotron-3.5-super-vl-free",
-                                                           "opencode/flint-40b-free",
-                                                           "opencode/iceman-free",
-                                                           "opencode/hy4-flash-free",
                                                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                            "github-copilot/gpt-5.4-nano",
-                                                           "github-copilot/mai-code-2-flash"
+                                                           "opencode/flint-40b-free",
+                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                           "github-copilot/mai-code-2-flash",
+                                                           "opencode/iceman-free",
+                                                           "opencode/hy4-flash-free"
                                                        ]
                                },
-                   "planner":  {
-                                   "fallback_models":  [
-                                                           "opencode/deepseek-v4.1-flash-free",
-                                                           "opencode/flint-40b-free",
-                                                           "opencode/iceman-free",
-                                                           "opencode/hy4-flash-free",
-                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                           "github-copilot/gpt-5.4-nano",
-                                                           "github-copilot/mai-code-2-flash"
-                                                       ]
-                               },
-                   "critic":  {
-                                  "fallback_models":  [
-                                                          "opencode/deepseek-v4.1-flash-free",
-                                                          "opencode/nemotron-3.5-super-vl-free",
-                                                          "opencode/flint-40b-free",
-                                                          "opencode/hy4-flash-free",
-                                                          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                          "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                          "github-copilot/gpt-5.4-nano",
-                                                          "github-copilot/mai-code-2-flash"
-                                                      ]
-                              },
                    "executor":  {
                                     "fallback_models":  [
                                                             "opencode/deepseek-v4.1-flash-free",
-                                                            "opencode/nemotron-3.5-super-vl-free",
-                                                            "opencode/iceman-free",
-                                                            "opencode/hy4-flash-free",
                                                             "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                             "github-copilot/gpt-5.4-nano",
-                                                            "github-copilot/mai-code-2-flash"
+                                                            "opencode/nemotron-3.5-super-vl-free",
+                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                            "github-copilot/mai-code-2-flash",
+                                                            "opencode/iceman-free",
+                                                            "opencode/hy4-flash-free"
                                                         ]
                                 },
-                   "verifier":  {
-                                    "fallback_models":  [
-                                                            "opencode/deepseek-v4.1-flash-free",
-                                                            "opencode/nemotron-3.5-super-vl-free",
-                                                            "opencode/flint-40b-free",
-                                                            "opencode/iceman-free",
-                                                            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
-                                                            "github-copilot/gpt-5.4-nano",
-                                                            "github-copilot/mai-code-2-flash"
-                                                        ]
-                                },
+                   "auditor":  {
+                                   "fallback_models":  [
+                                                           "opencode/deepseek-v4.1-flash-free",
+                                                           "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                                                           "github-copilot/gpt-5.4-nano",
+                                                           "opencode/nemotron-3.5-super-vl-free",
+                                                           "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                           "github-copilot/mai-code-2-flash",
+                                                           "opencode/flint-40b-free",
+                                                           "opencode/hy4-flash-free"
+                                                       ]
+                               },
                    "build":  {
                                  "fallback_models":  [
                                                          "opencode/nemotron-3.5-super-vl-free",
-                                                         "opencode/flint-40b-free",
-                                                         "opencode/iceman-free",
-                                                         "opencode/hy4-flash-free",
                                                          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                         "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                          "github-copilot/gpt-5.4-nano",
-                                                         "github-copilot/mai-code-2-flash"
+                                                         "opencode/flint-40b-free",
+                                                         "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                         "github-copilot/mai-code-2-flash",
+                                                         "opencode/iceman-free",
+                                                         "opencode/hy4-flash-free"
                                                      ]
                              },
                    "plan":  {
                                 "fallback_models":  [
-                                                        "opencode/deepseek-v4.1-flash-free",
-                                                        "opencode/flint-40b-free",
-                                                        "opencode/iceman-free",
-                                                        "opencode/hy4-flash-free",
+                                                        "opencode/nemotron-3.5-super-vl-free",
                                                         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-                                                        "openrouter/nvidia/nemotron-3.5-super-vl:free",
                                                         "github-copilot/gpt-5.4-nano",
-                                                        "github-copilot/mai-code-2-flash"
+                                                        "opencode/flint-40b-free",
+                                                        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                                                        "github-copilot/mai-code-2-flash",
+                                                        "opencode/iceman-free",
+                                                        "opencode/hy4-flash-free"
                                                     ]
                             }
                }
