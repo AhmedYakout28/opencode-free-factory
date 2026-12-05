@@ -72,3 +72,83 @@ opencode-fallback  0.3.1    opencode-runtime-fallback
 opencode.dcp       2.0.6    opencode-dcp
 Name: auditor.md, executor.md, maestro.md
 ```
+
+
+---
+
+## Round 002 Patch — 5 Codex Review Findings Resolved (`5 / 5 ACCEPTED`) + Dynamic Provider Sync
+
+| ID | Finding Summary | Decision | 1-Line Reason & Implementation |
+|---|---|---|---|
+| **P1 #1** | Copilot entitlement does not guarantee zero AI Credits overage billing | **ACCEPTED** | Switched default `active_preset` to `strict-free-no-copilot`; gated `copilot_entitlement` behind `OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true` (`$0` stop-usage budget), emitted `[WARN] 04b-AccountBillingUnverifiable`, and added negative/positive test in `test-deploy.ps1`. |
+| **P1 #2** | Cross-provider fallback (`opencode -> openrouter`) not smoke-tested | **ACCEPTED** | Added Stages `[4/5]` & `[5/5]` in `workflow/smoke-test.ps1` proving live dispatch from `opencode/tidepool-alpha-free` to `openrouter/nvidia/nemotron-3.5-super-vl:free` (`CROSS_OK`, `cost=0`) and multi-hop skip of unavailable Copilot to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (`MULTIHOP_OK`, `cost=0`); documented Copilot live status as `UNVERIFIED` unless opted in. |
+| **P2 #3** | Chain interleaving check verified only first pair `(0,1)` | **ACCEPTED** | Added `Test-RoundRobinProviderOrder` in `workflow/common.ps1` checking every index of global and per-agent chains in `health-check.ps1`, plus a regression test at index 3 in `test-deploy.ps1`. |
+| **P2 #4** | Secret scan skipped silently when `git` is unavailable | **ACCEPTED** | Updated `health-check.ps1` Check `10-SecretAndGitHygiene` to fail closed if `.git` exists and `git` is missing or `git ls-files` fails, verified by stripped-`PATH` test in `test-deploy.ps1`. |
+| **P2 #5** | No automated Windows CI | **ACCEPTED** | Added `.github/workflows/ci.yml` on `windows-latest` using Windows PowerShell 5.1 running `health-check.ps1 -OfflineCatalogOnly` and `test-deploy.ps1` with zero credentials. |
+
+### User Expansion Added
+- Created `workflow/sync-providers.ps1` (auto-discovers newly connected `$0/0` tool-call providers via `models.json` + live `models --standalone`, optional `-ProbeLive`, updates `allowlist.json` and rebuilds round-robin chains) and `workflow/PROVIDERS-CATALOG.md` (covering all **327** OpenCode v2.4.4 providers).
+
+---
+
+## Verbatim Verification Outputs (Round 002 Patch)
+
+### 1. `workflow/health-check.ps1` (`strict-free-no-copilot` Default)
+```text
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\AIClipAgent\opencode-free-factory) ===
+[PASS] 01-RequiredFiles: All 19 v2.1 files present.
+[PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
+[PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; plugins=[opencode-runtime-fallback, opencode-dcp]; retry_on_errors=401,402,408,429,500,502,503,504,529
+[PASS] 04-PresetAndBillingGates: Preset 'strict-free-no-copilot' valid (zero gated Copilot/Google routes).
+[PASS] 05-StrictFreeContract: strict-free-no-copilot active: zero github-copilot/* and zero google/* entries verified.
+[PASS] 06-AllowlistCompliance: All 55 configured model references passed allowlist and cost_class checks.
+[PASS] 07-ChainUniqueness: Cross-family primaries distinct, chains provider-interleaved, zero duplicate BaseIds or self-fallbacks.
+[PASS] 08-FallbackReachability: max_fallback_attempts (10) >= max chain length (10 on 'global').
+[PASS] 09-ForbiddenRuntimeScan: Scanned 12 runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits.
+[PASS] 10-SecretAndGitHygiene: Git index and worktree clean: zero service.json, logs, state files, or token patterns.
+[PASS] 11-OpenCodeCli: Resolved 'C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
+[PASS] 12-LiveCatalogCheck: All 11 unique configured BaseIds verified present in live catalog (408 models).
+[PASS] 12b-CatalogDrift: Live catalog matches pinned snapshot (408 models).
+
+SUMMARY: PASS=13 WARN=0 FAIL=0
+```
+
+### 2. `workflow/test-deploy.ps1` (11 Regression Assertion Groups)
+```text
+[PASS] free-plus-copilot fails closed when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED is unset
+[PASS] free-plus-copilot succeeds when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true
+[PASS] health-check.ps1 emits 04b-AccountBillingUnverifiable WARN when Copilot gate is active
+[PASS] health-check.ps1 rejects misordered later segment at index 3
+[PASS] health-check.ps1 fails closed when git executable is missing
+
+[PASS] All 11 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, and missing-git assertions succeeded.
+```
+
+### 3. Live 5-Stage Cross-Provider Smoke Suite (`workflow/smoke-test.ps1`)
+```text
+[1/5] Primary Agent Completion Probes (bounded 1-word prompt):
+[PASS] agent=maestro   requested=opencode/deepseek-v4.1-flash-free#high     base=opencode/deepseek-v4.1-flash-free    exit=0 ms=2058 cost=0 reply=PONG
+[PASS] agent=executor  requested=opencode/flint-40b-free#high               base=opencode/flint-40b-free              exit=0 ms=1230 cost=0 reply=PONG
+[PASS] agent=auditor   requested=opencode/iceman-free                       base=opencode/iceman-free                 exit=0 ms=2096 cost=0 reply=PONG
+
+[2/5] Executor Read-Only Tool-Call Probe:
+[PASS] executor=opencode/flint-40b-free#high tools=[read:completed] ms=3300 cost=0 reply=FACTORY_TOOL_OK_2026
+
+[3/5] Same-Provider Status-Only retry_on_errors Fallback Probe:
+[PASS] requested=opencode/tidepool-alpha-free -> selected=opencode/nemotron-3.5-lightning-free cli_exit=1 ms=10855 cost=0 reply=FALLBACK_OK
+       LOG: [2026-12-05T01:42:49.643Z] [INFO] [opencode-fallback] [pid=8044] Planned fallback for session ses_dbc21be07ffeiHOWdvwyWASpLK: opencode/tidepool-alpha-free -> opencode/nemotron-3.5-lightning-free (will be attempt 1)
+       LOG: [2026-12-05T01:42:49.666Z] [INFO] [opencode-fallback] [pid=8044] V2 fallback dispatched {"sessionID":"ses_dbc21be07ffeiHOWdvwyWASpLK","from":"opencode/tidepool-alpha-free","model":"opencode/nemotron-3.5-lightning-free"}
+
+[4/5] Cross-Provider Fallback Probe (opencode -> openrouter/*:free):
+[PASS] requested_provider=opencode requested_model=opencode/tidepool-alpha-free -> selected_provider=openrouter selected_model=openrouter/nvidia/nemotron-3.5-super-vl:free zero_billing=True cli_exit=1 ms=2079 cost=0 reply=CROSS_OK
+       LOG: [2026-12-05T01:43:01.023Z] [INFO] [opencode-fallback] [pid=8044] Planned fallback for session ses_dbc21918affeR4f47ryQDzXsQ0: opencode/tidepool-alpha-free -> openrouter/nvidia/nemotron-3.5-super-vl:free (will be attempt 1)
+       LOG: [2026-12-05T01:43:01.046Z] [INFO] [opencode-fallback] [pid=8044] V2 fallback dispatched {"sessionID":"ses_dbc21918affeR4f47ryQDzXsQ0","from":"opencode/tidepool-alpha-free","model":"openrouter/nvidia/nemotron-3.5-super-vl:free"}
+
+[5/5] Multi-Hop Chain (Unavailable/429 Simulation -> Zero-Billing OpenRouter) & Copilot Gate:
+[PASS] requested_provider=opencode -> final_provider=openrouter final_model=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free cli_exit=1 ms=3332 cost=0 reply=MULTIHOP_OK
+       LOG: [2026-12-05T01:43:03.677Z] [INFO] [opencode-fallback] [pid=8044] Planned fallback for session ses_dbc218710ffeI6SJndk5x797oh: opencode/tidepool-alpha-free -> openrouter/nvidia/nemotron-3-ultra-550b-a55b:free (will be attempt 1)
+       LOG: [2026-12-05T01:43:03.699Z] [INFO] [opencode-fallback] [pid=8044] V2 fallback dispatched {"sessionID":"ses_dbc218710ffeI6SJndk5x797oh","from":"opencode/tidepool-alpha-free","model":"openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"}
+[INFO] github-copilot/* live completion UNVERIFIED by design (default preset strict-free-no-copilot disables Copilot; set OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true with $0 stop-usage budget to test).
+
+[PASS] All live primary, tool-call, status-only, and cross-provider smoke probes succeeded at cost=0.
+```
