@@ -46,8 +46,14 @@ $requiredFiles = @(
     'workflow\smoke-test.ps1',
     'workflow\start-factory.ps1',
     'workflow\sync-providers.ps1',
+    'workflow\connect-free-providers.ps1',
     'workflow\PROVIDERS-CATALOG.md',
+    'workflow\MODEL-BENCHMARKS-GUIDE.md',
+    'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
     'workflow\README.md',
+    'skills\concise-output\SKILL.md',
+    'skills\systematic-debugging\SKILL.md',
+    'skills\strict-verification\SKILL.md',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',
@@ -148,6 +154,7 @@ if ($allowlist -and $activePreset) {
         $reqEnvs = @(Get-PresetRequiredEnvs -PresetObj $presetObj)
         $googleRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) })
         $copilotRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) })
+        $devTierRefs = @($allConfigured | Where-Object { $_.Ref -match '^(?i)(groq|cerebras|sambanova|mistral)/' })
         $missingEnvs = @($reqEnvs | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne 'true' })
 
         if ($missingEnvs.Count -gt 0) {
@@ -156,12 +163,14 @@ if ($allowlist -and $activePreset) {
             Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found github-copilot/* models without `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED='true'."
         } elseif ($googleRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
             Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found google/* models without `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true'."
+        } elseif ($devTierRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found dev-free-tier models (groq/cerebras/sambanova/mistral) without `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true'."
         } else {
             $presetValid = $true
-            $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google routes' }
+            $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google/DevTier routes' }
             Report-Check -Status 'PASS' -Label '04-PresetAndBillingGates' -Detail "Preset '$activePreset' valid ($gateDesc)."
-            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0) {
-                Report-Check -Status 'WARN' -Label '04b-AccountBillingUnverifiable' -Detail 'Account-level billing settings ($0 Copilot AI Credits additional-usage stop / GCP free-tier detachment) cannot be verified automatically; relying on operator confirmation env vars.'
+            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0 -or $devTierRefs.Count -gt 0) {
+                Report-Check -Status 'WARN' -Label '04b-AccountBillingUnverifiable' -Detail 'Account-level billing settings ($0 Copilot AI Credits additional-usage stop / GCP free-tier detachment / zero-card dev-tier accounts) cannot be verified automatically; relying on operator confirmation env vars.'
             }
         }
     } else {
@@ -180,7 +189,8 @@ if ($allowlist) {
     } elseif ($activePreset -eq 'strict-free-no-copilot') {
         $disallowedInStrict = @($allConfigured | Where-Object {
             $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) -or
-            $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase)
+            $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) -or
+            $_.Ref -match '^(?i)(groq|cerebras|sambanova|mistral)/'
         })
         if ($disallowedInStrict.Count -eq 0) {
             Report-Check -Status 'PASS' -Label '05-StrictFreeContract' -Detail 'strict-free-no-copilot active: zero github-copilot/* and zero google/* entries verified.'
@@ -303,7 +313,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }

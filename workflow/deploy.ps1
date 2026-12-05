@@ -38,8 +38,14 @@ $managedFiles = @(
     'workflow\smoke-test.ps1',
     'workflow\start-factory.ps1',
     'workflow\sync-providers.ps1',
+    'workflow\connect-free-providers.ps1',
     'workflow\PROVIDERS-CATALOG.md',
-    'workflow\README.md'
+    'workflow\MODEL-BENCHMARKS-GUIDE.md',
+    'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
+    'workflow\README.md',
+    'skills\concise-output\SKILL.md',
+    'skills\systematic-debugging\SKILL.md',
+    'skills\strict-verification\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(
