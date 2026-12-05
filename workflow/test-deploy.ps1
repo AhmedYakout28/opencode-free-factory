@@ -89,8 +89,48 @@ try {
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'opencode.json'))) -eq $v1OpencodeSentinel) 'Original v1 opencode.json restored by rollback'
     Assert-True (Test-Path (Join-Path $tempTarget 'free-model-router.json')) 'Original v1 free-model-router.json restored by rollback'
 
+    # 5. HOME alignment test (Codex finding 1)
+    $origHome = $env:HOME
+    try {
+        $env:HOME = 'C:\StaleInheritedHome_ShouldBeOverridden'
+        $derived = Initialize-OpenCodeEnv -TargetConfigRoot 'C:\TempCustomHome\.config\opencode'
+        Assert-True ($derived -eq 'C:\TempCustomHome' -and $env:HOME -eq 'C:\TempCustomHome') 'Initialize-OpenCodeEnv aligns HOME to custom .config/opencode target home'
+        $canonical = Initialize-OpenCodeEnv
+        Assert-True ($canonical -eq (Get-OpenCodeHomeDir) -and $env:HOME -eq (Get-OpenCodeHomeDir)) 'Initialize-OpenCodeEnv overrides stale HOME with USERPROFILE'
+    } finally {
+        $env:HOME = $origHome
+    }
+
+    # 6. Semantic CLI version sorting test (Codex finding 5)
+    $v29  = Get-CliVersionKey -FullPath 'C:\cli\2.9.9-x64\opencode-cli.exe'
+    $v210 = Get-CliVersionKey -FullPath 'C:\cli\2.10.0-x64\opencode-cli.exe'
+    Assert-True ($v210 -gt $v29) "Semantic CLI sort orders 2.10.0 > 2.9.9 ($v210 > $v29)"
+
+    # 7. Missing managed source file preflight abort test (Codex finding 2)
+    $brokenSource = Join-Path $tempRoot 'broken-source'
+    $brokenTarget = Join-Path $tempRoot 'broken-target'
+    $brokenBackup = Join-Path $tempRoot 'broken-backups'
+    Copy-Item -Path $SourceRoot -Destination $brokenSource -Recurse -Force -Exclude '.git'
+    Remove-Item -Path (Join-Path $brokenSource 'workflow\smoke-test.ps1') -Force
+    New-Item -ItemType Directory -Path $brokenTarget -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $brokenTarget 'opencode.json') -Content $v1OpencodeSentinel
+
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $brokenSource -TargetRoot $brokenTarget -BackupRoot $brokenBackup -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -ne 0) 'deploy.ps1 aborts non-zero when a managed source file (smoke-test.ps1) is missing'
+    Assert-True (-not (Test-Path $brokenBackup)) 'Missing-managed-file abort created zero backups'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $brokenTarget 'opencode.json'))) -eq $v1OpencodeSentinel) 'Missing-managed-file abort left target completely untouched'
+
+    # 8. GitHub OAuth gho_ prefix detection test (Codex finding 4)
+    $secretRepo = Join-Path $tempRoot 'secret-repo'
+    Copy-Item -Path $SourceRoot -Destination $secretRepo -Recurse -Force
+    $synthToken = ('gho' + '_' + ('A' * 24))
+    Write-Utf8NoBom -Path (Join-Path $secretRepo 'leaked_oauth.txt') -Content "token=$synthToken`n"
+    $hcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $secretRepo 'workflow\health-check.ps1') -ConfigRoot $secretRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($hcOut -match 'Secret matches:')) 'health-check.ps1 Check 10 detects synthetic gho_ GitHub OAuth token and exits non-zero'
+
     Write-Host ''
-    Write-Host '[PASS] All isolated deploy and rollback assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All isolated deploy, rollback, HOME, semver, preflight, and secret assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

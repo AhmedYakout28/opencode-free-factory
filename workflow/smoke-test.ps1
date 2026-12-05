@@ -7,13 +7,14 @@
 #>
 
 param(
-    [string]$ConfigRoot = "$env:USERPROFILE\.config\opencode",
+    [string]$ConfigRoot,
     [int]$TimeoutSeconds = 45
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
-Initialize-OpenCodeEnv
+if (-not $ConfigRoot) { $ConfigRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode' }
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
 function Parse-OpenCodeJsonl {
     param([string]$RawOutput)
@@ -140,13 +141,13 @@ try {
         timeout_seconds = 20
         max_fallback_attempts = 3
         notify_on_fallback = $true
-        retryable_status_codes = @(400, 408, 429, 500, 502, 503, 504, 529)
-        retryable_error_patterns = @('model is unavailable', 'unavailable', 'rate limit', '429', 'free-models-per-day')
+        retry_on_errors = @(400, 401, 402, 408, 429, 500, 502, 503, 504, 529)
+        retryable_error_patterns = @()
         fallback_models = @('opencode/nemotron-3.5-lightning-free')
     } | ConvertTo-Json -Depth 5
     Write-Utf8NoBom -Path (Join-Path $fbOpenCodeDir 'opencode-fallback.jsonc') -Content $fbTestCfg
 
-    $logPath = Join-Path $env:USERPROFILE '.config\opencode\opencode-fallback.log'
+    $logPath = Join-Path $env:HOME '.config\opencode\opencode-fallback.log'
     $preLines = if (Test-Path $logPath) { @(Get-Content $logPath).Count } else { 0 }
 
     $fbRes = Invoke-OpenCodeCaptured -CliPath $cli `

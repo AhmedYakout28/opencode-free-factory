@@ -8,20 +8,24 @@
     "timeout_seconds":  45,
     "max_fallback_attempts":  10,
     "notify_on_fallback":  true,
-    "retryable_status_codes":  [
-                                   408,
-                                   429,
-                                   500,
-                                   502,
-                                   503,
-                                   504,
-                                   529
-                               ],
+    "retry_on_errors":  [
+                            401,
+                            402,
+                            408,
+                            429,
+                            500,
+                            502,
+                            503,
+                            504,
+                            529
+                        ],
     "retryable_error_patterns":  [
                                      "rate_limit",
                                      "rate limit",
                                      "too many requests",
                                      "quota",
+                                     "quotaexceeded",
+                                     "free usage limit reached",
                                      "free-models-per-day",
                                      "overloaded",
                                      "capacity",

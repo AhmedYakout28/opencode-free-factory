@@ -6,8 +6,8 @@
 
 param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
-    [string]$TargetRoot = "$env:USERPROFILE\.config\opencode",
-    [string]$BackupRoot = "$env:USERPROFILE\.config\opencode-backups",
+    [string]$TargetRoot,
+    [string]$BackupRoot,
     [switch]$WhatIf,
     [string]$Rollback,
     [switch]$ReloadService,
@@ -16,7 +16,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
-Initialize-OpenCodeEnv
+if (-not $TargetRoot) { $TargetRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode' }
+if (-not $BackupRoot) { $BackupRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode-backups' }
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot)
 
 $managedFiles = @(
     'opencode.json',
@@ -121,6 +123,12 @@ if ($Rollback) {
 
 # --- Deploy Mode ---
 Write-Host "=== VALIDATING SOURCE TREE BEFORE DEPLOY ($SourceRoot) ===" -ForegroundColor Cyan
+$missingManaged = @($managedFiles | Where-Object { -not (Test-Path (Join-Path $SourceRoot $_)) })
+if ($missingManaged.Count -gt 0) {
+    Write-Host ("[FAIL] Managed source file(s) missing before deploy: " + ($missingManaged -join ', ')) -ForegroundColor Red
+    exit 1
+}
+
 $hcPath = Join-Path $SourceRoot 'workflow\health-check.ps1'
 $hcArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hcPath, '-ConfigRoot', $SourceRoot)
 if ($OfflineCatalogOnly) { $hcArgs += '-OfflineCatalogOnly' }
