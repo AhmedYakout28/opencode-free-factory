@@ -288,13 +288,13 @@ try {
         tier        = 2
         family      = 'gpt-oss'
         efficiency  = 'high'
-        role_scores = [pscustomobject]@{ maestro = 84; executor = 86; auditor = 85 }
+        role_scores = [pscustomobject]@{ maestro = 99; executor = 99; auditor = 99 }
         notes       = 'Synthetic dev tier test model'
     }) -Force
-    $devAl.models | Add-Member -MemberType NoteProperty -Name 'nvidia/minimaxai/minimax-m3.1-flash' -Value ([pscustomobject]@{
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'nvidia/synthetic/zero-test-model' -Value ([pscustomobject]@{
         cost_class  = 'zero_billing'
         tier        = 2
-        family      = 'minimax'
+        family      = 'synthetic'
         efficiency  = 'high'
         role_scores = [pscustomobject]@{ maestro = 89; executor = 95; auditor = 88 }
         notes       = 'Synthetic nvidia test model'
@@ -315,7 +315,7 @@ try {
         Assert-True ((@($devFb.fallback_models).Count -gt 10) -and (@($devFb.agents.executor.fallback_models).Count -gt 8)) 'Multi-provider Tier-2 dynamic sizing expands global (>10) and agent (>8) chains cleanly'
 
         $devHcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
-        Assert-True (($LASTEXITCODE -eq 0) -and ($devHcOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 passes and emits 04b-AccountBillingUnverifiable WARN when dev-tier gate is active'
+        Assert-True (($LASTEXITCODE -ne 0) -and ($devHcOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'health-check.ps1 fails closed when dev-tier models present without OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
     } finally {
         if ($null -ne $origDevGate) {
             $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = $origDevGate
