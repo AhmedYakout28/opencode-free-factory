@@ -1,0 +1,552 @@
+<#
+.SYNOPSIS
+    Isolated temporary-directory test proving deploy.ps1 -WhatIf, deploy, v1 cleanup,
+    survival of service.json & node_modules/, and -Rollback latest.
+#>
+
+param(
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot)
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+Initialize-OpenCodeEnv
+
+$uid = [guid]::NewGuid().ToString('N')
+$tempRoot = Join-Path $env:TEMP "ocf-deploy-test-$uid"
+$tempTarget = Join-Path $tempRoot 'target'
+$tempBackup = Join-Path $tempRoot 'backups'
+$deployScript = Join-Path $SourceRoot 'workflow\deploy.ps1'
+
+function Assert-True {
+    param(
+        [bool]$Condition,
+        [string]$Message
+    )
+    if (-not $Condition) {
+        throw "ASSERTION FAILED: $Message"
+    }
+    Write-Host "[PASS] $Message" -ForegroundColor Green
+}
+
+try {
+    Write-Host "=== RUNNING ISOLATED DEPLOY & ROLLBACK TEST ===" -ForegroundColor Cyan
+
+    # 1. Seed dummy v1 target with sentinel credential + node_modules + v1 leftovers
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'node_modules\dummy-pkg') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'plugins') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'agents') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'commands') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tempTarget 'workflow') -Force | Out-Null
+
+    $serviceSentinel = 'DUMMY_SERVICE_SENTINEL_DO_NOT_TOUCH'
+    $pkgSentinel = 'module.exports = 42;'
+    $v1OpencodeSentinel = '{"v":1,"marker":"V1_ORIGINAL"}'
+
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'service.json') -Content $serviceSentinel
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'node_modules\dummy-pkg\index.js') -Content $pkgSentinel
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'opencode.json') -Content $v1OpencodeSentinel
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'opencode.jsonc') -Content '// v1'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'opencode-model-router.overrides.jsonc') -Content '{}'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'free-model-router.json') -Content '{"v1_router":true}'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'plugins\free-model-router.ts') -Content 'export default {};'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\planner.md') -Content 'old planner'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\critic.md') -Content 'old critic'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'agents\verifier.md') -Content 'old verifier'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'commands\free.md') -Content 'v1'
+    Write-Utf8NoBom -Path (Join-Path $tempTarget 'workflow\setup-local-models.ps1') -Content 'Write-Output v1'
+
+    # 2. Dry-run (-WhatIf) must modify nothing and create no backup
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -WhatIf -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -eq 0) '-WhatIf exited 0'
+    Assert-True (-not (Test-Path $tempBackup)) '-WhatIf created no backup directory'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'opencode.json'))) -eq $v1OpencodeSentinel) '-WhatIf left v1 opencode.json untouched'
+
+    # 3. Execute real deploy into isolated target
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 exited 0'
+
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'service.json'))) -eq $serviceSentinel) 'service.json survived deployment intact'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'node_modules\dummy-pkg\index.js'))) -eq $pkgSentinel) 'node_modules survived deployment intact'
+
+    foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
+        Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
+    }
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+        Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
+    }
+
+    # Check backup does NOT leak service.json
+    $bkDirs = @(Get-ChildItem -Path $tempBackup -Directory -Filter 'backup-*')
+    Assert-True ($bkDirs.Count -eq 1) 'Exactly 1 external timestamped backup created'
+    Assert-True (-not (Test-Path (Join-Path $bkDirs[0].FullName 'service.json'))) 'service.json was NOT copied into backup folder'
+
+    # 4. Rollback latest
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -Rollback 'latest' -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 -Rollback latest exited 0'
+
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'service.json'))) -eq $serviceSentinel) 'service.json survived rollback intact'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'node_modules\dummy-pkg\index.js'))) -eq $pkgSentinel) 'node_modules survived rollback intact'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'opencode.json'))) -eq $v1OpencodeSentinel) 'Original v1 opencode.json restored by rollback'
+    Assert-True (Test-Path (Join-Path $tempTarget 'free-model-router.json')) 'Original v1 free-model-router.json restored by rollback'
+    Assert-True (Test-Path (Join-Path $tempTarget 'agents\planner.md')) 'Retired agents\planner.md restored cleanly by rollback'
+
+    # 5. HOME alignment test (Codex finding 1)
+    $origHome = $env:HOME
+    try {
+        $env:HOME = 'C:\StaleInheritedHome_ShouldBeOverridden'
+        $derived = Initialize-OpenCodeEnv -TargetConfigRoot 'C:\TempCustomHome\.config\opencode'
+        Assert-True ($derived -eq 'C:\TempCustomHome' -and $env:HOME -eq 'C:\TempCustomHome') 'Initialize-OpenCodeEnv aligns HOME to custom .config/opencode target home'
+        $canonical = Initialize-OpenCodeEnv
+        Assert-True ($canonical -eq (Get-OpenCodeHomeDir) -and $env:HOME -eq (Get-OpenCodeHomeDir)) 'Initialize-OpenCodeEnv overrides stale HOME with USERPROFILE'
+    } finally {
+        $env:HOME = $origHome
+    }
+
+    # 6. Semantic CLI version sorting test (Codex finding 5)
+    $v29  = Get-CliVersionKey -FullPath 'C:\cli\2.9.9-x64\opencode-cli.exe'
+    $v210 = Get-CliVersionKey -FullPath 'C:\cli\2.10.0-x64\opencode-cli.exe'
+    Assert-True ($v210 -gt $v29) "Semantic CLI sort orders 2.10.0 > 2.9.9 ($v210 > $v29)"
+
+    # 7. Missing managed source file preflight abort test (Codex finding 2)
+    $brokenSource = Join-Path $tempRoot 'broken-source'
+    $brokenTarget = Join-Path $tempRoot 'broken-target'
+    $brokenBackup = Join-Path $tempRoot 'broken-backups'
+    Copy-Item -Path $SourceRoot -Destination $brokenSource -Recurse -Force -Exclude '.git'
+    Remove-Item -Path (Join-Path $brokenSource 'workflow\smoke-test.ps1') -Force
+    New-Item -ItemType Directory -Path $brokenTarget -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $brokenTarget 'opencode.json') -Content $v1OpencodeSentinel
+
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $brokenSource -TargetRoot $brokenTarget -BackupRoot $brokenBackup -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -ne 0) 'deploy.ps1 aborts non-zero when a managed source file (smoke-test.ps1) is missing'
+    Assert-True (-not (Test-Path $brokenBackup)) 'Missing-managed-file abort created zero backups'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $brokenTarget 'opencode.json'))) -eq $v1OpencodeSentinel) 'Missing-managed-file abort left target completely untouched'
+
+    # 8. GitHub OAuth gho_ prefix detection test (Codex finding 4)
+    $secretRepo = Join-Path $tempRoot 'secret-repo'
+    Copy-Item -Path $SourceRoot -Destination $secretRepo -Recurse -Force
+    $synthToken = ('gho' + '_' + ('A' * 24))
+    Write-Utf8NoBom -Path (Join-Path $secretRepo 'leaked_oauth.txt') -Content "token=$synthToken`n"
+    $hcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $secretRepo 'workflow\health-check.ps1') -ConfigRoot $secretRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($hcOut -match 'Secret matches:')) 'health-check.ps1 Check 10 detects synthetic gho_ GitHub OAuth token and exits non-zero'
+
+    # 9. Copilot AI Credits fail-closed billing gate (Codex P1 #1)
+    $gateCopy = Join-Path $tempRoot 'gate-copy'
+    New-Item -ItemType Directory -Path $gateCopy -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $gateCopy -BackupRoot (Join-Path $tempRoot 'gate-bk') -OfflineCatalogOnly | Out-Null
+    $origCopilotGate = $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED
+    try {
+        Remove-Item Env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED -ErrorAction SilentlyContinue
+        $swFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($swFailOut -match 'OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED')) 'free-plus-copilot fails closed when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED is unset'
+
+        $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'
+        $swPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 0) 'free-plus-copilot succeeds when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true'
+        $hcWarnOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\health-check.ps1') -ConfigRoot $gateCopy -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -eq 0) -and ($hcWarnOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 emits 04b-AccountBillingUnverifiable WARN when Copilot gate is active'
+    } finally {
+        if ($null -ne $origCopilotGate) {
+            $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = $origCopilotGate
+        } else {
+            Remove-Item Env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED -ErrorAction SilentlyContinue
+        }
+    }
+
+    # 10. Malformed later-segment provider interleaving rejection (Codex P2 #3)
+    $badOrderDir = Join-Path $tempRoot 'bad-order'
+    New-Item -ItemType Directory -Path $badOrderDir -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $badOrderDir -BackupRoot (Join-Path $tempRoot 'bad-order-bk') -OfflineCatalogOnly | Out-Null
+    $badFbObj = Read-JsoncFile -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc')
+    # Index 0!=1 (passes naive first-pair check), but index 3 violates round-robin!
+    $badFbObj.fallback_models = @(
+        'opencode/nemotron-3.5-super-vl-free',
+        'openrouter/nvidia/nemotron-3.5-super-vl:free',
+        'opencode/flint-40b-free',
+        'opencode/iceman-free',
+        'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'
+    )
+    Write-Utf8NoBom -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc') -Content ($badFbObj | ConvertTo-Json -Depth 10)
+    $badOrderOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $badOrderDir 'workflow\health-check.ps1') -ConfigRoot $badOrderDir -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($badOrderOut -match 'Round-robin order violated at index 3')) 'health-check.ps1 rejects misordered later segment at index 3'
+
+    # 11. Missing-git executable fail-closed secret scan test (Codex P2 #4)
+    $origPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$PSHome"
+        $noGitOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $SourceRoot 'workflow\health-check.ps1') -ConfigRoot $SourceRoot -OfflineCatalogOnly 2>&1 | Out-String)
+        $noGitExit = $LASTEXITCODE
+    } finally {
+        $env:PATH = $origPath
+    }
+    Assert-True (($noGitExit -ne 0) -and ($noGitOut -match '10-SecretAndGitHygiene') -and ($noGitOut -match 'unavailable')) 'health-check.ps1 fails closed when git executable is missing'
+
+    # 12. Batch connect wizard & skills audit test (real CLI --standalone when present, CI-safe -AuditSkills always)
+    $connectScript = Join-Path $SourceRoot 'workflow\connect-free-providers.ps1'
+    $auditOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -AuditSkills 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($auditOut -match 'Tier-S bundled efficiency skills ready')) 'connect-free-providers.ps1 -AuditSkills reports bundled Tier-S skills'
+
+    $resolvedRealCli = $null
+    try { $resolvedRealCli = Resolve-OpenCodeCli } catch {}
+    if ($resolvedRealCli) {
+        $isoHome = Join-Path $tempRoot 'iso-auth-home'
+        New-Item -ItemType Directory -Path (Join-Path $isoHome 'AppData\Roaming'), (Join-Path $isoHome 'AppData\Local'), (Join-Path $isoHome '.local\share'), (Join-Path $isoHome '.config') -Force | Out-Null
+        $origEnvMap = @{
+            HOME            = $env:HOME
+            USERPROFILE     = $env:USERPROFILE
+            APPDATA         = $env:APPDATA
+            LOCALAPPDATA    = $env:LOCALAPPDATA
+            XDG_DATA_HOME   = $env:XDG_DATA_HOME
+            XDG_CONFIG_HOME = $env:XDG_CONFIG_HOME
+        }
+        try {
+            $env:HOME            = $isoHome
+            $env:USERPROFILE     = $isoHome
+            $env:APPDATA         = Join-Path $isoHome 'AppData\Roaming'
+            $env:LOCALAPPDATA    = Join-Path $isoHome 'AppData\Local'
+            $env:XDG_DATA_HOME   = Join-Path $isoHome '.local\share'
+            $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
+
+            $statusOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter')) 'connect-free-providers.ps1 -StatusOnly lists all 14 external free providers'
+
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $wizardRes = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -NonInteractiveKeys @{
+                        nvidia = 'Bearer test_dummy_key_nvidia_01'
+                        kilo   = 'test_dummy_key_kilo_02'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-String
+                $wizExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True (($wizExit -eq 0) -and ($wizardRes -match 'Stored nvidia:') -and ($wizardRes -match 'Stored kilo:')) 'connect-free-providers.ps1 imports Bearer-stripped keys cleanly into isolated store'
+
+            $isoList = (& $resolvedRealCli auth list --standalone 2>&1 | Out-String)
+            Assert-True (($isoList -match 'Nvidia') -and ($isoList -match 'Kilo Gateway')) 'Isolated auth list confirms nvidia and kilo credentials stored'
+
+            # ReconnectExisting replacement test
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $reconnOut = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
+                        nvidia = 'test_dummy_key_nvidia_updated_03'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-String
+                $reconnExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True (($reconnExit -eq 0) -and ($reconnOut -match 'Stored nvidia:')) 'connect-free-providers.ps1 -ReconnectExisting replaces existing credential cleanly'
+
+            # URL input rejection check
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                    param($sc, $cr, $cp)
+                    & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
+                        nvidia = 'https://build.nvidia.com/settings/api-keys'
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli 2>&1 | Out-Null
+                $badUrlExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True ($badUrlExit -ne 0) 'connect-free-providers.ps1 rejects URL accidentally pasted as API key'
+        } finally {
+            foreach ($ek in $origEnvMap.Keys) {
+                if ($null -ne $origEnvMap[$ek]) {
+                    [Environment]::SetEnvironmentVariable($ek, $origEnvMap[$ek], 'Process')
+                } else {
+                    [Environment]::SetEnvironmentVariable($ek, $null, 'Process')
+                }
+            }
+        }
+    }
+
+    # 13. free-plus-dev-tiers fail-closed gate & multi-provider Tier-2 dynamic chain expansion
+    $devDir = Join-Path $tempRoot 'dev-tiers'
+    New-Item -ItemType Directory -Path $devDir -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $devDir -BackupRoot (Join-Path $tempRoot 'dev-bk') -OfflineCatalogOnly | Out-Null
+    $devAl = Get-Allowlist -ConfigRoot $devDir
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'groq/synthetic/dev-tier-test-model' -Value ([pscustomobject]@{
+        cost_class  = 'dev_free_tier_only'
+        tier        = 2
+        family      = 'gpt-oss'
+        efficiency  = 'high'
+        role_scores = [pscustomobject]@{ maestro = 99; executor = 99; auditor = 99 }
+        notes       = 'Synthetic dev tier test model'
+    }) -Force
+    $devAl.models | Add-Member -MemberType NoteProperty -Name 'nvidia/synthetic/zero-test-model' -Value ([pscustomobject]@{
+        cost_class  = 'zero_billing'
+        tier        = 2
+        family      = 'synthetic'
+        efficiency  = 'high'
+        role_scores = [pscustomobject]@{ maestro = 89; executor = 95; auditor = 88 }
+        notes       = 'Synthetic nvidia test model'
+    }) -Force
+    Write-Utf8NoBom -Path (Join-Path $devDir 'workflow\allowlist.json') -Content (($devAl | ConvertTo-Json -Depth 10) + "`n")
+
+    $origDevGate = $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED
+    try {
+        Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        $devFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($devFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'free-plus-dev-tiers fails closed when OPENCODE_DEV_FREE_TIERS_CONFIRMED is unset'
+
+        $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
+        $devPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 0) 'free-plus-dev-tiers succeeds when OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
+
+        $devFb = Read-JsoncFile -Path (Join-Path $devDir 'opencode-fallback.jsonc')
+        Assert-True ((@($devFb.fallback_models).Count -gt 10) -and (@($devFb.agents.executor.fallback_models).Count -gt 8)) 'Multi-provider Tier-2 dynamic sizing expands global (>10) and agent (>8) chains cleanly'
+
+        $devHcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -eq 0) -and ($devHcOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 passes and emits 04b-AccountBillingUnverifiable WARN when dev-tier gate is active'
+
+        Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        $devHcFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -ne 0) -and ($devHcFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'health-check.ps1 fails closed when dev-tier preset active without OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
+    } finally {
+        if ($null -ne $origDevGate) {
+            $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = $origDevGate
+        } else {
+            Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
+        }
+    }
+
+    # 14. Role-weighted benchmark ordering test (maestro vs executor vs auditor pick distinct role-optimal #1 fallbacks + valid round-robin)
+    $repoFb = Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')
+    $mFirst = [string]$repoFb.agents.maestro.fallback_models[0]
+    $eFirst = [string]$repoFb.agents.executor.fallback_models[0]
+    $aFirst = [string]$repoFb.agents.auditor.fallback_models[0]
+    Assert-True (($mFirst -ne $eFirst) -and ($eFirst -ne $aFirst)) "Role-weighted fallback picks distinct role-optimal first backups (maestro=$mFirst, executor=$eFirst, auditor=$aFirst)"
+    Assert-True ((Test-RoundRobinProviderOrder -Chain @($repoFb.agents.executor.fallback_models)).Valid) 'Executor role-weighted chain preserves full round-robin provider order'
+
+    # 15. Full-cost metadata validator (Test-ZeroCostMetadata)
+    $pureZeroCost = [pscustomobject]@{
+        input = 0; output = 0; cache_read = 0; cache_write = 0
+        context_over_200k = [pscustomobject]@{ input = 0; output = 0 }
+        tiers = @([pscustomobject]@{ input = 0; output = 0; tier = [pscustomobject]@{ type = 'context'; size = 272000 } })
+    }
+    $badCacheRead = [pscustomobject]@{ input = 0; output = 0; cache_read = 0.01 }
+    $badCacheWrite = [pscustomobject]@{ input = 0; output = 0; cache_write = 0.02 }
+    $badOver200k = [pscustomobject]@{ input = 0; output = 0; context_over_200k = [pscustomobject]@{ input = 0.5; output = 0 } }
+    $badTierOut = [pscustomobject]@{ input = 0; output = 0; tiers = @([pscustomobject]@{ input = 0; output = 0.1; tier = [pscustomobject]@{ type = 'context'; size = 200000 } }) }
+    $missingOut = [pscustomobject]@{ input = 0 }
+    Assert-True (Test-ZeroCostMetadata -CostObj $pureZeroCost) 'Test-ZeroCostMetadata accepts $0/0 with zero cache_read/cache_write/tiers and context threshold descriptor'
+    Assert-True ((-not (Test-ZeroCostMetadata -CostObj $badCacheRead)) -and (-not (Test-ZeroCostMetadata -CostObj $badCacheWrite)) -and (-not (Test-ZeroCostMetadata -CostObj $badOver200k)) -and (-not (Test-ZeroCostMetadata -CostObj $badTierOut)) -and (-not (Test-ZeroCostMetadata -CostObj $missingOut)) -and (-not (Test-ZeroCostMetadata -CostObj $null))) 'Test-ZeroCostMetadata rejects non-zero cache_read, cache_write, context_over_200k, tiers, missing output, or null cost'
+
+    # 16. sync-providers fail-closed unprobed candidates + secondary cost rejection
+    $syncIso = Join-Path $tempRoot 'sync-iso'
+    New-Item -ItemType Directory -Path $syncIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $syncIso -BackupRoot (Join-Path $tempRoot 'sync-bk') -OfflineCatalogOnly | Out-Null
+    $syncAl = Get-Allowlist -ConfigRoot $syncIso
+    $stubCatalogList = @($syncAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder', 'synthetic/sneaky-cache')
+    $stubModelsTxt = Join-Path $tempRoot 'stub-models.txt'
+    Write-Utf8NoBom -Path $stubModelsTxt -Content (($stubCatalogList -join "`n") + "`n")
+    $stubCmd = Join-Path $tempRoot 'stub-opencode.cmd'
+    Write-Utf8NoBom -Path $stubCmd -Content ("@echo off`r`nif `"%1`"==`"models`" (`r`n  type `"$stubModelsTxt`"`r`n  exit /b 0`r`n)`r`necho unknown cmd`r`nexit /b 1`r`n")
+    $fakeModelsJson = Join-Path $tempRoot 'fake-models.json'
+    $fakeDbObj = @{
+        synthetic = @{
+            models = @{
+                'free-coder' = @{
+                    tool_call = $true
+                    reasoning = $true
+                    limit = @{ context = 256000; output = 64000 }
+                    cost = @{ input = 0; output = 0; cache_read = 0; cache_write = 0 }
+                }
+                'sneaky-cache' = @{
+                    tool_call = $true
+                    reasoning = $true
+                    limit = @{ context = 256000; output = 64000 }
+                    cost = @{ input = 0; output = 0; cache_read = 0.05 }
+                }
+            }
+        }
+    }
+    Write-Utf8NoBom -Path $fakeModelsJson -Content ($fakeDbObj | ConvertTo-Json -Depth 10)
+    $syncScriptPath = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
+    $syncOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $syncIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+    Assert-True ($LASTEXITCODE -eq 0) 'sync-providers.ps1 exits 0 cleanly in unprobed discovery mode'
+    $syncAlAfter = Get-Allowlist -ConfigRoot $syncIso
+    $syncFbRaw = [System.IO.File]::ReadAllText((Join-Path $syncIso 'opencode-fallback.jsonc'), [System.Text.Encoding]::UTF8)
+    $freeCheck = Test-AllowedModelRef -ModelRef 'synthetic/free-coder' -Allowlist $syncAlAfter -PresetName 'strict-free-no-copilot'
+    Assert-True (($null -ne $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/free-coder']) -and ($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/free-coder']) -and ($syncFbRaw -notmatch 'synthetic/free-coder') -and (-not $freeCheck.Valid)) 'Unprobed sync places free-coder only in pending_unverified_candidates, never allowlist.models or fallback chains'
+    Assert-True (($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/sneaky-cache']) -and ($null -eq $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/sneaky-cache'])) 'sync-providers.ps1 rejects sneaky-cache model with non-zero cache_read'
+
+    # 17. Atomic rollback when sync-providers fails after modifying allowlist
+    $atomicIso = Join-Path $tempRoot 'atomic-iso'
+    New-Item -ItemType Directory -Path $atomicIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $atomicIso -BackupRoot (Join-Path $tempRoot 'atomic-bk') -OfflineCatalogOnly | Out-Null
+    $atomicOcPath = Join-Path $atomicIso 'opencode.json'
+    $atomicOcObj = Read-JsonFile -Path $atomicOcPath
+    $atomicOcObj.model = 'synthetic/unlisted-broken-model'
+    Write-Utf8NoBom -Path $atomicOcPath -Content (($atomicOcObj | ConvertTo-Json -Depth 10) + "`n")
+    $atomicAlPath = Join-Path $atomicIso 'workflow\allowlist.json'
+    $atomicAlBefore = [System.IO.File]::ReadAllText($atomicAlPath, [System.Text.Encoding]::UTF8)
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $atomicOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $atomicIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+        $atomicExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    $atomicAlAfter = [System.IO.File]::ReadAllText($atomicAlPath, [System.Text.Encoding]::UTF8)
+    Assert-True (($atomicExit -ne 0) -and ($atomicAlAfter -eq $atomicAlBefore)) 'sync-providers.ps1 rolls back allowlist.json cleanly if fallback regeneration fails'
+
+    # 18. Cross-family diversity / opaque auto-router rejection + factory-auto-router.js Node unit tests
+    $divAutoIso = Join-Path $tempRoot 'div-auto-iso'
+    New-Item -ItemType Directory -Path $divAutoIso -Force | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $divAutoIso -BackupRoot (Join-Path $tempRoot 'div-auto-bk') -OfflineCatalogOnly | Out-Null
+    Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'kilo/kilo-auto/free'
+    $divAutoOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($divAutoOut -match 'auto-router')) 'health-check.ps1 Check 07 rejects opaque auto-router as a fixed primary model'
+
+    Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'tokenharbor/deepseek-v4.1-flash:free'
+    $divFamOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($divFamOut -match 'duplicate primary family')) 'health-check.ps1 Check 07 rejects duplicate model family across fixed primaries'
+
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    Assert-True ($null -ne $nodeCmd) 'Node.js runtime available for factory-auto-router.js unit tests'
+    $routerJsUri = ([System.Uri](Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri
+    $allowlistFsPath = (Join-Path $SourceRoot 'workflow\allowlist.json').Replace('\', '\\')
+    $testMjs = Join-Path $tempRoot 'test-auto-router.mjs'
+    $mjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { selectOptimalRoute, resolveSafeVariant, computeDesiredEffort } from "$routerJsUri";
+
+const allowlist = JSON.parse(fs.readFileSync("$allowlistFsPath", "utf8"));
+allowlist.pending_unverified_candidates = {
+  "synthetic/unprobed-god-model": {
+    cost_class: "zero_billing",
+    tier: 1,
+    family: "synthetic",
+    efficiency: "high",
+    role_scores: { maestro: 100, executor: 100, auditor: 100 }
+  }
+};
+
+const avail = new Map([
+  ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high", "max"])],
+  ["opencode/flint-40b-free", new Set(["low", "medium", "high", "xhigh", "max"])],
+  ["opencode/iceman-free", new Set([])],
+  ["kilo/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["none", "medium", "high"])],
+  ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
+  ["tokenharbor/deepseek-v4.1-flash:free", new Set(["low", "high", "max"])],
+  ["google/gemini-3.5-flash-lite", new Set(["low", "medium"])],
+  ["synthetic/unprobed-god-model", new Set(["low", "medium", "high"])],
+]);
+
+// 1. Maestro complex -> high effort + never pending_unverified_candidates
+const rMaestroComplex = selectOptimalRoute({
+  agent: "plan",
+  promptText: "Design a multi-file architecture refactor across auth and routing",
+  fileCount: 3,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.notEqual(rMaestroComplex.baseId, "synthetic/unprobed-god-model");
+assert.equal(rMaestroComplex.role, "maestro");
+assert.equal(rMaestroComplex.desiredEffort, "high");
+assert.equal(rMaestroComplex.variant, "high");
+
+// 2. Executor simple -> low effort + executor complex -> high
+const rExecSimple = selectOptimalRoute({
+  agent: "build",
+  promptText: "Fix typo in README",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.equal(rExecSimple.role, "executor");
+assert.equal(rExecSimple.complexity, "simple");
+assert.equal(rExecSimple.desiredEffort, "low");
+
+const rExecComplex = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Debug complex race condition in async retry worker across multiple files",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+});
+assert.equal(rExecComplex.complexity, "complex");
+assert.equal(rExecComplex.desiredEffort, "high");
+
+// 3. Quota protection caps verbose efficiency=medium models at medium
+assert.equal(computeDesiredEffort("auditor", "complex", "medium"), "medium");
+const cool = new Map([
+  ["provider:opencode", Date.now() + 60000],
+  ["tokenharbor/deepseek-v4.1-flash:free", Date.now() + 60000],
+]);
+const rAuditorFallback = selectOptimalRoute({
+  agent: "auditor",
+  promptText: "Audit git diff carefully",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: avail,
+  cooldownMap: cool,
+});
+assert.equal(rAuditorFallback.baseId, "kilo/nvidia/nemotron-3-ultra-550b-a55b:free");
+assert.equal(rAuditorFallback.desiredEffort, "medium");
+assert.equal(rAuditorFallback.variant, "medium");
+
+// 4. Fail-safe variants
+assert.equal(resolveSafeVariant("high", new Set([])), undefined);
+assert.equal(resolveSafeVariant("medium", new Set(["low", "high", "max"])), "low");
+assert.equal(resolveSafeVariant("low", new Set(["none", "medium", "high"])), "none");
+
+// 5. Billing gate fail-closed even if preset requested without env confirmation
+const rBlockedGoogle = selectOptimalRoute({
+  agent: "build",
+  promptText: "Refactor helper",
+  allowlist,
+  activePreset: "free-plus-google",
+  env: {},
+  availableModels: new Map([["google/gemini-3.5-flash-lite", new Set(["low"])], ["opencode/flint-40b-free", new Set(["medium"])]]),
+});
+assert.equal(rBlockedGoogle.baseId, "opencode/flint-40b-free");
+console.log("AUTO_ROUTER_UNIT_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testMjs -Content $mjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $nodeOut = (& $nodeCmd.Source $testMjs 2>&1 | Out-String)
+        $nodeExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($nodeExit -eq 0) -and ($nodeOut -match 'AUTO_ROUTER_UNIT_TESTS_OK')) 'factory-auto-router.js Node unit tests passed (role/complexity/effort/quota-cap/safe-variants/cooldown/billing-gates)'
+
+    Write-Host ''
+    Write-Host '[PASS] All 18 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, and Auto-router assertions succeeded.' -ForegroundColor Green
+    exit 0
+} finally {
+    Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+}

@@ -1,360 +1,137 @@
 <#
 .SYNOPSIS
-    Intelligent model switcher for the Ultimate Free AI Factory workflow.
-    Updates opencode.json, model-router overrides, and fallback chains atomically.
-    
-.DESCRIPTION
-    This script manages model assignments for all 5 agents in your workflow.
-    It maintains tier routing consistency and fallback chain integrity.
-    
-.PARAMETER Agent
-    Agent to update: maestro, planner, critic, executor, verifier
-    
-.PARAMETER Model
-    Full model ID (e.g., "openrouter/~anthropic/claude-sonnet-latest", "ollama/qwen3.8-27b")
-    
-.PARAMETER Tier
-    Override tier assignment: fast, medium, heavy
-    
-.PARAMETER Preset
-    Switch entire preset: ultimate-free-factory, openrouter-free, google-free, groq-free, local-unlimited, cloudflare-free
-    
-.PARAMETER Mode
-    Switch budget mode: budget, quality, deep, local-only
-    
-.PARAMETER List
-    Show current model assignments
-    
-.PARAMETER TestFallback
-    Simulate a fallback chain test for an agent
-    
-.EXAMPLE
-    .\switch-models.ps1 -Agent planner -Model "openrouter/~google/gemini-3.8-flash"
-    .\switch-models.ps1 -Preset local-unlimited
-    .\switch-models.ps1 -Mode budget
-    .\switch-models.ps1 -List
-    .\switch-models.ps1 -TestFallback -Agent executor
+    Inspect or safely update agent primary models and fallback presets for OpenCode Free Factory v2.
 #>
 
 param(
-    [Parameter(ParameterSetName='Single')]
-    [ValidateSet('maestro', 'planner', 'critic', 'executor', 'verifier')]
-    [string]$Agent,
-    
-    [Parameter(ParameterSetName='Single')]
-    [string]$Model,
-    
-    [Parameter(ParameterSetName='Single')]
-    [ValidateSet('fast', 'medium', 'heavy')]
-    [string]$Tier,
-    
-    [Parameter(ParameterSetName='Preset')]
-    [ValidateSet('ultimate-free-factory', 'openrouter-free', 'google-free', 'groq-free', 'local-unlimited', 'cloudflare-free')]
-    [string]$Preset,
-    
-    [Parameter(ParameterSetName='Mode')]
-    [ValidateSet('budget', 'quality', 'deep', 'local-only')]
-    [string]$Mode,
-    
-    [Parameter(ParameterSetName='List')]
+    [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
     [switch]$List,
-    
-    [Parameter(ParameterSetName='Test')]
-    [switch]$TestFallback,
-    
-    [Parameter(ParameterSetName='Test')]
-    [ValidateSet('maestro', 'planner', 'critic', 'executor', 'verifier')]
-    [string]$TestAgent
+    [ValidateSet('maestro', 'executor', 'auditor')]
+    [string]$Agent,
+    [string]$Model,
+    [ValidateSet('strict-free-no-copilot', 'free-plus-dev-tiers', 'free-plus-copilot', 'free-plus-google', 'free-plus-copilot-and-google')]
+    [string]$Preset,
+    [switch]$AllowSharedPrimary,
+    [switch]$SkipLiveCatalogCheck
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
-# Paths
-$basePath = "$env:USERPROFILE\.config\opencode"
-$opencodeConfig = "$basePath\opencode.json"
-$routerConfig = "$basePath\opencode-model-router.overrides.jsonc"
-$fallbackConfig = "$basePath\opencode-fallback.jsonc"
-$freeRouterConfig = "$basePath\free-model-router.json"
-$agentsDir = "$basePath\agents"
-
-# Tier mapping for agents
-$agentTiers = @{
-    'maestro'  = 'medium'
-    'planner'  = 'fast'
-    'critic'   = 'heavy'
-    'executor' = 'medium'
-    'verifier' = 'medium'
+if (-not $List -and -not $Preset -and -not ($Agent -and $Model)) {
+    Write-Host '[INFO] Usage:' -ForegroundColor Cyan
+    Write-Host '  .\workflow\switch-models.ps1 -List'
+    Write-Host '  .\workflow\switch-models.ps1 -Agent executor -Model opencode/deepseek-v4.1-flash-free'
+    Write-Host '  .\workflow\switch-models.ps1 -Preset strict-free-no-copilot'
+    exit 1
 }
 
-# Provider priority order (for fallback chain building)
-$providerPriority = @(
-    'opencode',           # Tier 1: OpenCode Console free (no key)
-    'openrouter',         # Tier 2: OpenRouter :free
-    'google',             # Tier 3: Google AI Studio
-    'groq',               # Tier 4: Groq
-    'requesty',           # Tier 5: Requesty
-    'unorouter',          # Tier 6: UnoRouter
-    'kilo',               # Tier 7: Kilo Gateway
-    'nvidia',             # Tier 8: NVIDIA Build
-    'cloudflare',         # Tier 9: Cloudflare Workers AI
-    'github-copilot',     # Tier 10: GitHub Copilot
-    'ollama',             # Tier 11: Local - UNLIMITED
-    'lmstudio',           # Tier 11: Local - UNLIMITED
-    'vllm'                # Tier 11: Local - UNLIMITED
-)
+$allowlist = Get-Allowlist -ConfigRoot $ConfigRoot
+$fallbackPath = Join-Path $ConfigRoot 'opencode-fallback.jsonc'
+$opencodePath = Join-Path $ConfigRoot 'opencode.json'
 
-function Load-Jsonc($path) {
-    $content = Get-Content $path -Raw
-    # Strip comments for JSON parsing
-    $content = $content -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', ''
-    return $content | ConvertFrom-Json -Depth 20
-}
-
-function Save-Jsonc($obj, $path) {
-    $json = $obj | ConvertTo-Json -Depth 20
-    # Add comment header
-    $header = "// Auto-generated by switch-models.ps1 on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n"
-    $header += "// DO NOT EDIT MANUALLY - Use switch-models.ps1 instead`n`n"
-    Set-Content -Path $path -Value ($header + $json) -Encoding UTF8
-}
-
-function Get-ModelProvider($modelId) {
-    if ($modelId -match '^([^/]+)/') {
-        return $matches[1].ToLower()
-    }
-    return 'unknown'
-}
-
-function Build-FallbackChain($primaryModel, $agent) {
-    $primaryProvider = Get-ModelProvider $primaryModel
-    $chain = @($primaryModel)
-    
-    # Add same-provider alternatives first
-    $opencodeJson = Load-Jsonc $opencodeConfig
-    $providerModels = $opencodeJson.providers.$primaryProvider.models.PSObject.Properties.Name
-    if ($providerModels) {
-        foreach ($m in $providerModels) {
-            $fullId = "$primaryProvider/$m"
-            if ($fullId -ne $primaryModel -and $chain -notcontains $fullId) {
-                $chain += $fullId
-            }
-        }
-    }
-    
-    # Add other providers in priority order
-    foreach ($prov in $providerPriority) {
-        if ($prov -eq $primaryProvider) { continue }
-        $opencodeJson = Load-Jsonc $opencodeConfig
-        if ($opencodeJson.providers.$prov) {
-            $models = $opencodeJson.providers.$prov.models.PSObject.Properties.Name
-            if ($models) {
-                foreach ($m in $models) {
-                    $fullId = "$prov/$m"
-                    if ($chain -notcontains $fullId) {
-                        $chain += $fullId
-                    }
-                }
-            }
-        }
-    }
-    
-    return $chain
-}
-
-# --- HELPER: resolve an agent's model ---
-# Agents live in agents/<name>.md (frontmatter `model:`), not in opencode.json.
-# Falls back to opencode.json `agent.<name>.model` for JSON-defined agents.
-function Get-AgentModel([string]$name) {
-    $md = Join-Path $agentsDir "$name.md"
-    if (Test-Path $md) {
-        $raw = Get-Content $md -Raw
-        if ($raw -match '(?ms)^---\s*\r?\n(.*?)\r?\n---') {
-            $fm = $Matches[1]
-            if ($fm -match '(?m)^model:\s*(\S+)\s*$') { return $Matches[1] }
-        }
-        return "(no model in frontmatter - inherits invoker)"
-    }
-    $cfg = Load-Jsonc $opencodeConfig
-    if ($cfg.agent -and $cfg.agent.$name -and $cfg.agent.$name.model) {
-        return $cfg.agent.$name.model
-    }
-    return "(not found)"
-}
-
-# --- COMMAND: LIST ---
 if ($List) {
-    Write-Host "`n=== CURRENT MODEL ASSIGNMENTS ===" -ForegroundColor Cyan
-    foreach ($a in $agentTiers.Keys) {
-        $model = Get-AgentModel $a
-        $tier = $agentTiers[$a]
-        Write-Host "  $a : $model  (tier: $tier)" -ForegroundColor Yellow
-    }
-    
-    Write-Host "`n=== ACTIVE PRESET & MODE ===" -ForegroundColor Cyan
-    $router = Load-Jsonc $routerConfig
-    Write-Host "  Preset: $($router.activePreset)" -ForegroundColor Yellow
-    Write-Host "  Mode:   $($router.activeMode)" -ForegroundColor Yellow
-    
-    Write-Host "`n=== FALLBACK CHAIN LENGTHS ===" -ForegroundColor Cyan
-    $fallback = Load-Jsonc $fallbackConfig
-    foreach ($a in $agentTiers.Keys) {
-        $len = $fallback.agents.$a.fallback_models.Count
-        Write-Host "  $a : $len models in fallback chain" -ForegroundColor Yellow
-    }
-    
-    Write-Host "`n=== LOCAL MODELS AVAILABLE ===" -ForegroundColor Cyan
-    try {
-        $ollama = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -ErrorAction SilentlyContinue
-        if ($ollama.models) {
-            Write-Host "  Ollama:" -ForegroundColor Green
-            $ollama.models | ForEach-Object { Write-Host "    $_" -ForegroundColor Gray }
-        }
-    } catch {}
-    
-    try {
-        $lmstudio = Invoke-RestMethod -Uri "http://127.0.0.1:1234/v1/models" -ErrorAction SilentlyContinue
-        if ($lmstudio.data) {
-            Write-Host "  LM Studio:" -ForegroundColor Green
-            $lmstudio.data | ForEach-Object { Write-Host "    $($_.id)" -ForegroundColor Gray }
-        }
-    } catch {}
-    
-    exit 0
-}
+    $opencodeCfg = Read-JsonFile -Path $opencodePath
+    $fallbackCfg = Read-JsoncFile -Path $fallbackPath
+    $activePreset = $fallbackCfg.active_preset
 
-# --- COMMAND: TEST FALLBACK ---
-if ($TestFallback) {
-    $agent = $TestAgent
-    Write-Host "`n=== TESTING FALLBACK CHAIN FOR $agent ===" -ForegroundColor Cyan
-    $fallback = Load-Jsonc $fallbackConfig
-    $chain = $fallback.agents.$agent.fallback_models
-    Write-Host "Chain length: $($chain.Count)" -ForegroundColor Yellow
-    for ($i = 0; $i -lt $chain.Count; $i++) {
-        $provider = Get-ModelProvider $chain[$i]
-        $tier = if ($i -lt 10) { "TIER 1-2" } elseif ($i -lt 30) { "TIER 3-5" } elseif ($i -lt 50) { "TIER 6-10" } else { "LOCAL (UNLIMITED)" }
-        Write-Host "  [$i] $($chain[$i])  [$tier]" -ForegroundColor Gray
+    Write-Host '=== OPENCODE FREE FACTORY v2 MODEL STATUS ===' -ForegroundColor Cyan
+    Write-Host "ConfigRoot   : $ConfigRoot"
+    Write-Host "ActivePreset : $activePreset"
+    Write-Host "DefaultModel : $($opencodeCfg.model)"
+    Write-Host "SmallModel   : $($opencodeCfg.small_model)"
+    Write-Host "MaxAttempts  : $($fallbackCfg.max_fallback_attempts)"
+    Write-Host "GlobalChain  : $(@($fallbackCfg.fallback_models).Count) models"
+    Write-Host ''
+    Write-Host 'Agents (from agents/*.md frontmatter):' -ForegroundColor Cyan
+
+    $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+    foreach ($name in $primaries.Keys) {
+        $m = $primaries[$name]
+        $chk = Test-AllowedModelRef -ModelRef $m -Allowlist $allowlist -PresetName $activePreset
+        $chainCount = if ($fallbackCfg.agents.$name.fallback_models) { @($fallbackCfg.agents.$name.fallback_models).Count } else { 0 }
+        $classTag = if ($chk.Valid) { $chk.CostClass } else { "INVALID: $($chk.Reason)" }
+        Write-Host ("  {0,-9} -> {1,-44} [{2}] (fallback={3})" -f $name, $m, $classTag, $chainCount)
     }
     exit 0
 }
 
-# --- COMMAND: PRESET SWITCH ---
 if ($Preset) {
-    Write-Host "`n=== SWITCHING PRESET TO: $Preset ===" -ForegroundColor Cyan
-    $router = Load-Jsonc $routerConfig
-    $router.activePreset = $Preset
-    Save-Jsonc $router $routerConfig
-    
-    # Also update fallback global chain
-    $fallback = Load-Jsonc $fallbackConfig
-    if ($fallback.fallback.global.$Preset) {
-        $fallback.fallback_models = $fallback.fallback.global.$Preset
-        Save-Jsonc $fallback $fallbackConfig
+    try {
+        $written = New-PresetFallbackConfig -ConfigRoot $ConfigRoot -Allowlist $allowlist -PresetName $Preset
+        $fb = Read-JsoncFile -Path $written
+        Write-Host "[PASS] Switched fallback preset to '$Preset' in $written" -ForegroundColor Green
+        Write-Host "       Global chain: $(@($fb.fallback_models).Count) | max_fallback_attempts: $($fb.max_fallback_attempts)"
+        exit 0
+    } catch {
+        Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
     }
-    
-    Write-Host "✅ Preset switched. Run '/reload' in OpenCode or restart." -ForegroundColor Green
-    exit 0
 }
 
-# --- COMMAND: MODE SWITCH ---
-if ($Mode) {
-    Write-Host "`n=== SWITCHING MODE TO: $Mode ===" -ForegroundColor Cyan
-    $router = Load-Jsonc $routerConfig
-    $router.activeMode = $Mode
-    Save-Jsonc $router $routerConfig
-    
-    if ($Mode -eq 'local-only') {
-        $router.activePreset = 'local-unlimited'
-        Save-Jsonc $router $routerConfig
-        Write-Host "⚠️  Local-only mode: Disabled all cloud fallbacks. Only Ollama/LM Studio/vLLM will be used." -ForegroundColor Yellow
+if ($Agent -or $Model) {
+    if (-not $Agent -or -not $Model) {
+        Write-Host '[FAIL] Both -Agent and -Model are required together.' -ForegroundColor Red
+        exit 1
     }
-    
-    Write-Host "✅ Mode switched. Run '/budget $Mode' in OpenCode to confirm." -ForegroundColor Green
+
+    $fallbackCfg = Read-JsoncFile -Path $fallbackPath
+    $activePreset = $fallbackCfg.active_preset
+
+    $check = Test-AllowedModelRef -ModelRef $Model -Allowlist $allowlist -PresetName $activePreset
+    if (-not $check.Valid) {
+        Write-Host "[FAIL] Model rejected before editing any file: $($check.Reason)" -ForegroundColor Red
+        exit 1
+    }
+
+    if (-not $AllowSharedPrimary) {
+        $targetEntryProp = $allowlist.models.PSObject.Properties[$check.Parts.BaseId]
+        $targetEntry = if ($targetEntryProp) { $targetEntryProp.Value } else { $null }
+        if ($targetEntry -and $targetEntry.PSObject.Properties['is_auto_router'] -and $targetEntry.is_auto_router -eq $true) {
+            Write-Host "[FAIL] Cross-family diversity rule: opaque auto-router '$($check.Parts.BaseId)' cannot be set as a fixed primary. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+            exit 1
+        }
+        $targetFamily = if ($targetEntry -and $targetEntry.PSObject.Properties['family']) { ([string]$targetEntry.family).ToLowerInvariant() } else { '' }
+
+        $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+        foreach ($otherName in $primaries.Keys) {
+            if ($otherName -eq $Agent) { continue }
+            $otherBase = (Split-ModelRef -ModelRef $primaries[$otherName]).BaseId
+            if ($otherBase -eq $check.Parts.BaseId) {
+                Write-Host "[FAIL] Cross-family diversity rule: '$otherName' already uses '$otherBase'. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+                exit 1
+            }
+            $otherProp = $allowlist.models.PSObject.Properties[$otherBase]
+            $otherFamily = if ($otherProp -and $otherProp.Value.PSObject.Properties['family']) { ([string]$otherProp.Value.family).ToLowerInvariant() } else { '' }
+            if ($targetFamily -and $otherFamily -and ($targetFamily -eq $otherFamily)) {
+                Write-Host "[FAIL] Cross-family diversity rule: '$otherName' ($otherBase) already uses family '$otherFamily'. Pass -AllowSharedPrimary to override." -ForegroundColor Red
+                exit 1
+            }
+        }
+    }
+
+    if (-not $SkipLiveCatalogCheck) {
+        $cli = Resolve-OpenCodeCli
+        $snapshot = Get-LiveCatalogSnapshot -CliPath $cli
+        if (-not $snapshot.Set.Contains($check.Parts.BaseId)) {
+            Write-Host "[FAIL] Base model '$($check.Parts.BaseId)' was not found in live 'opencode-cli.exe models --standalone'." -ForegroundColor Red
+            exit 1
+        }
+    }
+
+    $agentFile = Join-Path $ConfigRoot "agents\$Agent.md"
+    $prevModel = Get-AgentFrontmatterModel -AgentFilePath $agentFile
+    Set-AgentFrontmatterModel -AgentFilePath $agentFile -NewModel $check.Parts.Raw
+
+    try {
+        [void](New-PresetFallbackConfig -ConfigRoot $ConfigRoot -Allowlist $allowlist -PresetName $activePreset)
+    } catch {
+        Set-AgentFrontmatterModel -AgentFilePath $agentFile -NewModel $prevModel
+        Write-Host "[FAIL] Reverted change to '$agentFile': $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+
+    Write-Host "[PASS] Updated $Agent ($prevModel -> $($check.Parts.Raw)) and rebuilt fallback chains for preset '$activePreset'." -ForegroundColor Green
     exit 0
 }
-
-# --- COMMAND: SINGLE AGENT UPDATE ---
-if ($Agent -and $Model) {
-    Write-Host "`n=== UPDATING $Agent TO $Model ===" -ForegroundColor Cyan
-    
-    # 1. Update opencode.json
-    $cfg = Load-Jsonc $opencodeConfig
-    $cfg.agent.$Agent.model = $Model
-    Save-Jsonc $cfg $opencodeConfig
-    Write-Host "  ✅ opencode.json updated" -ForegroundColor Green
-    
-    # 2. Update model-router tier if specified
-    if ($Tier) {
-        $router = Load-Jsonc $routerConfig
-        if (-not $router.agents) { $router.agents = @{} }
-        $router.agents.$Agent.tier = $Tier
-        Save-Jsonc $router $routerConfig
-        Write-Host "  ✅ model-router tier set to $Tier" -ForegroundColor Green
-    } else {
-        # Auto-detect tier from agentTiers
-        $router = Load-Jsonc $routerConfig
-        if (-not $router.agents) { $router.agents = @{} }
-        $router.agents.$Agent.tier = $agentTiers[$Agent]
-        Save-Jsonc $router $routerConfig
-        Write-Host "  ✅ model-router tier auto-set to $($agentTiers[$Agent])" -ForegroundColor Green
-    }
-    
-    # 3. Rebuild fallback chain for this agent
-    $fallback = Load-Jsonc $fallbackConfig
-    if (-not $fallback.agents) { $fallback.agents = @{} }
-    $fallback.agents.$Agent.fallback_models = Build-FallbackChain $Model $Agent
-    Save-Jsonc $fallback $fallbackConfig
-    Write-Host "  ✅ Fallback chain rebuilt ($($fallback.agents.$Agent.fallback_models.Count) models)" -ForegroundColor Green
-    
-    # 4. Update free-model-router preferences
-    $freeRouter = Load-Jsonc $freeRouterConfig
-    if (-not $freeRouter.prefer) { $freeRouter.prefer = @{} }
-    $provider = Get-ModelProvider $Model
-    if ($provider -eq 'opencode' -or $provider -eq 'openrouter') {
-        $modelName = $Model -replace '^.+/'
-        $freeRouter.prefer.$Agent = @($modelName) + ($freeRouter.prefer.$Agent | Where-Object { $_ -ne $modelName })
-        Save-Jsonc $freeRouter $freeRouterConfig
-        Write-Host "  ✅ free-model-router preference updated" -ForegroundColor Green
-    }
-    
-    Write-Host "`n✅ All configs updated for $Agent. Run '/reload' in OpenCode or restart." -ForegroundColor Green
-    exit 0
-}
-
-# --- HELP ---
-Write-Host @"
-USAGE:
-  .\switch-models.ps1 -Agent <name> -Model <modelId> [-Tier <fast|medium|heavy>]
-  .\switch-models.ps1 -Preset <presetName>
-  .\switch-models.ps1 -Mode <budget|quality|deep|local-only>
-  .\switch-models.ps1 -List
-  .\switch-models.ps1 -TestFallback -TestAgent <name>
-
-EXAMPLES:
-  .\switch-models.ps1 -Agent planner -Model 'openrouter/~google/gemini-3.8-flash'
-  .\switch-models.ps1 -Agent executor -Model 'ollama/qwen3-coder-30b' -Tier medium
-  .\switch-models.ps1 -Preset local-unlimited
-  .\switch-models.ps1 -Mode budget
-  .\switch-models.ps1 -List
-  .\switch-models.ps1 -TestFallback -TestAgent executor
-
-PRESETS:
-  ultimate-free-factory  - All tiers, all providers, maximum fallback depth
-  openrouter-free        - OpenRouter :free models only
-  google-free            - Google AI Studio free tier
-  groq-free              - Groq free tier (very fast)
-  local-unlimited        - Local models only (Ollama/LM Studio/vLLM) - ZERO COST
-  cloudflare-free        - Cloudflare Workers AI free tier
-
-MODES:
-  budget     - Aggressive savings, defaults to @fast
-  quality    - Quality first, liberal @medium/@heavy
-  deep       - Heavy-first for architecture/debug
-  local-only - Force local models, disable cloud
-
-AGENTS & DEFAULT TIERS:
-  maestro  -> medium (orchestrator needs reasoning)
-  planner  -> fast   (research/read-only)
-  critic   -> heavy  (adversarial review)
-  executor -> medium (coding specialist)
-  verifier -> medium (test runner)
-"@

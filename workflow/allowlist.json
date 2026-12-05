@@ -1,0 +1,1117 @@
+{
+    "schema_version":  1,
+    "catalog_snapshot":  {
+                             "cli_version":  "2.4.5",
+                             "captured_at_utc":  "2026-12-05T15:05:03Z",
+                             "model_count":  1336,
+                             "sha256":  "23c96146244e607f234c4d66397d6f15bcbac2a95066462e649bf9b50e5951f0"
+                         },
+    "allowed_variants":  [
+                             "low",
+                             "medium",
+                             "high"
+                         ],
+    "forbidden_runtime_prefixes":  [
+                                       "ollama/",
+                                       "lmstudio/",
+                                       "vllm/",
+                                       "anthropic/",
+                                       "openai/"
+                                   ],
+    "excluded_broken_models":  {
+                                   "opencode/seaglass-alpha-free":  "Timed out (\u003e15s) during live probe on 2026-12-04",
+                                   "opencode/tidepool-alpha-free":  "HTTP 400 Model is unavailable during live probe on 2026-12-04",
+                                   "opencode/big-pickle":  "Excluded per v1 audit privacy/ZDR contradiction",
+                                   "openrouter/google/gemma-4-31b-it:free":  "Timed out (\u003e25s) during live probe on 2026-12-05",
+                                   "aihubmix/nemotron-3-ultra-550b-a55b-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/qwen3.8-max-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.2-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.3-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.3-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/openrouter/auto":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/ZhipuAI/GLM-4.6":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/ZhipuAI/GLM-4.5":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/moonshotai/kimi-k3.1-pro":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/z-ai/glm-5.3-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "openrouter/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "openrouter/scaledown/toolcall:free":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "zai/glm-4.7-flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "zai/glm-4.6v-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "aihubmix/qwen3.8-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/nemotron-3-super-120b-a12b-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-minimax-m2.7-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/gemma-4-31b-it-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/glm-4.7-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/recursive/flint-v1.1":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/minimaxai/minimax-m3.1-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "nvidia/thinkingmachines/inkling-2-small":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "aihubmix/nemotron-3-nano-omni-30b-a3b-reasoning-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/ling-3.0-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/gemma-4-26b-a4b-it-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/nemotron-3.5-lightning-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.1-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/scaledown/toolcall":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/scaledown/toolcall:free":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "groq/qwen/qwen3.8-27b":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "groq/openai/gpt-oss-120b":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "groq/openai/gpt-oss-20b":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/deepseek-v4-flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/mimo-v25":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/deepseek-v4-1-flash-1017":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/mistral-large-4":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/mistral-large-latest":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "orcarouter/deepseek/deepseek-v4-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "orcarouter/z-ai/glm-5.3-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "orcarouter/orcarouter/free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "orcarouter/tencent/hy3-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "orcarouter/orcarouter/auto":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "sambanova/MiniMax-M3.1-Flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "sambanova/GLM-5.3":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "sambanova/gpt-oss-120b":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "unorouter/nemotron-3-ultra-550b-a55b:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "unorouter/gemma-4-31b-it:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "unorouter/glm-4.5-flash:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/Ornith-1.0-35B-FP8":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/Qwen3.6-27B-FP8":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/Qwen3-Coder-Next-FP8-no-thinking":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "inferx/Qwen3.6-35B-A3B-fp8-no-thinking":  "Failed live probe during sync-providers (exit=1, timedOut=False)"
+                               },
+    "presets":  {
+                    "strict-free-no-copilot":  {
+                                                   "description":  "Default zero-billing preset: strictly $0/0 free endpoints (opencode/*-free, openrouter/*:free, and verified 0/0 synced providers). Zero github-copilot/* and zero google/* routes.",
+                                                   "allowed_cost_classes":  [
+                                                                                "zero_billing"
+                                                                            ],
+                                                   "requires_envs":  [
+
+                                                                     ]
+                                               },
+                    "free-plus-dev-tiers":  {
+                                                "description":  "Adds zero-card developer free-tier providers (groq, cerebras, sambanova, mistral) alongside $0/0 routes. Fail-closed behind OPENCODE_DEV_FREE_TIERS_CONFIRMED=true confirming zero-card developer accounts with no paid overage.",
+                                                "allowed_cost_classes":  [
+                                                                             "zero_billing",
+                                                                             "dev_free_tier_only"
+                                                                         ],
+                                                "requires_envs":  [
+                                                                      "OPENCODE_DEV_FREE_TIERS_CONFIRMED"
+                                                                  ]
+                                            },
+                    "free-plus-copilot":  {
+                                              "description":  "Adds GitHub Copilot fallbacks limited to the account\u0027s included AI Credits allowance. NOT unconditionally zero-billing: requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming a $0.00 additional-usage budget with stop-usage behavior in GitHub Billing.",
+                                              "allowed_cost_classes":  [
+                                                                           "zero_billing",
+                                                                           "copilot_entitlement"
+                                                                       ],
+                                              "requires_envs":  [
+                                                                    "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED"
+                                                                ]
+                                          },
+                    "free-plus-google":  {
+                                             "description":  "Adds Google AI Studio models ONLY when OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirms an unbilled AI Studio project.",
+                                             "allowed_cost_classes":  [
+                                                                          "zero_billing",
+                                                                          "google_free_tier_only"
+                                                                      ],
+                                             "requires_envs":  [
+                                                                   "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+                                                               ]
+                                         },
+                    "free-plus-copilot-and-google":  {
+                                                         "description":  "Adds both Copilot (included AI Credits with $0 stop-usage budget) and Google AI Studio (unbilled project); requires both confirmation env vars.",
+                                                         "allowed_cost_classes":  [
+                                                                                      "zero_billing",
+                                                                                      "copilot_entitlement",
+                                                                                      "google_free_tier_only"
+                                                                                  ],
+                                                         "requires_envs":  [
+                                                                               "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED",
+                                                                               "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+                                                                           ]
+                                                     }
+                },
+    "pending_unverified_candidates":  {
+
+                                      },
+    "models":  {
+                   "opencode/deepseek-v4.1-flash-free":  {
+                                                             "cost_class":  "zero_billing",
+                                                             "tier":  1,
+                                                             "family":  "deepseek",
+                                                             "efficiency":  "high",
+                                                             "role_scores":  {
+                                                                                 "maestro":  96,
+                                                                                 "executor":  92,
+                                                                                 "auditor":  93
+                                                                             },
+                                                             "score_provenance":  {
+                                                                                      "type":  "published_benchmark_plus_heuristic",
+                                                                                      "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
+                                                                                      "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                      "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                  },
+                                                             "notes":  "Live-verified free completion (cost=0); maestro default"
+                                                         },
+                   "opencode/nemotron-3.5-super-vl-free":  {
+                                                               "cost_class":  "zero_billing",
+                                                               "tier":  1,
+                                                               "family":  "nemotron",
+                                                               "efficiency":  "high",
+                                                               "role_scores":  {
+                                                                                   "maestro":  90,
+                                                                                   "executor":  87,
+                                                                                   "auditor":  89
+                                                                               },
+                                                               "score_provenance":  {
+                                                                                        "type":  "published_benchmark_plus_heuristic",
+                                                                                        "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                        "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                    },
+                                                               "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                                           },
+                   "opencode/flint-40b-free":  {
+                                                   "cost_class":  "zero_billing",
+                                                   "tier":  1,
+                                                   "family":  "flint",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  82,
+                                                                       "executor":  94,
+                                                                       "auditor":  80
+                                                                   },
+                                                   "score_provenance":  {
+                                                                            "type":  "live_probe_plus_heuristic",
+                                                                            "published_benchmark":  "none (stealth/unpublished)",
+                                                                            "live_probe":  "PONG+read verified (2026-12-05, cost=0)",
+                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                        },
+                                                   "notes":  "Live-verified completion \u0026 read tool-call (cost=0); executor default"
+                                               },
+                   "opencode/iceman-free":  {
+                                                "cost_class":  "zero_billing",
+                                                "tier":  1,
+                                                "family":  "iceman",
+                                                "efficiency":  "high",
+                                                "role_scores":  {
+                                                                    "maestro":  85,
+                                                                    "executor":  82,
+                                                                    "auditor":  92
+                                                                },
+                                                "score_provenance":  {
+                                                                         "type":  "live_probe_plus_heuristic",
+                                                                         "published_benchmark":  "none (stealth/unpublished)",
+                                                                         "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                     },
+                                                "notes":  "Live-verified free completion (cost=0); auditor default"
+                                            },
+                   "opencode/hy4-flash-free":  {
+                                                   "cost_class":  "zero_billing",
+                                                   "tier":  1,
+                                                   "family":  "hy4",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  84,
+                                                                       "executor":  84,
+                                                                       "auditor":  84
+                                                                   },
+                                                   "score_provenance":  {
+                                                                            "type":  "live_probe_plus_heuristic",
+                                                                            "published_benchmark":  "none (stealth/unpublished)",
+                                                                            "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                        },
+                                                   "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                               },
+                   "opencode/nemotron-3.5-lightning-free":  {
+                                                                "cost_class":  "zero_billing",
+                                                                "tier":  1,
+                                                                "family":  "nemotron",
+                                                                "efficiency":  "high",
+                                                                "role_scores":  {
+                                                                                    "maestro":  76,
+                                                                                    "executor":  83,
+                                                                                    "auditor":  75
+                                                                                },
+                                                                "score_provenance":  {
+                                                                                         "type":  "published_benchmark_plus_heuristic",
+                                                                                         "published_benchmark":  "Nemotron-3.5 Lightning ~51.5% SWE-bench class (published NVIDIA card)",
+                                                                                         "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                     },
+                                                                "notes":  "Live-verified fast free completion (cost=0); small_model \u0026 fallback"
+                                                            },
+                   "opencode/mimo-v2.6-flash-free":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  1,
+                                                         "family":  "mimo",
+                                                         "efficiency":  "high",
+                                                         "role_scores":  {
+                                                                             "maestro":  79,
+                                                                             "executor":  85,
+                                                                             "auditor":  78
+                                                                         },
+                                                         "score_provenance":  {
+                                                                                  "type":  "live_probe_plus_heuristic",
+                                                                                  "published_benchmark":  "none (stealth/unpublished)",
+                                                                                  "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                              },
+                                                         "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                                     },
+                   "openrouter/nvidia/nemotron-3.5-super-vl:free":  {
+                                                                        "cost_class":  "zero_billing",
+                                                                        "tier":  2,
+                                                                        "family":  "nemotron",
+                                                                        "efficiency":  "high",
+                                                                        "role_scores":  {
+                                                                                            "maestro":  89,
+                                                                                            "executor":  90,
+                                                                                            "auditor":  88
+                                                                                        },
+                                                                        "score_provenance":  {
+                                                                                                 "type":  "published_benchmark_plus_heuristic",
+                                                                                                 "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                                 "live_probe":  "PONG+fallback verified (2026-12-05, cost=0)",
+                                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                             },
+                                                                        "notes":  "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
+                                                                    },
+                   "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free":  {
+                                                                             "cost_class":  "zero_billing",
+                                                                             "tier":  2,
+                                                                             "family":  "nemotron",
+                                                                             "efficiency":  "medium",
+                                                                             "role_scores":  {
+                                                                                                 "maestro":  93,
+                                                                                                 "executor":  88,
+                                                                                                 "auditor":  94
+                                                                                             },
+                                                                             "score_provenance":  {
+                                                                                                      "type":  "published_benchmark_plus_heuristic",
+                                                                                                      "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                                      "live_probe":  "PONG+fallback verified (2026-12-05, cost=0)",
+                                                                                                      "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                  },
+                                                                             "notes":  "Live-verified OpenRouter :free tier on 2026-12-05 (exit=0, cost=0); tier 2 fallback"
+                                                                         },
+                   "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free":  {
+                                                                                         "cost_class":  "zero_billing",
+                                                                                         "tier":  2,
+                                                                                         "family":  "nemotron",
+                                                                                         "efficiency":  "high",
+                                                                                         "role_scores":  {
+                                                                                                             "maestro":  80,
+                                                                                                             "executor":  82,
+                                                                                                             "auditor":  82
+                                                                                                         },
+                                                                                         "score_provenance":  {
+                                                                                                                  "type":  "published_benchmark_plus_heuristic",
+                                                                                                                  "published_benchmark":  "Nemotron-3 Nano 30B class (published open-weight specs)",
+                                                                                                                  "live_probe":  "catalog_listed (openrouter :free tier; not individually smoke-probed)",
+                                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                              },
+                                                                                         "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                                                     },
+                   "openrouter/google/gemma-4-26b-a4b-it:free":  {
+                                                                     "cost_class":  "zero_billing",
+                                                                     "tier":  2,
+                                                                     "family":  "gemma",
+                                                                     "efficiency":  "high",
+                                                                     "role_scores":  {
+                                                                                         "maestro":  77,
+                                                                                         "executor":  80,
+                                                                                         "auditor":  79
+                                                                                     },
+                                                                     "score_provenance":  {
+                                                                                              "type":  "published_benchmark_plus_heuristic",
+                                                                                              "published_benchmark":  "Gemma-4 open-weight card baseline",
+                                                                                              "live_probe":  "catalog_listed (openrouter :free tier; not individually smoke-probed)",
+                                                                                              "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                          },
+                                                                     "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                                 },
+                   "openrouter/recursive/flint-v1.1:free":  {
+                                                                "cost_class":  "zero_billing",
+                                                                "tier":  2,
+                                                                "family":  "flint",
+                                                                "efficiency":  "high",
+                                                                "role_scores":  {
+                                                                                    "maestro":  83,
+                                                                                    "executor":  93,
+                                                                                    "auditor":  81
+                                                                                },
+                                                                "score_provenance":  {
+                                                                                         "type":  "heuristic_estimate",
+                                                                                         "published_benchmark":  "none (stealth/unpublished)",
+                                                                                         "live_probe":  "catalog_listed (openrouter :free tier; not individually smoke-probed)",
+                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                     },
+                                                                "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                            },
+                   "github-copilot/gpt-5.4-nano":  {
+                                                       "cost_class":  "copilot_entitlement",
+                                                       "tier":  3,
+                                                       "family":  "openai",
+                                                       "efficiency":  "high",
+                                                       "role_scores":  {
+                                                                           "maestro":  84,
+                                                                           "executor":  86,
+                                                                           "auditor":  85
+                                                                       },
+                                                       "score_provenance":  {
+                                                                                "type":  "heuristic_estimate",
+                                                                                "published_benchmark":  "none (stealth/unpublished)",
+                                                                                "live_probe":  "failed provider.no-route (~230ms, 2026-12-05); disabled by default",
+                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                            },
+                                                       "notes":  "Copilot AI Credits (June 2026+) included-allowance safety net; gated behind OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true confirming $0 additional-usage stop-usage budget"
+                                                   },
+                   "github-copilot/mai-code-2-flash":  {
+                                                           "cost_class":  "copilot_entitlement",
+                                                           "tier":  3,
+                                                           "family":  "mai",
+                                                           "efficiency":  "high",
+                                                           "role_scores":  {
+                                                                               "maestro":  80,
+                                                                               "executor":  89,
+                                                                               "auditor":  82
+                                                                           },
+                                                           "score_provenance":  {
+                                                                                    "type":  "heuristic_estimate",
+                                                                                    "published_benchmark":  "none (stealth/unpublished)",
+                                                                                    "live_probe":  "failed provider.no-route (~230ms, 2026-12-05); disabled by default",
+                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                },
+                                                           "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                       },
+                   "github-copilot/gemini-3.8-flash":  {
+                                                           "cost_class":  "copilot_entitlement",
+                                                           "tier":  3,
+                                                           "family":  "google",
+                                                           "efficiency":  "high",
+                                                           "role_scores":  {
+                                                                               "maestro":  87,
+                                                                               "executor":  88,
+                                                                               "auditor":  87
+                                                                           },
+                                                           "score_provenance":  {
+                                                                                    "type":  "heuristic_estimate",
+                                                                                    "published_benchmark":  "none (stealth/unpublished)",
+                                                                                    "live_probe":  "failed provider.no-route (~230ms, 2026-12-05); disabled by default",
+                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                },
+                                                           "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                       },
+                   "github-copilot/gpt-5.3-codex":  {
+                                                        "cost_class":  "copilot_entitlement",
+                                                        "tier":  3,
+                                                        "family":  "openai",
+                                                        "efficiency":  "medium",
+                                                        "role_scores":  {
+                                                                            "maestro":  90,
+                                                                            "executor":  95,
+                                                                            "auditor":  92
+                                                                        },
+                                                        "score_provenance":  {
+                                                                                 "type":  "heuristic_estimate",
+                                                                                 "published_benchmark":  "none (stealth/unpublished)",
+                                                                                 "live_probe":  "failed provider.no-route (~230ms, 2026-12-05); disabled by default",
+                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                             },
+                                                        "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
+                                                    },
+                   "google/gemini-3.5-flash-lite":  {
+                                                        "cost_class":  "google_free_tier_only",
+                                                        "tier":  4,
+                                                        "family":  "google",
+                                                        "efficiency":  "high",
+                                                        "role_scores":  {
+                                                                            "maestro":  76,
+                                                                            "executor":  79,
+                                                                            "auditor":  75
+                                                                        },
+                                                        "score_provenance":  {
+                                                                                 "type":  "live_probe_plus_heuristic",
+                                                                                 "published_benchmark":  "none (stealth/unpublished)",
+                                                                                 "live_probe":  "PONG verified (3563ms, 2026-12-05)",
+                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                             },
+                                                        "notes":  "Live-verified PASS_PONG (3563ms) on 2026-12-05; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirming unbilled AI Studio project"
+                                                    },
+                   "google/gemini-3.8-flash":  {
+                                                   "cost_class":  "google_free_tier_only",
+                                                   "tier":  4,
+                                                   "family":  "google",
+                                                   "efficiency":  "high",
+                                                   "role_scores":  {
+                                                                       "maestro":  87,
+                                                                       "executor":  88,
+                                                                       "auditor":  87
+                                                                   },
+                                                   "score_provenance":  {
+                                                                            "type":  "heuristic_estimate",
+                                                                            "published_benchmark":  "none (stealth/unpublished)",
+                                                                            "live_probe":  "timed out \u003e15s (2026-12-05); disabled by default",
+                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                        },
+                                                   "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project (timed out \u003e15s on 2026-12-05 probe)"
+                                               },
+                   "google/gemma-4-31b-it":  {
+                                                 "cost_class":  "google_free_tier_only",
+                                                 "tier":  4,
+                                                 "family":  "gemma",
+                                                 "efficiency":  "medium",
+                                                 "role_scores":  {
+                                                                     "maestro":  81,
+                                                                     "executor":  82,
+                                                                     "auditor":  83
+                                                                 },
+                                                 "score_provenance":  {
+                                                                          "type":  "published_benchmark_plus_heuristic",
+                                                                          "published_benchmark":  "Gemma-4 open-weight card baseline",
+                                                                          "live_probe":  "timed out \u003e15s (2026-12-05); disabled by default",
+                                                                          "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                      },
+                                                 "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
+                                             },
+                   "cohere/command-a-plus-05-2026":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  2,
+                                                         "family":  "cohere",
+                                                         "efficiency":  "medium",
+                                                         "role_scores":  {
+                                                                             "maestro":  86,
+                                                                             "executor":  83,
+                                                                             "auditor":  87
+                                                                         },
+                                                         "score_provenance":  {
+                                                                                  "type":  "live_probe_plus_heuristic",
+                                                                                  "published_benchmark":  "none (stealth/unpublished)",
+                                                                                  "live_probe":  "PONG verified (1560ms, cost=0)",
+                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                              },
+                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1560ms)"
+                                                     },
+                   "cohere/north-mini-code-1.0":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "code-spec",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  78,
+                                                                          "executor":  88,
+                                                                          "auditor":  81
+                                                                      },
+                                                      "score_provenance":  {
+                                                                               "type":  "live_probe_plus_heuristic",
+                                                                               "published_benchmark":  "none (stealth/unpublished)",
+                                                                               "live_probe":  "PONG verified (943ms, cost=0)",
+                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                           },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (943ms)"
+                                                  },
+                   "cohere/north-mini-code-1-0":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "code-spec",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  78,
+                                                                          "executor":  88,
+                                                                          "auditor":  81
+                                                                      },
+                                                      "score_provenance":  {
+                                                                               "type":  "live_probe_plus_heuristic",
+                                                                               "published_benchmark":  "none (stealth/unpublished)",
+                                                                               "live_probe":  "PONG verified (942ms, cost=0)",
+                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                           },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (942ms)"
+                                                  },
+                   "kilo/nvidia/nemotron-3-ultra-550b-a55b:free":  {
+                                                                       "cost_class":  "zero_billing",
+                                                                       "tier":  2,
+                                                                       "family":  "nemotron",
+                                                                       "efficiency":  "medium",
+                                                                       "role_scores":  {
+                                                                                           "maestro":  93,
+                                                                                           "executor":  88,
+                                                                                           "auditor":  94
+                                                                                       },
+                                                                       "score_provenance":  {
+                                                                                                "type":  "published_benchmark_plus_heuristic",
+                                                                                                "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                                "live_probe":  "PONG verified (2627ms, cost=0)",
+                                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                            },
+                                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2627ms)"
+                                                                   },
+                   "kilo/nvidia/nemotron-3.5-super-vl:free":  {
+                                                                  "cost_class":  "zero_billing",
+                                                                  "tier":  2,
+                                                                  "family":  "nemotron",
+                                                                  "efficiency":  "high",
+                                                                  "role_scores":  {
+                                                                                      "maestro":  89,
+                                                                                      "executor":  90,
+                                                                                      "auditor":  88
+                                                                                  },
+                                                                  "score_provenance":  {
+                                                                                           "type":  "published_benchmark_plus_heuristic",
+                                                                                           "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                           "live_probe":  "PONG verified (1641ms, cost=0)",
+                                                                                           "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                       },
+                                                                  "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1641ms)"
+                                                              },
+                   "kilo/baidu/ernie-5.5-flash-preview:free":  {
+                                                                   "cost_class":  "zero_billing",
+                                                                   "tier":  2,
+                                                                   "family":  "other",
+                                                                   "efficiency":  "high",
+                                                                   "role_scores":  {
+                                                                                       "maestro":  82,
+                                                                                       "executor":  78,
+                                                                                       "auditor":  79
+                                                                                   },
+                                                                   "score_provenance":  {
+                                                                                            "type":  "live_probe_plus_heuristic",
+                                                                                            "published_benchmark":  "none (stealth/unpublished)",
+                                                                                            "live_probe":  "PONG verified (2950ms, cost=0)",
+                                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                        },
+                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2950ms)"
+                                                               },
+                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  {
+                                                                    "cost_class":  "zero_billing",
+                                                                    "tier":  2,
+                                                                    "family":  "nemotron",
+                                                                    "efficiency":  "medium",
+                                                                    "role_scores":  {
+                                                                                        "maestro":  93,
+                                                                                        "executor":  88,
+                                                                                        "auditor":  94
+                                                                                    },
+                                                                    "score_provenance":  {
+                                                                                             "type":  "published_benchmark_plus_heuristic",
+                                                                                             "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                             "live_probe":  "PONG verified (1890ms, cost=0)",
+                                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                         },
+                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1890ms)"
+                                                                },
+                   "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "nemotron",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  89,
+                                                                                             "executor":  90,
+                                                                                             "auditor":  88
+                                                                                         },
+                                                                         "score_provenance":  {
+                                                                                                  "type":  "published_benchmark_plus_heuristic",
+                                                                                                  "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                                  "live_probe":  "PONG verified (1322ms, cost=0)",
+                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                              },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1322ms)"
+                                                                     },
+                   "nvidia/mistralai/mistral-large-4-1t-a52b":  {
+                                                                    "cost_class":  "zero_billing",
+                                                                    "tier":  2,
+                                                                    "family":  "mistral",
+                                                                    "efficiency":  "medium",
+                                                                    "role_scores":  {
+                                                                                        "maestro":  92,
+                                                                                        "executor":  90,
+                                                                                        "auditor":  93
+                                                                                    },
+                                                                    "score_provenance":  {
+                                                                                             "type":  "published_benchmark_plus_heuristic",
+                                                                                             "published_benchmark":  "Mistral Large 4 up to ~77.6% SWE-bench Verified class (published Mistral card)",
+                                                                                             "live_probe":  "PONG verified (10759ms, cost=0)",
+                                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                         },
+                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (10759ms)"
+                                                                },
+                   "openrouter/baidu/ernie-5.5-flash-preview:free":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "other",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  82,
+                                                                                             "executor":  78,
+                                                                                             "auditor":  79
+                                                                                         },
+                                                                         "score_provenance":  {
+                                                                                                  "type":  "live_probe_plus_heuristic",
+                                                                                                  "published_benchmark":  "none (stealth/unpublished)",
+                                                                                                  "live_probe":  "PONG verified (1131ms, cost=0)",
+                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                              },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1131ms)"
+                                                                     },
+                   "openrouter/nvidia/nemotron-3.5-lightning:free":  {
+                                                                         "cost_class":  "zero_billing",
+                                                                         "tier":  2,
+                                                                         "family":  "nemotron",
+                                                                         "efficiency":  "high",
+                                                                         "role_scores":  {
+                                                                                             "maestro":  76,
+                                                                                             "executor":  83,
+                                                                                             "auditor":  75
+                                                                                         },
+                                                                         "score_provenance":  {
+                                                                                                  "type":  "published_benchmark_plus_heuristic",
+                                                                                                  "published_benchmark":  "Nemotron-3.5 Lightning ~51.5% SWE-bench class (published NVIDIA card)",
+                                                                                                  "live_probe":  "PONG verified (1016ms, cost=0)",
+                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                              },
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1016ms)"
+                                                                     },
+                   "openrouter/liquid/lfm-3-1.7b:free":  {
+                                                             "cost_class":  "zero_billing",
+                                                             "tier":  2,
+                                                             "family":  "other",
+                                                             "efficiency":  "high",
+                                                             "role_scores":  {
+                                                                                 "maestro":  82,
+                                                                                 "executor":  78,
+                                                                                 "auditor":  79
+                                                                             },
+                                                             "score_provenance":  {
+                                                                                      "type":  "live_probe_plus_heuristic",
+                                                                                      "published_benchmark":  "none (stealth/unpublished)",
+                                                                                      "live_probe":  "PONG verified (1035ms, cost=0)",
+                                                                                      "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                  },
+                                                             "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1035ms)"
+                                                         },
+                   "zai/glm-4.5-flash":  {
+                                             "cost_class":  "zero_billing",
+                                             "tier":  2,
+                                             "family":  "glm",
+                                             "efficiency":  "high",
+                                             "role_scores":  {
+                                                                 "maestro":  82,
+                                                                 "executor":  84,
+                                                                 "auditor":  83
+                                                             },
+                                             "score_provenance":  {
+                                                                      "type":  "published_benchmark_plus_heuristic",
+                                                                      "published_benchmark":  "GLM-4/5 series prior (GLM-4 legacy free; GLM-5 ~72.8-77.8% range, high verbosity)",
+                                                                      "live_probe":  "PONG verified (3192ms, cost=0)",
+                                                                      "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                  },
+                                             "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3192ms)"
+                                         },
+                   "kilo/reflection/beam-contributor":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "other",
+                                                            "efficiency":  "medium",
+                                                            "role_scores":  {
+                                                                                "maestro":  82,
+                                                                                "executor":  78,
+                                                                                "auditor":  79
+                                                                            },
+                                                            "score_provenance":  {
+                                                                                     "type":  "live_probe_plus_heuristic",
+                                                                                     "published_benchmark":  "none (stealth/unpublished)",
+                                                                                     "live_probe":  "PONG verified (1389ms, cost=0)",
+                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                 },
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1389ms)"
+                                                        },
+                   "kilo/kilo-auto/free":  {
+                                               "cost_class":  "zero_billing",
+                                               "tier":  2,
+                                               "family":  "kilo",
+                                               "efficiency":  "high",
+                                               "role_scores":  {
+                                                                   "maestro":  84,
+                                                                   "executor":  86,
+                                                                   "auditor":  84
+                                                               },
+                                               "score_provenance":  {
+                                                                        "type":  "live_probe_plus_heuristic",
+                                                                        "published_benchmark":  "none (stealth/unpublished)",
+                                                                        "live_probe":  "PONG+read+edit verified (5609ms, 2026-12-05, cost=0)",
+                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                    },
+                                               "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1192ms)",
+                                               "is_auto_router":  true
+                                           },
+                   "kilo/nvidia/nemotron-3.5-lightning:free":  {
+                                                                   "cost_class":  "zero_billing",
+                                                                   "tier":  2,
+                                                                   "family":  "nemotron",
+                                                                   "efficiency":  "high",
+                                                                   "role_scores":  {
+                                                                                       "maestro":  76,
+                                                                                       "executor":  83,
+                                                                                       "auditor":  75
+                                                                                   },
+                                                                   "score_provenance":  {
+                                                                                            "type":  "published_benchmark_plus_heuristic",
+                                                                                            "published_benchmark":  "Nemotron-3.5 Lightning ~51.5% SWE-bench class (published NVIDIA card)",
+                                                                                            "live_probe":  "PONG verified (1258ms, cost=0)",
+                                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                        },
+                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1258ms)"
+                                                               },
+                   "kilo/recursive/flint-v1.1:free":  {
+                                                          "cost_class":  "zero_billing",
+                                                          "tier":  2,
+                                                          "family":  "flint",
+                                                          "efficiency":  "high",
+                                                          "role_scores":  {
+                                                                              "maestro":  83,
+                                                                              "executor":  93,
+                                                                              "auditor":  81
+                                                                          },
+                                                          "score_provenance":  {
+                                                                                   "type":  "live_probe_plus_heuristic",
+                                                                                   "published_benchmark":  "none (stealth/unpublished)",
+                                                                                   "live_probe":  "PONG verified (6207ms, cost=0)",
+                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                               },
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6207ms)"
+                                                      },
+                   "nvidia/stepfun-ai/step-5-preview":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "open-weight",
+                                                            "efficiency":  "high",
+                                                            "role_scores":  {
+                                                                                "maestro":  81,
+                                                                                "executor":  84,
+                                                                                "auditor":  81
+                                                                            },
+                                                            "score_provenance":  {
+                                                                                     "type":  "live_probe_plus_heuristic",
+                                                                                     "published_benchmark":  "none (stealth/unpublished)",
+                                                                                     "live_probe":  "PONG verified (24774ms, cost=0)",
+                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                 },
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (24774ms)"
+                                                        },
+                   "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning":  {
+                                                                                "cost_class":  "zero_billing",
+                                                                                "tier":  2,
+                                                                                "family":  "nemotron",
+                                                                                "efficiency":  "high",
+                                                                                "role_scores":  {
+                                                                                                    "maestro":  80,
+                                                                                                    "executor":  82,
+                                                                                                    "auditor":  82
+                                                                                                },
+                                                                                "score_provenance":  {
+                                                                                                         "type":  "published_benchmark_plus_heuristic",
+                                                                                                         "published_benchmark":  "Nemotron-3 Nano 30B class (published open-weight specs)",
+                                                                                                         "live_probe":  "PONG verified (1336ms, cost=0)",
+                                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                     },
+                                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1336ms)"
+                                                                            },
+                   "nvidia/poolside/laguna-xs-2.1":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  2,
+                                                         "family":  "other",
+                                                         "efficiency":  "medium",
+                                                         "role_scores":  {
+                                                                             "maestro":  82,
+                                                                             "executor":  78,
+                                                                             "auditor":  79
+                                                                         },
+                                                         "score_provenance":  {
+                                                                                  "type":  "live_probe_plus_heuristic",
+                                                                                  "published_benchmark":  "none (stealth/unpublished)",
+                                                                                  "live_probe":  "PONG verified (2100ms, cost=0)",
+                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                              },
+                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2100ms)"
+                                                     },
+                   "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free":  {
+                                                                                   "cost_class":  "zero_billing",
+                                                                                   "tier":  2,
+                                                                                   "family":  "nemotron",
+                                                                                   "efficiency":  "high",
+                                                                                   "role_scores":  {
+                                                                                                       "maestro":  80,
+                                                                                                       "executor":  82,
+                                                                                                       "auditor":  82
+                                                                                                   },
+                                                                                   "score_provenance":  {
+                                                                                                            "type":  "published_benchmark_plus_heuristic",
+                                                                                                            "published_benchmark":  "Nemotron-3 Nano 30B class (published open-weight specs)",
+                                                                                                            "live_probe":  "PONG verified (1699ms, cost=0)",
+                                                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                        },
+                                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1699ms)"
+                                                                               },
+                   "kilo/liquid/lfm-3-1.7b:free":  {
+                                                       "cost_class":  "zero_billing",
+                                                       "tier":  2,
+                                                       "family":  "other",
+                                                       "efficiency":  "high",
+                                                       "role_scores":  {
+                                                                           "maestro":  82,
+                                                                           "executor":  78,
+                                                                           "auditor":  79
+                                                                       },
+                                                       "score_provenance":  {
+                                                                                "type":  "live_probe_plus_heuristic",
+                                                                                "published_benchmark":  "none (stealth/unpublished)",
+                                                                                "live_probe":  "PONG verified (1306ms, cost=0)",
+                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                            },
+                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1306ms)"
+                                                   },
+                   "kilo/stealth/glyph-cluster":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "other",
+                                                      "efficiency":  "medium",
+                                                      "role_scores":  {
+                                                                          "maestro":  82,
+                                                                          "executor":  78,
+                                                                          "auditor":  79
+                                                                      },
+                                                      "score_provenance":  {
+                                                                               "type":  "live_probe_plus_heuristic",
+                                                                               "published_benchmark":  "none (stealth/unpublished)",
+                                                                               "live_probe":  "PONG verified (3020ms, cost=0)",
+                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                           },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3020ms)"
+                                                  },
+                   "kilo/openrouter/free":  {
+                                                "cost_class":  "zero_billing",
+                                                "tier":  2,
+                                                "family":  "other",
+                                                "efficiency":  "medium",
+                                                "role_scores":  {
+                                                                    "maestro":  79,
+                                                                    "executor":  76,
+                                                                    "auditor":  79
+                                                                },
+                                                "score_provenance":  {
+                                                                         "type":  "live_probe_plus_heuristic",
+                                                                         "published_benchmark":  "none (stealth/unpublished)",
+                                                                         "live_probe":  "PONG verified (1294ms, cost=0)",
+                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                     },
+                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1294ms)",
+                                                "is_auto_router":  true
+                                            },
+                   "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b":  {
+                                                                        "cost_class":  "zero_billing",
+                                                                        "tier":  2,
+                                                                        "family":  "nemotron",
+                                                                        "efficiency":  "high",
+                                                                        "role_scores":  {
+                                                                                            "maestro":  76,
+                                                                                            "executor":  83,
+                                                                                            "auditor":  75
+                                                                                        },
+                                                                        "score_provenance":  {
+                                                                                                 "type":  "published_benchmark_plus_heuristic",
+                                                                                                 "published_benchmark":  "Nemotron-3.5 Lightning ~51.5% SWE-bench class (published NVIDIA card)",
+                                                                                                 "live_probe":  "PONG verified (1226ms, cost=0)",
+                                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                             },
+                                                                        "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1226ms)"
+                                                                    },
+                   "nvidia/nvidia/nemotron-3.5-bolt-e4b":  {
+                                                               "cost_class":  "zero_billing",
+                                                               "tier":  2,
+                                                               "family":  "other",
+                                                               "efficiency":  "medium",
+                                                               "role_scores":  {
+                                                                                   "maestro":  79,
+                                                                                   "executor":  76,
+                                                                                   "auditor":  79
+                                                                               },
+                                                               "score_provenance":  {
+                                                                                        "type":  "live_probe_plus_heuristic",
+                                                                                        "published_benchmark":  "none (stealth/unpublished)",
+                                                                                        "live_probe":  "PONG verified (880ms, cost=0)",
+                                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                    },
+                                                               "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (880ms)"
+                                                           },
+                   "inferx/Qwen3.6-35B-A3B-FP8":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "qwen",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  88,
+                                                                          "executor":  89,
+                                                                          "auditor":  88
+                                                                      },
+                                                      "score_provenance":  {
+                                                                               "type":  "published_benchmark_plus_heuristic",
+                                                                               "published_benchmark":  "Qwen3.6 MoE family baseline (published Qwen series card)",
+                                                                               "live_probe":  "PONG verified (1624ms, cost=0)",
+                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                           },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1624ms)"
+                                                  },
+                   "inferx/gemma-4-31B-it-fp8":  {
+                                                     "cost_class":  "zero_billing",
+                                                     "tier":  2,
+                                                     "family":  "gemma",
+                                                     "efficiency":  "medium",
+                                                     "role_scores":  {
+                                                                         "maestro":  81,
+                                                                         "executor":  82,
+                                                                         "auditor":  83
+                                                                     },
+                                                     "score_provenance":  {
+                                                                              "type":  "published_benchmark_plus_heuristic",
+                                                                              "published_benchmark":  "Gemma-4 open-weight card baseline",
+                                                                              "live_probe":  "PONG verified (6388ms, cost=0)",
+                                                                              "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                          },
+                                                     "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6388ms)"
+                                                 },
+                   "inferx/Agents-A1":  {
+                                            "cost_class":  "zero_billing",
+                                            "tier":  2,
+                                            "family":  "other",
+                                            "efficiency":  "medium",
+                                            "role_scores":  {
+                                                                "maestro":  82,
+                                                                "executor":  78,
+                                                                "auditor":  79
+                                                            },
+                                            "score_provenance":  {
+                                                                     "type":  "live_probe_plus_heuristic",
+                                                                     "published_benchmark":  "none (stealth/unpublished)",
+                                                                     "live_probe":  "PONG verified (6944ms, cost=0)",
+                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                 },
+                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6944ms)"
+                                        },
+                   "tokenharbor/deepseek-v4.1-flash:free":  {
+                                                                "cost_class":  "zero_billing",
+                                                                "tier":  2,
+                                                                "family":  "deepseek",
+                                                                "efficiency":  "high",
+                                                                "role_scores":  {
+                                                                                    "maestro":  96,
+                                                                                    "executor":  92,
+                                                                                    "auditor":  93
+                                                                                },
+                                                                "score_provenance":  {
+                                                                                         "type":  "published_benchmark_plus_heuristic",
+                                                                                         "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
+                                                                                         "live_probe":  "PONG verified (2613ms, cost=0)",
+                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                     },
+                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2613ms)"
+                                                            },
+                   "tokenharbor/deepseek-v4-flash:free":  {
+                                                              "cost_class":  "zero_billing",
+                                                              "tier":  2,
+                                                              "family":  "deepseek",
+                                                              "efficiency":  "high",
+                                                              "role_scores":  {
+                                                                                  "maestro":  96,
+                                                                                  "executor":  92,
+                                                                                  "auditor":  93
+                                                                              },
+                                                              "score_provenance":  {
+                                                                                       "type":  "published_benchmark_plus_heuristic",
+                                                                                       "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
+                                                                                       "live_probe":  "PONG verified (2438ms, cost=0)",
+                                                                                       "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                   },
+                                                              "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2438ms)"
+                                                          },
+                   "tokenharbor/mimo-v2.5:free":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "open-weight",
+                                                      "efficiency":  "high",
+                                                      "role_scores":  {
+                                                                          "maestro":  81,
+                                                                          "executor":  84,
+                                                                          "auditor":  81
+                                                                      },
+                                                      "score_provenance":  {
+                                                                               "type":  "live_probe_plus_heuristic",
+                                                                               "published_benchmark":  "none (stealth/unpublished)",
+                                                                               "live_probe":  "PONG verified (2696ms, cost=0)",
+                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                           },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2696ms)"
+                                                  },
+                   "tokenharbor/mimo-v2.6-flash:free":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "open-weight",
+                                                            "efficiency":  "high",
+                                                            "role_scores":  {
+                                                                                "maestro":  81,
+                                                                                "executor":  84,
+                                                                                "auditor":  81
+                                                                            },
+                                                            "score_provenance":  {
+                                                                                     "type":  "live_probe_plus_heuristic",
+                                                                                     "published_benchmark":  "none (stealth/unpublished)",
+                                                                                     "live_probe":  "PONG verified (2537ms, cost=0)",
+                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                 },
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2537ms)"
+                                                        },
+                   "inferx/Qwen3-Coder-Next-FP8":  {
+                                                       "cost_class":  "zero_billing",
+                                                       "tier":  2,
+                                                       "family":  "qwen",
+                                                       "efficiency":  "high",
+                                                       "role_scores":  {
+                                                                           "maestro":  86,
+                                                                           "executor":  94,
+                                                                           "auditor":  86
+                                                                       },
+                                                       "score_provenance":  {
+                                                                                "type":  "published_benchmark_plus_heuristic",
+                                                                                "published_benchmark":  "Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)",
+                                                                                "live_probe":  "PONG verified (6237ms, cost=0)",
+                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                            },
+                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6237ms)"
+                                                   },
+                   "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound":  {
+                                                                               "cost_class":  "zero_billing",
+                                                                               "tier":  2,
+                                                                               "family":  "other",
+                                                                               "efficiency":  "high",
+                                                                               "role_scores":  {
+                                                                                                   "maestro":  74,
+                                                                                                   "executor":  74,
+                                                                                                   "auditor":  74
+                                                                                               },
+                                                                               "score_provenance":  {
+                                                                                                        "type":  "live_probe_plus_heuristic",
+                                                                                                        "published_benchmark":  "none (stealth/unpublished)",
+                                                                                                        "live_probe":  "PONG verified (7783ms, cost=0)",
+                                                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                    },
+                                                                               "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (7783ms)"
+                                                                           }
+               }
+}

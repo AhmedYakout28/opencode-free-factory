@@ -1,0 +1,983 @@
+# Shared helpers for OpenCode Free Factory v2 (Windows PowerShell 5.1 compatible, ASCII-only)
+
+function Get-OpenCodeHomeDir {
+    if ($env:USERPROFILE -and -not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        return $env:USERPROFILE
+    }
+    return [Environment]::GetFolderPath('UserProfile')
+}
+
+function Initialize-OpenCodeEnv {
+    param(
+        [string]$TargetConfigRoot
+    )
+    if ($TargetConfigRoot) {
+        try {
+            $norm = [System.IO.Path]::GetFullPath($TargetConfigRoot).TrimEnd('\', '/')
+            $parent = Split-Path -Parent $norm
+            $leaf = Split-Path -Leaf $norm
+            if ($leaf -ieq 'opencode' -and $parent -and ((Split-Path -Leaf $parent) -ieq '.config')) {
+                $derivedHome = Split-Path -Parent $parent
+                if ($derivedHome) {
+                    $env:HOME = $derivedHome
+                    return $env:HOME
+                }
+            }
+        } catch {}
+    }
+
+    $canonicalHome = Get-OpenCodeHomeDir
+    $env:HOME = $canonicalHome
+    return $env:HOME
+}
+
+function Get-CliVersionKey {
+    param(
+        [Parameter(Mandatory = $true)][string]$FullPath
+    )
+    $dirName = Split-Path -Leaf (Split-Path -Parent $FullPath)
+    $m = [regex]::Match($dirName, '^(\d+(?:\.\d+){1,3})')
+    if ($m.Success) {
+        try {
+            return [version]$m.Groups[1].Value
+        } catch {}
+    }
+    return [version]'0.0.0'
+}
+
+function Get-Utf8NoBomEncoding {
+    return (New-Object System.Text.UTF8Encoding($false))
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Content
+    )
+    $parent = Split-Path -Parent $Path
+    if ($parent -and -not (Test-Path $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Content, (Get-Utf8NoBomEncoding))
+}
+
+function Resolve-OpenCodeCli {
+    $candidates = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($cmdName in @('opencode-cli.exe', 'opencode', 'opencode.exe')) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+
+    $desktopRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
+    if (Test-Path $desktopRoot) {
+        $found = Get-ChildItem -Path $desktopRoot -Filter 'opencode-cli.exe' -Recurse -File -ErrorAction SilentlyContinue |
+            Sort-Object -Property @{ Expression = { Get-CliVersionKey -FullPath $_.FullName }; Descending = $true }, @{ Expression = { $_.FullName }; Descending = $true }
+        foreach ($f in $found) {
+            $candidates.Add($f.FullName)
+        }
+    }
+
+    $localBin = Join-Path $env:LOCALAPPDATA 'OpenCode\opencode-cli.exe'
+    if (Test-Path $localBin) {
+        $candidates.Add($localBin)
+    }
+
+    foreach ($c in $candidates) {
+        if (Test-Path $c) {
+            return $c
+        }
+    }
+
+    throw "OpenCode CLI not found. Checked PATH, '$desktopRoot', and '$localBin'."
+}
+
+function Read-SharedTempText {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) { return '' }
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+            try {
+                $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+                try {
+                    return $sr.ReadToEnd()
+                } finally {
+                    $sr.Dispose()
+                }
+            } finally {
+                $fs.Dispose()
+            }
+        } catch [System.IO.IOException] {
+            if ($attempt -eq 5) { return '' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    return ''
+}
+
+function Invoke-OpenCodeCaptured {
+    param(
+        [Parameter(Mandatory = $true)][string]$CliPath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [string]$WorkingDirectory = (Get-Location).Path,
+        [int]$TimeoutSeconds = 45
+    )
+
+    Initialize-OpenCodeEnv
+    $uid = [guid]::NewGuid().ToString('N')
+    $inFile = Join-Path $env:TEMP "ocf_in_$uid.txt"
+    $outFile = Join-Path $env:TEMP "ocf_out_$uid.txt"
+    $errFile = Join-Path $env:TEMP "ocf_err_$uid.txt"
+
+    try {
+        Write-Utf8NoBom -Path $inFile -Content ''
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $proc = Start-Process -FilePath $CliPath `
+            -ArgumentList $Arguments `
+            -WorkingDirectory $WorkingDirectory `
+            -RedirectStandardInput $inFile `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile `
+            -NoNewWindow `
+            -PassThru
+
+        # Force .NET Process to retain native handle in PS 5.1 so WaitForExit/ExitCode work reliably
+        $procHandle = $proc.Handle
+        $finished = $proc.WaitForExit($TimeoutSeconds * 1000)
+        $sw.Stop()
+
+        if (-not $finished) {
+            try {
+                & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+            } catch {
+                try { $proc.Kill() } catch {}
+            }
+            Start-Sleep -Milliseconds 100
+            return [pscustomobject]@{
+                TimedOut   = $true
+                ExitCode   = 124
+                ElapsedMs  = $sw.ElapsedMilliseconds
+                StdOut     = (Read-SharedTempText -Path $outFile)
+                StdErr     = (Read-SharedTempText -Path $errFile)
+            }
+        }
+
+        $proc.WaitForExit()
+        $stdout = Read-SharedTempText -Path $outFile
+        $stderr = Read-SharedTempText -Path $errFile
+
+        return [pscustomobject]@{
+            TimedOut  = $false
+            ExitCode  = $proc.ExitCode
+            ElapsedMs = $sw.ElapsedMilliseconds
+            StdOut    = $stdout
+            StdErr    = $stderr
+        }
+    } finally {
+        Remove-Item $inFile, $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Strip-JsoncComments {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text
+    )
+
+    $sb = New-Object System.Text.StringBuilder($Text.Length)
+    $len = $Text.Length
+    $i = 0
+    $inString = $false
+    $escaped = $false
+    $inLineComment = $false
+    $inBlockComment = $false
+
+    while ($i -lt $len) {
+        $ch = $Text[$i]
+        $next = if ($i + 1 -lt $len) { $Text[$i + 1] } else { [char]0 }
+
+        if ($inLineComment) {
+            if ($ch -eq "`r" -or $ch -eq "`n") {
+                $inLineComment = $false
+                [void]$sb.Append($ch)
+            }
+            $i++
+            continue
+        }
+
+        if ($inBlockComment) {
+            if ($ch -eq '*' -and $next -eq '/') {
+                $inBlockComment = $false
+                $i += 2
+                continue
+            }
+            if ($ch -eq "`r" -or $ch -eq "`n") {
+                [void]$sb.Append($ch)
+            }
+            $i++
+            continue
+        }
+
+        if ($inString) {
+            [void]$sb.Append($ch)
+            if ($escaped) {
+                $escaped = $false
+            } elseif ($ch -eq '\') {
+                $escaped = $true
+            } elseif ($ch -eq '"') {
+                $inString = $false
+            }
+            $i++
+            continue
+        }
+
+        if ($ch -eq '"') {
+            $inString = $true
+            [void]$sb.Append($ch)
+            $i++
+            continue
+        }
+
+        if ($ch -eq '/' -and $next -eq '/') {
+            $inLineComment = $true
+            $i += 2
+            continue
+        }
+
+        if ($ch -eq '/' -and $next -eq '*') {
+            $inBlockComment = $true
+            $i += 2
+            continue
+        }
+
+        [void]$sb.Append($ch)
+        $i++
+    }
+
+    return $sb.ToString()
+}
+
+function Read-JsonFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) {
+        throw "JSON file not found: $Path"
+    }
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    return ($raw | ConvertFrom-Json)
+}
+
+function Read-JsoncFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) {
+        throw "JSONC file not found: $Path"
+    }
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $stripped = Strip-JsoncComments -Text $raw
+    return ($stripped | ConvertFrom-Json)
+}
+
+function Split-ModelRef {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModelRef
+    )
+    $trimmed = $ModelRef.Trim()
+    $slashIdx = $trimmed.IndexOf('/')
+    if ($slashIdx -lt 1 -or $slashIdx -ge ($trimmed.Length - 1)) {
+        throw "Invalid model reference '$ModelRef' (expected provider/model[#variant])."
+    }
+
+    $provider = $trimmed.Substring(0, $slashIdx)
+    $rest = $trimmed.Substring($slashIdx + 1)
+    $hashIdx = $rest.IndexOf('#')
+
+    if ($hashIdx -ge 0) {
+        $modelId = $rest.Substring(0, $hashIdx)
+        $variant = $rest.Substring($hashIdx + 1)
+    } else {
+        $modelId = $rest
+        $variant = $null
+    }
+
+    if ([string]::IsNullOrWhiteSpace($modelId)) {
+        throw "Invalid model reference '$ModelRef' (empty model id)."
+    }
+
+    return [pscustomobject]@{
+        Raw      = $trimmed
+        BaseId   = "$provider/$modelId"
+        Provider = $provider
+        ModelId  = $modelId
+        Variant  = if ([string]::IsNullOrWhiteSpace($variant)) { $null } else { $variant }
+    }
+}
+
+function Get-Allowlist {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot
+    )
+    $allowlistPath = Join-Path $ConfigRoot 'workflow\allowlist.json'
+    return (Read-JsonFile -Path $allowlistPath)
+}
+
+function Get-PresetRequiredEnvs {
+    param(
+        [Parameter(Mandatory = $true)]$PresetObj
+    )
+    $list = [System.Collections.Generic.List[string]]::new()
+    if ($PresetObj.PSObject.Properties['requires_envs'] -and $PresetObj.requires_envs) {
+        foreach ($ev in @($PresetObj.requires_envs)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$ev)) {
+                $list.Add([string]$ev)
+            }
+        }
+    } elseif ($PresetObj.PSObject.Properties['requires_env'] -and $PresetObj.requires_env) {
+        $list.Add([string]$PresetObj.requires_env)
+    }
+    return @($list)
+}
+
+function Test-RoundRobinProviderOrder {
+    param(
+        [string[]]$Chain
+    )
+    if (-not $Chain -or $Chain.Count -le 1) {
+        return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+    }
+
+    $actual = [System.Collections.Generic.List[string]]::new()
+    $providerOrder = [System.Collections.Generic.List[string]]::new()
+    $remaining = @{}
+
+    foreach ($ref in $Chain) {
+        try {
+            $prov = (Split-ModelRef -ModelRef $ref).Provider
+        } catch {
+            return [pscustomobject]@{ Valid = $false; Reason = $_.Exception.Message }
+        }
+        $actual.Add($prov)
+        if (-not $remaining.ContainsKey($prov)) {
+            $providerOrder.Add($prov)
+            $remaining[$prov] = 0
+        }
+        $remaining[$prov] = [int]$remaining[$prov] + 1
+    }
+
+    if ($providerOrder.Count -le 1) {
+        return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+    }
+
+    $expected = [System.Collections.Generic.List[string]]::new()
+    while ($expected.Count -lt $actual.Count) {
+        foreach ($prov in $providerOrder) {
+            if ($remaining[$prov] -gt 0) {
+                $expected.Add($prov)
+                $remaining[$prov] = [int]$remaining[$prov] - 1
+            }
+        }
+    }
+
+    for ($i = 0; $i -lt $actual.Count; $i++) {
+        if ($actual[$i] -ne $expected[$i]) {
+            return [pscustomobject]@{
+                Valid  = $false
+                Reason = "Round-robin order violated at index ${i}: expected provider '$($expected[$i])' but found '$($actual[$i])'"
+            }
+        }
+    }
+
+    return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+}
+
+function Test-AllowedModelRef {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModelRef,
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName
+    )
+
+    try {
+        $parts = Split-ModelRef -ModelRef $ModelRef
+    } catch {
+        return [pscustomobject]@{ Valid = $false; Reason = $_.Exception.Message; Parts = $null }
+    }
+
+    if ($parts.Variant) {
+        $allowedVars = @($Allowlist.allowed_variants)
+        if ($allowedVars -notcontains $parts.Variant) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Variant '#$($parts.Variant)' is not in allowlist.allowed_variants."; Parts = $parts }
+        }
+    }
+
+    foreach ($prefix in @($Allowlist.forbidden_runtime_prefixes)) {
+        if ($parts.BaseId.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' uses forbidden prefix '$prefix'."; Parts = $parts }
+        }
+    }
+
+    $excludedProp = $Allowlist.excluded_broken_models.PSObject.Properties[$parts.BaseId]
+    if ($excludedProp) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is excluded: $($excludedProp.Value)"; Parts = $parts }
+    }
+
+    if ($parts.Provider -eq 'openrouter' -and ($parts.BaseId -notmatch ':free$')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "OpenRouter model '$($parts.BaseId)' does not end with ':free'."; Parts = $parts }
+    }
+
+    $modelEntry = $Allowlist.models.PSObject.Properties[$parts.BaseId]
+    if (-not $modelEntry) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is not in workflow/allowlist.json."; Parts = $parts }
+    }
+
+    $presetProp = $Allowlist.presets.PSObject.Properties[$PresetName]
+    if (-not $presetProp) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' is not defined in allowlist.json."; Parts = $parts }
+    }
+    $presetObj = $presetProp.Value
+
+    foreach ($reqEnv in @(Get-PresetRequiredEnvs -PresetObj $presetObj)) {
+        $envVal = [Environment]::GetEnvironmentVariable($reqEnv)
+        if ($envVal -ne 'true') {
+            return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' requires `$env:$reqEnv='true'."; Parts = $parts }
+        }
+    }
+
+    $costClass = $modelEntry.Value.cost_class
+    if ($costClass -eq 'copilot_entitlement' -and ([Environment]::GetEnvironmentVariable('OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED='true' confirming `$0 additional-usage stop-usage budget."; Parts = $parts }
+    }
+    if ($costClass -eq 'google_free_tier_only' -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true' confirming unbilled AI Studio project."; Parts = $parts }
+    }
+    if ($costClass -eq 'dev_free_tier_only' -and ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true' confirming zero-card developer free-tier accounts."; Parts = $parts }
+    }
+
+    if (@($presetObj.allowed_cost_classes) -notcontains $costClass) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' has cost_class '$costClass', which is disallowed by preset '$PresetName'."; Parts = $parts }
+    }
+
+    return [pscustomobject]@{
+        Valid     = $true
+        Reason    = 'OK'
+        Parts     = $parts
+        CostClass = $costClass
+        Tier      = [int]$modelEntry.Value.tier
+    }
+}
+
+function Get-AgentFrontmatterModel {
+    param(
+        [Parameter(Mandatory = $true)][string]$AgentFilePath
+    )
+    if (-not (Test-Path $AgentFilePath)) {
+        throw "Agent markdown not found: $AgentFilePath"
+    }
+    $text = [System.IO.File]::ReadAllText($AgentFilePath, [System.Text.Encoding]::UTF8)
+    $m = [regex]::Match($text, '\A---\r?\n([\s\S]*?)\r?\n---')
+    if (-not $m.Success) {
+        throw "Missing YAML frontmatter in $AgentFilePath"
+    }
+    $fm = $m.Groups[1].Value
+    $lineMatch = [regex]::Match($fm, '(?m)^model:\s*(.+?)\s*$')
+    if (-not $lineMatch.Success) {
+        throw "Missing 'model:' field in frontmatter of $AgentFilePath"
+    }
+    return $lineMatch.Groups[1].Value.Trim().Trim('"', "'")
+}
+
+function Set-AgentFrontmatterModel {
+    param(
+        [Parameter(Mandatory = $true)][string]$AgentFilePath,
+        [Parameter(Mandatory = $true)][string]$NewModel
+    )
+    if (-not (Test-Path $AgentFilePath)) {
+        throw "Agent markdown not found: $AgentFilePath"
+    }
+    $text = [System.IO.File]::ReadAllText($AgentFilePath, [System.Text.Encoding]::UTF8)
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $m = [regex]::Match($text, '\A(---\r?\n)([\s\S]*?)(\r?\n---)')
+    if (-not $m.Success) {
+        throw "Missing YAML frontmatter in $AgentFilePath"
+    }
+    $fm = $m.Groups[2].Value
+    if (-not [regex]::IsMatch($fm, '(?m)^model:\s*.+$')) {
+        throw "Missing 'model:' field in frontmatter of $AgentFilePath"
+    }
+    $updatedFm = [regex]::Replace($fm, '(?m)^model:\s*.+$', ("model: $NewModel"), 1)
+    $updatedText = $m.Groups[1].Value + $updatedFm + $m.Groups[3].Value + $text.Substring($m.Length)
+    $updatedText = $updatedText -replace "`r`n", "`n"
+    if ($newline -eq "`r`n") {
+        $updatedText = $updatedText -replace "`n", "`r`n"
+    }
+    Write-Utf8NoBom -Path $AgentFilePath -Content $updatedText
+}
+
+function Get-PrimaryAgentModels {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot
+    )
+    $map = [ordered]@{}
+    foreach ($agentName in @('maestro', 'executor', 'auditor')) {
+        $path = Join-Path $ConfigRoot "agents\$agentName.md"
+        $map[$agentName] = Get-AgentFrontmatterModel -AgentFilePath $path
+    }
+    return $map
+}
+
+function Get-ConfiguredPluginPackages {
+    param(
+        [Parameter(Mandatory = $true)]$OpencodeCfg
+    )
+    $pkgs = [System.Collections.Generic.List[string]]::new()
+    if ($OpencodeCfg -and $OpencodeCfg.plugins) {
+        foreach ($entry in @($OpencodeCfg.plugins)) {
+            if ($entry -is [string]) {
+                $pkgs.Add($entry)
+            } elseif ($entry -and $entry.package) {
+                $pkgs.Add([string]$entry.package)
+            }
+        }
+    }
+    return @($pkgs)
+}
+
+function Get-ModelRoleScore {
+    param(
+        [Parameter(Mandatory = $true)]$ModelMeta,
+        [string]$Role = 'global'
+    )
+    if ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores'] -and $ModelMeta.role_scores) {
+        $rs = $ModelMeta.role_scores
+        if ($Role -in @('maestro', 'executor', 'auditor')) {
+            $rp = $rs.PSObject.Properties[$Role]
+            if ($rp -and $null -ne $rp.Value) {
+                return [int]$rp.Value
+            }
+        } else {
+            $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
+            $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
+            $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
+            return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
+        }
+    }
+    return 70
+}
+
+function Build-ChainForPool {
+    param(
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName,
+        [Parameter(Mandatory = $true)][string]$ExcludeBaseId,
+        [hashtable]$TierQuotas = @{ '1' = 4; '2' = 2; '3' = 2; '4' = 0 },
+        [int]$MaxLength = 8,
+        [string]$Role = 'global'
+    )
+
+    $presetObj = $Allowlist.presets.PSObject.Properties[$PresetName].Value
+    $allowedClasses = @($presetObj.allowed_cost_classes)
+    $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
+    $scoreByBase = @{}
+
+    foreach ($prop in $Allowlist.models.PSObject.Properties) {
+        $baseId = $prop.Name
+        $meta = $prop.Value
+        if ($baseId -eq $ExcludeBaseId) { continue }
+        if ($allowedClasses -notcontains $meta.cost_class) { continue }
+        $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role
+        $t = [int]$meta.tier
+        if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
+        $byTier[$t] += $baseId
+    }
+
+    # Pre-interleave within each tier: strongest benchmark+efficiency score first per provider, then top providers first for this Role
+    foreach ($tierKey in @($byTier.Keys)) {
+        $tierList = @($byTier[$tierKey])
+        if ($tierList.Count -le 1) { continue }
+        $tBucketsRaw = @{}
+        foreach ($cand in $tierList) {
+            $prov = (Split-ModelRef -ModelRef $cand).Provider
+            if (-not $tBucketsRaw.ContainsKey($prov)) {
+                $tBucketsRaw[$prov] = [System.Collections.Generic.List[string]]::new()
+            }
+            $tBucketsRaw[$prov].Add($cand)
+        }
+        $tProvStats = [System.Collections.Generic.List[object]]::new()
+        $tBuckets = @{}
+        foreach ($prov in $tBucketsRaw.Keys) {
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+            $topScore = [int]$scoreByBase[$sortedProvCands[0]]
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+            $q = [System.Collections.Generic.Queue[string]]::new()
+            foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
+            $tBuckets[$prov] = $q
+        }
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+        $tierMixed = [System.Collections.Generic.List[string]]::new()
+        while ($tierMixed.Count -lt $tierList.Count) {
+            foreach ($prov in $tProvOrder) {
+                if ($tBuckets[$prov].Count -gt 0) {
+                    $tierMixed.Add($tBuckets[$prov].Dequeue())
+                }
+            }
+        }
+        $byTier[$tierKey] = @($tierMixed)
+    }
+
+    $selected = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+
+    foreach ($tierNum in @(1, 2, 4, 3)) {
+        $quota = if ($TierQuotas.ContainsKey("$tierNum")) { [int]$TierQuotas["$tierNum"] } else { 0 }
+        if ($quota -le 0) { continue }
+        $taken = 0
+        foreach ($candidate in $byTier[$tierNum]) {
+            if ($taken -ge $quota -or $selected.Count -ge $MaxLength) { break }
+            if ($seen.Add($candidate)) {
+                $selected.Add($candidate)
+                $taken++
+            }
+        }
+    }
+
+    foreach ($tierNum in @(1, 2, 4, 3)) {
+        if ($selected.Count -ge $MaxLength) { break }
+        foreach ($candidate in $byTier[$tierNum]) {
+            if ($selected.Count -ge $MaxLength) { break }
+            if ($seen.Add($candidate)) {
+                $selected.Add($candidate)
+            }
+        }
+    }
+
+    # Round-robin interleave by provider, sorting each provider's selected models by Role score desc and provider order by top Role score desc
+    $bucketsRaw = @{}
+    foreach ($item in $selected) {
+        $prov = (Split-ModelRef -ModelRef $item).Provider
+        if (-not $bucketsRaw.ContainsKey($prov)) {
+            $bucketsRaw[$prov] = [System.Collections.Generic.List[string]]::new()
+        }
+        $bucketsRaw[$prov].Add($item)
+    }
+    $provStats = [System.Collections.Generic.List[object]]::new()
+    $buckets = @{}
+    foreach ($prov in $bucketsRaw.Keys) {
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+        $topScore = [int]$scoreByBase[$sortedItems[0]]
+        $provStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+        $q = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($si in $sortedItems) { $q.Enqueue($si) }
+        $buckets[$prov] = $q
+    }
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+
+    $interleaved = [System.Collections.Generic.List[string]]::new()
+    while ($interleaved.Count -lt $selected.Count) {
+        foreach ($prov in $providerOrder) {
+            if ($buckets[$prov].Count -gt 0) {
+                $interleaved.Add($buckets[$prov].Dequeue())
+            }
+        }
+    }
+
+    return @($interleaved)
+}
+
+function New-PresetFallbackConfig {
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigRoot,
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$PresetName
+    )
+
+    $presetProp = $Allowlist.presets.PSObject.Properties[$PresetName]
+    if (-not $presetProp) {
+        throw "Unknown preset '$PresetName'."
+    }
+    $presetObj = $presetProp.Value
+
+    foreach ($reqEnv in @(Get-PresetRequiredEnvs -PresetObj $presetObj)) {
+        $envVal = [Environment]::GetEnvironmentVariable($reqEnv)
+        if ($envVal -ne 'true') {
+            throw "Preset '$PresetName' blocked: set `$env:$reqEnv = 'true' before enabling gated billing/quota routes."
+        }
+    }
+
+    $opencodeCfg = Read-JsonFile -Path (Join-Path $ConfigRoot 'opencode.json')
+    $defaultCheck = Test-AllowedModelRef -ModelRef $opencodeCfg.model -Allowlist $Allowlist -PresetName $PresetName
+    if (-not $defaultCheck.Valid) {
+        throw "Default model '$($opencodeCfg.model)' in opencode.json violates preset '$PresetName': $($defaultCheck.Reason)"
+    }
+    if ($opencodeCfg.small_model) {
+        $smallCheck = Test-AllowedModelRef -ModelRef $opencodeCfg.small_model -Allowlist $Allowlist -PresetName $PresetName
+        if (-not $smallCheck.Valid) {
+            throw "small_model '$($opencodeCfg.small_model)' in opencode.json violates preset '$PresetName': $($smallCheck.Reason)"
+        }
+    }
+
+    $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+    foreach ($agentName in $primaries.Keys) {
+        $check = Test-AllowedModelRef -ModelRef $primaries[$agentName] -Allowlist $Allowlist -PresetName $PresetName
+        if (-not $check.Valid) {
+            throw "Agent '$agentName' primary model '$($primaries[$agentName])' violates preset '$PresetName': $($check.Reason)"
+        }
+    }
+
+    switch ($PresetName) {
+        'strict-free-no-copilot' {
+            $globalQuotas = @{ '1' = 5; '2' = 5; '3' = 0; '4' = 0 }
+            $agentQuotas = @{ '1' = 4; '2' = 4; '3' = 0; '4' = 0 }
+        }
+        'free-plus-dev-tiers' {
+            $globalQuotas = @{ '1' = 5; '2' = 5; '3' = 0; '4' = 0 }
+            $agentQuotas = @{ '1' = 4; '2' = 4; '3' = 0; '4' = 0 }
+        }
+        'free-plus-copilot' {
+            $globalQuotas = @{ '1' = 5; '2' = 3; '3' = 2; '4' = 0 }
+            $agentQuotas = @{ '1' = 3; '2' = 3; '3' = 2; '4' = 0 }
+        }
+        'free-plus-google' {
+            $globalQuotas = @{ '1' = 4; '2' = 4; '4' = 2; '3' = 0 }
+            $agentQuotas = @{ '1' = 3; '2' = 3; '4' = 2; '3' = 0 }
+        }
+        'free-plus-copilot-and-google' {
+            $globalQuotas = @{ '1' = 4; '2' = 3; '4' = 2; '3' = 1 }
+            $agentQuotas = @{ '1' = 3; '2' = 2; '4' = 2; '3' = 1 }
+        }
+        default {
+            throw "Unsupported preset '$PresetName'."
+        }
+    }
+
+    $allowedClassesForPreset = @($presetObj.allowed_cost_classes)
+    $tier2ProvSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($mProp in $Allowlist.models.PSObject.Properties) {
+        if (($allowedClassesForPreset -contains $mProp.Value.cost_class) -and ([int]$mProp.Value.tier -eq 2)) {
+            [void]$tier2ProvSet.Add((Split-ModelRef -ModelRef $mProp.Name).Provider)
+        }
+    }
+    $globalMaxLen = 10
+    $agentMaxLen = 8
+    if ($tier2ProvSet.Count -ge 2) {
+        $globalQuotas['2'] = [Math]::Min(14, [Math]::Max([int]$globalQuotas['2'], $tier2ProvSet.Count * 2))
+        $agentQuotas['2']  = [Math]::Min(12, [Math]::Max([int]$agentQuotas['2'], $tier2ProvSet.Count * 2))
+        $globalMaxLen = [Math]::Min(20, [int]$globalQuotas['1'] + [int]$globalQuotas['2'] + [int]$globalQuotas['3'] + [int]$globalQuotas['4'])
+        $agentMaxLen  = [Math]::Min(16, [int]$agentQuotas['1'] + [int]$agentQuotas['2'] + [int]$agentQuotas['3'] + [int]$agentQuotas['4'])
+    }
+
+    $defaultBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
+    $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength $globalMaxLen -Role 'global'
+
+    $agentsSection = [ordered]@{}
+    foreach ($agentName in @('maestro', 'executor', 'auditor')) {
+        $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
+        $agentsSection[$agentName] = [ordered]@{
+            fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role $agentName)
+        }
+    }
+    $agentsSection['build'] = [ordered]@{
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'executor')
+    }
+    $maestroBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
+    $agentsSection['plan'] = [ordered]@{
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'maestro')
+    }
+
+    $maxLen = $globalChain.Count
+    foreach ($k in $agentsSection.Keys) {
+        if ($agentsSection[$k].fallback_models.Count -gt $maxLen) {
+            $maxLen = $agentsSection[$k].fallback_models.Count
+        }
+    }
+
+    $obj = [ordered]@{
+        enabled                = $true
+        active_preset          = $PresetName
+        cooldown_seconds       = 180
+        timeout_seconds        = 45
+        max_fallback_attempts  = [Math]::Max(10, $maxLen)
+        notify_on_fallback     = $true
+        retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)
+        retryable_error_patterns = @(
+            'rate_limit',
+            'rate limit',
+            'too many requests',
+            'quota',
+            'quotaexceeded',
+            'free usage limit reached',
+            'free-models-per-day',
+            'overloaded',
+            'capacity',
+            'unavailable',
+            'model is unavailable',
+            'timeout',
+            'timed out',
+            'connection',
+            '503',
+            '529',
+            '429'
+        )
+        fallback_models        = @($globalChain)
+        agents                 = $agentsSection
+    }
+
+    $header = @(
+        '// Generated deterministically by workflow/common.ps1 (New-PresetFallbackConfig).',
+        "// Active preset: $PresetName",
+        '// All models validated against workflow/allowlist.json (no paid/local/broken endpoints).'
+    ) -join "`n"
+
+    $jsonBody = $obj | ConvertTo-Json -Depth 10
+    $fullContent = "$header`n$jsonBody`n"
+    $targetPath = Join-Path $ConfigRoot 'opencode-fallback.jsonc'
+    Write-Utf8NoBom -Path $targetPath -Content $fullContent
+    return $targetPath
+}
+
+function Get-LiveCatalogSnapshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$CliPath
+    )
+    $res = Invoke-OpenCodeCaptured -CliPath $CliPath -Arguments @('models', '--standalone') -TimeoutSeconds 30
+    if ($res.TimedOut -or $res.ExitCode -ne 0) {
+        throw "Failed to fetch live catalog via '$CliPath models --standalone' (exit=$($res.ExitCode), err=$($res.StdErr))."
+    }
+
+    $models = $res.StdOut -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and $_ -ne 'opencode/auto' } | Sort-Object -CaseSensitive
+    $joined = ($models -join "`n")
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
+    $sha = ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($m in $models) {
+        [void]$set.Add($m)
+    }
+
+    return [pscustomobject]@{
+        Models = @($models)
+        Set    = $set
+        Count  = $models.Count
+        Sha256 = $sha
+    }
+}
+
+function Test-ZeroCostNode {
+    param(
+        $Node,
+        [bool]$InTierEntry = $false,
+        [string]$ParentKey = ''
+    )
+
+    if ($null -eq $Node) {
+        return $true
+    }
+
+    if ($Node -is [int] -or $Node -is [int64] -or $Node -is [double] -or $Node -is [decimal] -or $Node -is [single] -or
+        $Node -is [uint32] -or $Node -is [uint64] -or $Node -is [byte] -or $Node -is [sbyte] -or $Node -is [int16] -or $Node -is [uint16]) {
+        $d = [double]$Node
+        if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) {
+            return $false
+        }
+        return ($d -eq 0.0)
+    }
+
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($k in $Node.Keys) {
+            $ks = [string]$k
+            $v = $Node[$k]
+            if ($InTierEntry -and $ks -eq 'tier') {
+                $tierMetaKeys = @('type', 'size', 'context', 'threshold', 'min', 'max')
+                $isThresholdObj = $false
+                if ($v -is [System.Collections.IDictionary] -and $v.Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tk in $v.Keys) {
+                        if ($tierMetaKeys -notcontains ([string]$tk)) { $isThresholdObj = $false; break }
+                    }
+                } elseif ($v -is [pscustomobject] -and @($v.PSObject.Properties).Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tp in $v.PSObject.Properties) {
+                        if ($tierMetaKeys -notcontains $tp.Name) { $isThresholdObj = $false; break }
+                    }
+                }
+                if ($isThresholdObj) { continue }
+            }
+            if (-not (Test-ZeroCostNode -Node $v -InTierEntry $InTierEntry -ParentKey $ks)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if ($Node -is [pscustomobject]) {
+        foreach ($p in $Node.PSObject.Properties) {
+            $ks = $p.Name
+            $v = $p.Value
+            if ($InTierEntry -and $ks -eq 'tier') {
+                $tierMetaKeys = @('type', 'size', 'context', 'threshold', 'min', 'max')
+                $isThresholdObj = $false
+                if ($v -is [System.Collections.IDictionary] -and $v.Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tk in $v.Keys) {
+                        if ($tierMetaKeys -notcontains ([string]$tk)) { $isThresholdObj = $false; break }
+                    }
+                } elseif ($v -is [pscustomobject] -and @($v.PSObject.Properties).Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tp in $v.PSObject.Properties) {
+                        if ($tierMetaKeys -notcontains $tp.Name) { $isThresholdObj = $false; break }
+                    }
+                }
+                if ($isThresholdObj) { continue }
+            }
+            if (-not (Test-ZeroCostNode -Node $v -InTierEntry $InTierEntry -ParentKey $ks)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if (($Node -is [System.Collections.IEnumerable]) -and -not ($Node -is [string])) {
+        $childTierFlag = ($ParentKey -eq 'tiers') -or $InTierEntry
+        foreach ($elem in $Node) {
+            if (-not (Test-ZeroCostNode -Node $elem -InTierEntry $childTierFlag -ParentKey $ParentKey)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    # Any non-numeric, non-null scalar (for example a string price) fails closed
+    return $false
+}
+
+function Test-ZeroCostMetadata {
+    param(
+        $CostObj
+    )
+    if ($null -eq $CostObj) {
+        return $false
+    }
+
+    $hasInput = $false
+    $hasOutput = $false
+    if ($CostObj -is [System.Collections.IDictionary]) {
+        $hasInput = $CostObj.Contains('input') -and ($null -ne $CostObj['input'])
+        $hasOutput = $CostObj.Contains('output') -and ($null -ne $CostObj['output'])
+    } elseif ($CostObj -is [pscustomobject]) {
+        $ip = $CostObj.PSObject.Properties['input']
+        $op = $CostObj.PSObject.Properties['output']
+        $hasInput = ($null -ne $ip) -and ($null -ne $ip.Value)
+        $hasOutput = ($null -ne $op) -and ($null -ne $op.Value)
+    }
+
+    if (-not $hasInput -or -not $hasOutput) {
+        return $false
+    }
+
+    return (Test-ZeroCostNode -Node $CostObj -InTierEntry $false -ParentKey '')
+}

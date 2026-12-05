@@ -1,233 +1,490 @@
 <#
 .SYNOPSIS
-    Comprehensive health check for the Ultimate Free AI Factory.
-    Verifies all components, fallback chains, and measures performance.
+    Runs the 12-check v2 health, allowlist, fallback, secret, and catalog validation suite.
 #>
 
 param(
-    [switch]$Full,
-    [switch]$Benchmark
+    [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
+    [switch]$OfflineCatalogOnly
 )
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
 
-Write-Host "╔══════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
-Write-Host "║     🏥 ULTIMATE FREE AI FACTORY - HEALTH CHECK              ║" -ForegroundColor Cyan
-Write-Host "╚══════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
+$script:PassCount = 0
+$script:WarnCount = 0
+$script:FailCount = 0
 
-$basePath = "$env:USERPROFILE\.config\opencode"
-$passed = 0
-$failed = 0
-$warnings = 0
+function Report-Check {
+    param(
+        [ValidateSet('PASS', 'WARN', 'FAIL')][string]$Status,
+        [string]$Label,
+        [string]$Detail
+    )
+    switch ($Status) {
+        'PASS' { $script:PassCount++; $color = 'Green' }
+        'WARN' { $script:WarnCount++; $color = 'Yellow' }
+        'FAIL' { $script:FailCount++; $color = 'Red' }
+    }
+    Write-Host ("[{0}] {1}: {2}" -f $Status, $Label, $Detail) -ForegroundColor $color
+}
 
-function Test-Item($name, $scriptBlock, $critical = $true) {
-    Write-Host "`n  Testing: $name..." -NoNewline -ForegroundColor Yellow
-    try {
-        $result = & $scriptBlock
-        if ($result) {
-            Write-Host " ✅ PASS" -ForegroundColor Green
-            $global:passed++
-            return $true
+Write-Host "=== OPENCODE FREE FACTORY v2 HEALTH CHECK ($ConfigRoot) ===" -ForegroundColor Cyan
+
+# Check 1: Required v2 files present
+$requiredFiles = @(
+    'opencode.json',
+    'opencode-fallback.jsonc',
+    'package.json',
+    'plugins\factory-auto-router.js',
+    'workflow\allowlist.json',
+    'workflow\common.ps1',
+    'workflow\switch-models.ps1',
+    'workflow\health-check.ps1',
+    'workflow\deploy.ps1',
+    'workflow\test-deploy.ps1',
+    'workflow\smoke-test.ps1',
+    'workflow\start-factory.ps1',
+    'workflow\sync-providers.ps1',
+    'workflow\connect-free-providers.ps1',
+    'workflow\PROVIDERS-CATALOG.md',
+    'workflow\MODEL-BENCHMARKS-GUIDE.md',
+    'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
+    'workflow\README.md',
+    'skills\concise-output\SKILL.md',
+    'skills\systematic-debugging\SKILL.md',
+    'skills\strict-verification\SKILL.md',
+    'agents\maestro.md',
+    'agents\executor.md',
+    'agents\auditor.md',
+    'commands\build.md',
+    'commands\resume.md'
+)
+$missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
+if ($missingReq.Count -eq 0) {
+    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.1 files present."
+} else {
+    Report-Check -Status 'FAIL' -Label '01-RequiredFiles' -Detail ("Missing: " + ($missingReq -join ', '))
+}
+
+# Check 2: Obsolete v1 / retired split-role files absent
+$obsoleteFiles = @(
+    'opencode.jsonc',
+    'opencode-model-router.overrides.jsonc',
+    'free-model-router.json',
+    'plugins\free-model-router.ts',
+    'commands\free.md',
+    'workflow\setup-local-models.ps1',
+    'agents\planner.md',
+    'agents\critic.md',
+    'agents\verifier.md'
+)
+$foundObsolete = @($obsoleteFiles | Where-Object { Test-Path (Join-Path $ConfigRoot $_) })
+if ($foundObsolete.Count -eq 0) {
+    Report-Check -Status 'PASS' -Label '02-ObsoleteV1Files' -Detail 'Zero obsolete v1 files found.'
+} else {
+    Report-Check -Status 'FAIL' -Label '02-ObsoleteV1Files' -Detail ("Obsolete v1 files present: " + ($foundObsolete -join ', '))
+}
+
+# Check 3: JSON/JSONC parse and single-plugin invariant
+$opencodeCfg = $null
+$fallbackCfg = $null
+$allowlist = $null
+try {
+    $opencodeCfg = Read-JsonFile -Path (Join-Path $ConfigRoot 'opencode.json')
+    $fallbackCfg = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
+    $allowlist = Get-Allowlist -ConfigRoot $ConfigRoot
+    $pluginPkgs = @(Get-ConfiguredPluginPackages -OpencodeCfg $opencodeCfg)
+    $allowedPlugins = @('opencode-runtime-fallback', 'opencode-dcp')
+    $unknownPlugins = @($pluginPkgs | Where-Object { $allowedPlugins -notcontains $_ })
+    $hasFallbackPlugin = ($pluginPkgs -contains 'opencode-runtime-fallback')
+    $hasRetryOnErrors = ($null -ne $fallbackCfg.PSObject.Properties['retry_on_errors']) -and (@($fallbackCfg.retry_on_errors).Count -gt 0)
+    $hasLegacyStatusKey = ($null -ne $fallbackCfg.PSObject.Properties['retryable_status_codes'])
+    if (-not $hasFallbackPlugin -or $unknownPlugins.Count -gt 0 -or $pluginPkgs.Count -lt 1) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins: [" + ($pluginPkgs -join ', ') + "]; allowed=[opencode-runtime-fallback, opencode-dcp]")
+    } elseif ($hasLegacyStatusKey -or -not $hasRetryOnErrors) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Fallback config must define non-empty 'retry_on_errors' and must NOT contain 'retryable_status_codes'."
+    } else {
+        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Valid JSON/JSONC; plugins=[" + ($pluginPkgs -join ', ') + "]; retry_on_errors=" + (@($fallbackCfg.retry_on_errors) -join ','))
+    }
+} catch {
+    Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail $_.Exception.Message
+}
+
+$activePreset = if ($fallbackCfg -and $fallbackCfg.active_preset) { [string]$fallbackCfg.active_preset } else { '' }
+$primaries = $null
+try {
+    $primaries = Get-PrimaryAgentModels -ConfigRoot $ConfigRoot
+} catch {
+    Report-Check -Status 'FAIL' -Label '03b-AgentFrontmatter' -Detail $_.Exception.Message
+}
+
+# Collect all configured model strings
+$allConfigured = [System.Collections.Generic.List[object]]::new()
+if ($opencodeCfg) {
+    $allConfigured.Add([pscustomobject]@{ Source = 'opencode.json:model'; Ref = [string]$opencodeCfg.model })
+    if ($opencodeCfg.small_model) {
+        $allConfigured.Add([pscustomobject]@{ Source = 'opencode.json:small_model'; Ref = [string]$opencodeCfg.small_model })
+    }
+}
+if ($primaries) {
+    foreach ($k in $primaries.Keys) {
+        $allConfigured.Add([pscustomobject]@{ Source = "agents/$k.md"; Ref = [string]$primaries[$k] })
+    }
+}
+if ($fallbackCfg) {
+    foreach ($m in @($fallbackCfg.fallback_models)) {
+        $allConfigured.Add([pscustomobject]@{ Source = 'fallback:global'; Ref = [string]$m })
+    }
+    if ($fallbackCfg.agents) {
+        foreach ($prop in $fallbackCfg.agents.PSObject.Properties) {
+            foreach ($m in @($prop.Value.fallback_models)) {
+                $allConfigured.Add([pscustomobject]@{ Source = "fallback:$($prop.Name)"; Ref = [string]$m })
+            }
+        }
+    }
+}
+
+# Check 4: Preset definition & fail-closed billing gates (Copilot AI Credits + Google AI Studio)
+$presetValid = $false
+if ($allowlist -and $activePreset) {
+    $presetProp = $allowlist.presets.PSObject.Properties[$activePreset]
+    if ($presetProp) {
+        $presetObj = $presetProp.Value
+        $reqEnvs = @(Get-PresetRequiredEnvs -PresetObj $presetObj)
+        $googleRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) })
+        $copilotRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) })
+        $devTierRefs = @($allConfigured | Where-Object { $_.Ref -match '^(?i)(groq|sambanova|mistral)/' })
+        $missingEnvs = @($reqEnvs | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne 'true' })
+
+        if ($missingEnvs.Count -gt 0) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail ("Preset '$activePreset' blocked: set " + (($missingEnvs | ForEach-Object { "`$env:$_='true'" }) -join ' and ') + '.')
+        } elseif ($copilotRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found github-copilot/* models without `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED='true'."
+        } elseif ($googleRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found google/* models without `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true'."
+        } elseif ($devTierRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found dev-free-tier models (groq/sambanova/mistral) without `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true'."
         } else {
-            Write-Host " ❌ FAIL" -ForegroundColor Red
-            $global:failed++
-            return $false
+            $presetValid = $true
+            $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google/DevTier routes' }
+            Report-Check -Status 'PASS' -Label '04-PresetAndBillingGates' -Detail "Preset '$activePreset' valid ($gateDesc)."
+            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0 -or $devTierRefs.Count -gt 0 -or $reqEnvs.Count -gt 0) {
+                Report-Check -Status 'WARN' -Label '04b-AccountBillingUnverifiable' -Detail 'Account-level billing settings ($0 Copilot AI Credits additional-usage stop / GCP free-tier detachment / zero-card dev-tier accounts) cannot be verified automatically; relying on operator confirmation env vars.'
+            }
+        }
+    } else {
+        Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Unknown active_preset '$activePreset'."
+    }
+} else {
+    Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail 'Missing allowlist or active_preset.'
+}
+
+# Check 5: Explicit strict-free-no-copilot contract verification
+if ($allowlist) {
+    $strictProp = $allowlist.presets.PSObject.Properties['strict-free-no-copilot']
+    $strictContractOk = $strictProp -and (@($strictProp.Value.allowed_cost_classes).Count -eq 1) -and ($strictProp.Value.allowed_cost_classes[0] -eq 'zero_billing')
+    if (-not $strictContractOk) {
+        Report-Check -Status 'FAIL' -Label '05-StrictFreeContract' -Detail "allowlist.presets['strict-free-no-copilot'] must allow only zero_billing."
+    } elseif ($activePreset -eq 'strict-free-no-copilot') {
+        $disallowedInStrict = @($allConfigured | Where-Object {
+            $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) -or
+            $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) -or
+            $_.Ref -match '^(?i)(groq|sambanova|mistral)/'
+        })
+        if ($disallowedInStrict.Count -eq 0) {
+            Report-Check -Status 'PASS' -Label '05-StrictFreeContract' -Detail 'strict-free-no-copilot active: zero github-copilot/* and zero google/* entries verified.'
+        } else {
+            Report-Check -Status 'FAIL' -Label '05-StrictFreeContract' -Detail ("Strict preset leaked forbidden models: " + (($disallowedInStrict | ForEach-Object { "$($_.Source)=$($_.Ref)" }) -join '; '))
+        }
+    } else {
+        Report-Check -Status 'PASS' -Label '05-StrictFreeContract' -Detail "strict-free-no-copilot contract verified in allowlist.json (current preset: $activePreset)."
+    }
+}
+
+# Check 6: Allowlist & cost_class check on every configured model
+$allowFailures = [System.Collections.Generic.List[string]]::new()
+if ($allowlist -and $presetValid) {
+    foreach ($item in $allConfigured) {
+        $chk = Test-AllowedModelRef -ModelRef $item.Ref -Allowlist $allowlist -PresetName $activePreset
+        if (-not $chk.Valid) {
+            $allowFailures.Add("$($item.Source) '$($item.Ref)': $($chk.Reason)")
+        }
+    }
+}
+if ($allowFailures.Count -eq 0 -and $presetValid) {
+    Report-Check -Status 'PASS' -Label '06-AllowlistCompliance' -Detail "All $($allConfigured.Count) configured model references passed allowlist and cost_class checks."
+} else {
+    $msg = if ($allowFailures.Count -gt 0) { $allowFailures -join ' | ' } else { 'Skipped due to preset failure.' }
+    Report-Check -Status 'FAIL' -Label '06-AllowlistCompliance' -Detail $msg
+}
+
+# Check 7: Variant normalization, duplicate BaseId, primary exclusion, cross-family & interleaving
+$dupFailures = [System.Collections.Generic.List[string]]::new()
+if ($primaries) {
+    $primaryBaseSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $primaryFamilyMap = @{}
+    foreach ($pRole in $primaries.Keys) {
+        $pBase = (Split-ModelRef -ModelRef $primaries[$pRole]).BaseId
+        if (-not $primaryBaseSet.Add($pBase)) {
+            $dupFailures.Add("cross-family violation: duplicate primary BaseId '$pBase' on '$pRole'")
+        }
+        if ($allowlist -and $allowlist.models) {
+            $pEntryProp = $allowlist.models.PSObject.Properties[$pBase]
+            if ($pEntryProp) {
+                $pEntry = $pEntryProp.Value
+                if ($pEntry.PSObject.Properties['is_auto_router'] -and $pEntry.is_auto_router -eq $true) {
+                    $dupFailures.Add("cross-family violation: opaque auto-router '$pBase' cannot be a fixed primary for '$pRole'")
+                }
+                if ($pEntry.PSObject.Properties['family'] -and -not [string]::IsNullOrWhiteSpace([string]$pEntry.family)) {
+                    $fam = ([string]$pEntry.family).ToLowerInvariant()
+                    if ($primaryFamilyMap.ContainsKey($fam)) {
+                        $dupFailures.Add("cross-family violation: duplicate primary family '$fam' on '$pRole' (already used by '$($primaryFamilyMap[$fam])')")
+                    } else {
+                        $primaryFamilyMap[$fam] = $pRole
+                    }
+                }
+            }
+        }
+    }
+}
+if ($fallbackCfg) {
+    $gModels = @($fallbackCfg.fallback_models)
+    $gSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($m in $gModels) {
+        try {
+            $b = (Split-ModelRef -ModelRef $m).BaseId
+            if (-not $gSeen.Add($b)) {
+                $dupFailures.Add("global duplicate BaseId '$b'")
+            }
+        } catch {
+            $dupFailures.Add("global invalid '$m'")
+        }
+    }
+    $gRr = Test-RoundRobinProviderOrder -Chain $gModels
+    if (-not $gRr.Valid) {
+        $dupFailures.Add("global: $($gRr.Reason)")
+    }
+
+    if ($fallbackCfg.agents -and $primaries) {
+        foreach ($prop in $fallbackCfg.agents.PSObject.Properties) {
+            $aName = $prop.Name
+            $aModels = @($prop.Value.fallback_models)
+            $aSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            $primaryBase = $null
+            if ($primaries.Contains($aName)) {
+                $primaryBase = (Split-ModelRef -ModelRef $primaries[$aName]).BaseId
+            } elseif ($aName -eq 'build' -and $opencodeCfg) {
+                $primaryBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
+            } elseif ($aName -eq 'plan' -and $primaries.Contains('maestro')) {
+                $primaryBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
+            }
+
+            foreach ($m in $aModels) {
+                try {
+                    $b = (Split-ModelRef -ModelRef $m).BaseId
+                    if (-not $aSeen.Add($b)) {
+                        $dupFailures.Add("${aName}: duplicate BaseId '$b'")
+                    }
+                    if ($primaryBase -and $b -eq $primaryBase) {
+                        $dupFailures.Add("${aName}: fallback contains primary BaseId '$b'")
+                    }
+                } catch {
+                    $dupFailures.Add("${aName}: invalid '$m'")
+                }
+            }
+            $aRr = Test-RoundRobinProviderOrder -Chain $aModels
+            if (-not $aRr.Valid) {
+                $dupFailures.Add("${aName}: $($aRr.Reason)")
+            }
+        }
+    }
+}
+if ($dupFailures.Count -eq 0 -and $fallbackCfg) {
+    Report-Check -Status 'PASS' -Label '07-ChainUniqueness' -Detail 'Cross-family primaries distinct, chains provider-interleaved, zero duplicate BaseIds or self-fallbacks.'
+} else {
+    Report-Check -Status 'FAIL' -Label '07-ChainUniqueness' -Detail ($dupFailures -join ' | ')
+}
+
+# Check 8: Fallback depth vs max_fallback_attempts
+if ($fallbackCfg) {
+    $maxAttempts = [int]$fallbackCfg.max_fallback_attempts
+    $longest = @($fallbackCfg.fallback_models).Count
+    $longestName = 'global'
+    if ($fallbackCfg.agents) {
+        foreach ($prop in $fallbackCfg.agents.PSObject.Properties) {
+            $len = @($prop.Value.fallback_models).Count
+            if ($len -gt $longest) {
+                $longest = $len
+                $longestName = $prop.Name
+            }
+        }
+    }
+    if ($maxAttempts -ge $longest -and $longest -gt 0) {
+        Report-Check -Status 'PASS' -Label '08-FallbackReachability' -Detail "max_fallback_attempts ($maxAttempts) >= max chain length ($longest on '$longestName')."
+    } else {
+        Report-Check -Status 'FAIL' -Label '08-FallbackReachability' -Detail "max_fallback_attempts ($maxAttempts) < chain length ($longest on '$longestName')."
+    }
+} else {
+    Report-Check -Status 'FAIL' -Label '08-FallbackReachability' -Detail 'Fallback config missing.'
+}
+
+# Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
+$runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1')) {
+    $p = Join-Path $ConfigRoot $rel
+    if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
+}
+foreach ($dirName in @('agents', 'commands')) {
+    $d = Join-Path $ConfigRoot $dirName
+    if (Test-Path $d) {
+        Get-ChildItem -Path $d -Filter '*.md' -File | ForEach-Object { $runtimeFilesToScan.Add($_.FullName) }
+    }
+}
+$badPattern = '(?i)(ollama/|lmstudio/|vllm/|openrouter/anthropic/|big-pickle)'
+$scanHits = [System.Collections.Generic.List[string]]::new()
+foreach ($f in $runtimeFilesToScan) {
+    $matches = Select-String -Path $f -Pattern $badPattern -AllMatches
+    foreach ($m in $matches) {
+        $relPath = $f.Substring($ConfigRoot.Length).TrimStart('\', '/')
+        $scanHits.Add("${relPath}:$($m.LineNumber)")
+    }
+}
+if ($scanHits.Count -eq 0) {
+    Report-Check -Status 'PASS' -Label '09-ForbiddenRuntimeScan' -Detail "Scanned $($runtimeFilesToScan.Count) runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits."
+} else {
+    Report-Check -Status 'FAIL' -Label '09-ForbiddenRuntimeScan' -Detail ("Hits: " + ($scanHits -join ', '))
+}
+
+# Check 10: Secret & sensitive artifact hygiene
+$isGitRepo = Test-Path (Join-Path $ConfigRoot '.git')
+if ($isGitRepo) {
+    $gitignorePath = Join-Path $ConfigRoot '.gitignore'
+    $giContent = if (Test-Path $gitignorePath) { [System.IO.File]::ReadAllText($gitignorePath) } else { '' }
+    $missingGi = @(@('service.json', '*.log', '*.state.json', '.env') | Where-Object { $giContent -notmatch [regex]::Escape($_) })
+
+    $wtForbidden = Get-ChildItem -Path $ConfigRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+        $_.FullName -notmatch '\\\.git\\' -and
+        $_.FullName -notmatch '\\node_modules\\' -and
+        (
+            $_.Name -eq 'service.json' -or
+            $_.Name -like '*.log' -or
+            $_.Name -like '*.state.json' -or
+            $_.Name -eq '.env' -or
+            ($_.Name -like '.env.*' -and $_.Name -ne '.env.example')
+        )
+    }
+
+    $trackedForbidden = @()
+    $secretHits = [System.Collections.Generic.List[string]]::new()
+    $gitScanCompleted = $false
+    $gitScanError = $null
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $gitCmd) {
+        $gitScanError = "Git executable is unavailable; cannot verify tracked and untracked files."
+    } else {
+        Push-Location $ConfigRoot
+        try {
+            $lsTracked = @(git ls-files)
+            if ($LASTEXITCODE -ne 0) {
+                $gitScanError = "git ls-files exited $LASTEXITCODE."
+            } else {
+                $lsOthers = @(git ls-files --others --exclude-standard)
+                if ($LASTEXITCODE -ne 0) {
+                    $gitScanError = "git ls-files --others exited $LASTEXITCODE."
+                } else {
+                    $gitScanCompleted = $true
+                    $trackedForbidden = @($lsTracked | Where-Object {
+                        $_ -match '(^|/)service\.json$' -or
+                        $_ -match '\.log$' -or
+                        $_ -match '\.state\.json$' -or
+                        ($_ -match '(^|/)\.env(\.|$)' -and $_ -notmatch '\.env\.example$')
+                    })
+                    $secretRegex = '(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35}|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9\-_]{20,})'
+                    foreach ($rel in ($lsTracked + $lsOthers | Select-Object -Unique)) {
+                        $full = Join-Path $ConfigRoot $rel
+                        if ((Test-Path $full) -and $rel -ne 'workflow\health-check.ps1' -and $rel -ne 'workflow/health-check.ps1') {
+                            $hits = Select-String -Path $full -Pattern $secretRegex -ErrorAction SilentlyContinue
+                            foreach ($h in $hits) {
+                                $secretHits.Add("${rel}:$($h.LineNumber)")
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    if ($gitScanCompleted -and $missingGi.Count -eq 0 -and @($wtForbidden).Count -eq 0 -and $trackedForbidden.Count -eq 0 -and $secretHits.Count -eq 0) {
+        Report-Check -Status 'PASS' -Label '10-SecretAndGitHygiene' -Detail 'Git index and worktree clean: zero service.json, logs, state files, or token patterns.'
+    } else {
+        $parts = @()
+        if ($gitScanError) { $parts += $gitScanError }
+        if ($missingGi.Count -gt 0) { $parts += "Missing .gitignore: $($missingGi -join ',')" }
+        if (@($wtForbidden).Count -gt 0) { $parts += "Worktree forbidden: $((@($wtForbidden) | ForEach-Object { $_.Name }) -join ',')" }
+        if ($trackedForbidden.Count -gt 0) { $parts += "Tracked forbidden: $($trackedForbidden -join ',')" }
+        if ($secretHits.Count -gt 0) { $parts += "Secret matches: $($secretHits -join ',')" }
+        Report-Check -Status 'FAIL' -Label '10-SecretAndGitHygiene' -Detail ($parts -join ' | ')
+    }
+} else {
+    $hasSvc = Test-Path (Join-Path $ConfigRoot 'service.json')
+    Report-Check -Status 'PASS' -Label '10-SecretAndGitHygiene' -Detail "Live/temp target (non-git). service.json preserved=$hasSvc."
+}
+
+# Check 11: OpenCode CLI resolution
+$cliPath = $null
+try {
+    $cliPath = Resolve-OpenCodeCli
+    $ver = (& $cliPath --version 2>&1 | Out-String).Trim()
+    Report-Check -Status 'PASS' -Label '11-OpenCodeCli' -Detail "Resolved '$cliPath' ($ver)."
+} catch {
+    if ($OfflineCatalogOnly) {
+        Report-Check -Status 'WARN' -Label '11-OpenCodeCli' -Detail "CLI check skipped/unavailable in OfflineCatalogOnly mode: $($_.Exception.Message)"
+    } else {
+        Report-Check -Status 'FAIL' -Label '11-OpenCodeCli' -Detail $_.Exception.Message
+    }
+}
+
+# Check 12: Live catalog availability vs snapshot drift separation
+if ($OfflineCatalogOnly) {
+    Report-Check -Status 'WARN' -Label '12-LiveCatalogCheck' -Detail 'Skipped because -OfflineCatalogOnly was specified.'
+} elseif ($cliPath -and $allowlist) {
+    try {
+        $snap = Get-LiveCatalogSnapshot -CliPath $cliPath
+        $missingLive = [System.Collections.Generic.List[string]]::new()
+        $checkedBases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($item in $allConfigured) {
+            try {
+                $b = (Split-ModelRef -ModelRef $item.Ref).BaseId
+                if ($checkedBases.Add($b) -and -not $snap.Set.Contains($b)) {
+                    $missingLive.Add("$($item.Source)='$b'")
+                }
+            } catch {}
+        }
+
+        if ($missingLive.Count -gt 0) {
+            Report-Check -Status 'FAIL' -Label '12-LiveCatalogCheck' -Detail ("Configured models missing from live catalog: " + ($missingLive -join ', '))
+        } else {
+            Report-Check -Status 'PASS' -Label '12-LiveCatalogCheck' -Detail "All $($checkedBases.Count) unique configured BaseIds verified present in live catalog ($($snap.Count) models)."
+        }
+
+        $pinnedHash = [string]$allowlist.catalog_snapshot.sha256
+        if ($pinnedHash -and $snap.Sha256 -ne $pinnedHash) {
+            Report-Check -Status 'WARN' -Label '12b-CatalogDrift' -Detail "Upstream catalog drift detected (live count=$($snap.Count) sha=$($snap.Sha256.Substring(0,12)); pinned count=$($allowlist.catalog_snapshot.model_count) sha=$($pinnedHash.Substring(0,12))). Not a config failure."
+        } else {
+            Report-Check -Status 'PASS' -Label '12b-CatalogDrift' -Detail "Live catalog matches pinned snapshot ($($snap.Count) models)."
         }
     } catch {
-        Write-Host " ⚠️  ERROR: $($_.Exception.Message)" -ForegroundColor Yellow
-        $global:warnings++
-        return $false
+        Report-Check -Status 'FAIL' -Label '12-LiveCatalogCheck' -Detail $_.Exception.Message
     }
 }
 
-# --- 1. Config Files ---
-Test-Item "Master Config (opencode.json)" {
-    $cfg = Get-Content "$basePath\opencode.json" -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 10
-    $cfg.plugins -and $cfg.providers -and $cfg.agent
+Write-Host ''
+Write-Host ("SUMMARY: PASS={0} WARN={1} FAIL={2}" -f $script:PassCount, $script:WarnCount, $script:FailCount) -ForegroundColor Cyan
+if ($script:FailCount -gt 0) {
+    exit 1
 }
-
-Test-Item "Model Router Overrides" {
-    $cfg = Get-Content "$basePath\opencode-model-router.overrides.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $cfg.activePreset -and $cfg.presets -and $cfg.fallback -and $cfg.agents
-}
-
-Test-Item "Runtime Fallback Config" {
-    $cfg = Get-Content "$basePath\opencode-fallback.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $cfg.enabled -and $cfg.fallback_models.Count -gt 10 -and $cfg.agents
-}
-
-Test-Item "Free Model Router Config" {
-    $cfg = Get-Content "$basePath\free-model-router.json" -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 10
-    $cfg.prefer -and $cfg.mode -eq 'zdr-only'
-}
-
-# --- 2. Local Infrastructure ---
-Test-Item "Ollama Server" {
-    $resp = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -ErrorAction Stop
-    $resp.models.Count -gt 0
-}
-
-Test-Item "Ollama Context Length (64K+)" {
-    $ps = ollama ps
-    $ps -match '65536|131072|262144|1048576'
-}
-
-Test-Item "Ollama GPU Usage (100% GPU)" {
-    $ps = ollama ps
-    $ps -match '100% GPU'
-}
-
-Test-Item "LM Studio Server" {
-    try {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:1234/v1/models" -ErrorAction Stop
-        $true
-    } catch { $false }
-} $false
-
-Test-Item "vLLM Server" {
-    try {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -ErrorAction Stop
-        $true
-    } catch { $false }
-} $false
-
-# --- 3. Cloud Providers ---
-$cloudProviders = @(
-    @{ Name="OpenRouter"; Key=$env:OPENROUTER_API_KEY; Url="https://openrouter.ai/api/v1/models" },
-    @{ Name="Google AI Studio"; Key=$env:GOOGLE_API_KEY; Url="https://generativelanguage.googleapis.com/v1beta/models" },
-    @{ Name="Groq"; Key=$env:GROQ_API_KEY; Url="https://api.groq.com/openai/v1/models" },
-    @{ Name="Requesty"; Key=$env:REQUESTY_API_KEY; Url="https://router.requesty.ai/v1/models" },
-    @{ Name="UnoRouter"; Key=$env:UNOROUTER_API_KEY; Url="https://api.unorouter.com/v1/models" },
-    @{ Name="Kilo"; Key=$env:KILO_API_KEY; Url="https://api.kilo.ai/v1/models" },
-    @{ Name="NVIDIA Build"; Key=$env:NVIDIA_API_KEY; Url="https://integrate.api.nvidia.com/v1/models" },
-    @{ Name="Cloudflare Workers AI"; Key=$env:CLOUDFLARE_API_KEY; Url="https://api.cloudflare.com/client/v4/accounts/$env:CLOUDFLARE_ACCOUNT_ID/ai/v1/models" }
-)
-
-foreach ($p in $cloudProviders) {
-    Test-Item "$($p.Name) API" {
-        if (-not $p.Key) { return $false }
-        $headers = @{ Authorization = "Bearer $($p.Key)" }
-        $resp = Invoke-RestMethod -Uri $p.Url -Headers $headers -TimeoutSec 10 -ErrorAction Stop
-        $true
-    } $false
-}
-
-# --- 4. Fallback Chain Integrity ---
-Test-Item "Global Fallback Chain Depth (>15)" {
-    $cfg = Get-Content "$basePath\opencode-fallback.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $cfg.fallback_models.Count -ge 15
-}
-
-Test-Item "Per-Agent Fallback Chains" {
-    $cfg = Get-Content "$basePath\opencode-fallback.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $agents = @('maestro', 'planner', 'critic', 'executor', 'verifier')
-    $allOk = $true
-    foreach ($a in $agents) {
-        if (-not $cfg.agents.$a -or $cfg.agents.$a.fallback_models.Count -lt 5) {
-            $allOk = $false
-        }
-    }
-    $allOk
-}
-
-Test-Item "Local Models in Final Fallback" {
-    $cfg = Get-Content "$basePath\opencode-fallback.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $lastModels = $cfg.fallback_models | Select-Object -Last 10
-    $hasLocal = $false
-    foreach ($m in $lastModels) {
-        if ($m -match '^ollama/|^lmstudio/|^vllm/') { $hasLocal = $true; break }
-    }
-    $hasLocal
-}
-
-# --- 5. Model Router Tiers ---
-Test-Item "Three Tiers Configured (fast/medium/heavy)" {
-    $cfg = Get-Content "$basePath\opencode-model-router.overrides.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $preset = $cfg.presets.$cfg.activePreset
-    $preset.fast -and $preset.medium -and $preset.heavy
-}
-
-Test-Item "Agent-Tier Mapping" {
-    $cfg = Get-Content "$basePath\opencode-model-router.overrides.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $cfg.agents.maestro.tier -eq 'medium' -and
-    $cfg.agents.planner.tier -eq 'fast' -and
-    $cfg.agents.critic.tier -eq 'heavy' -and
-    $cfg.agents.executor.tier -eq 'medium' -and
-    $cfg.agents.verifier.tier -eq 'medium'
-}
-
-Test-Item "Provider Fallback Chains" {
-    $cfg = Get-Content "$basePath\opencode-model-router.overrides.jsonc" -Raw -ErrorAction Stop -replace '(?s)/\*.*?\*/', '' -replace '(?m)^\s*//.*$', '' | ConvertFrom-Json -Depth 10
-    $cfg.fallback.global.Count -gt 5
-}
-
-# --- 6. Workflow Agents ---
-Test-Item "Workflow Agent Files Exist" {
-    $agents = @('maestro.md', 'planner.md', 'critic.md', 'executor.md', 'verifier.md')
-    $allExist = $true
-    foreach ($a in $agents) {
-        if (-not (Test-Path "$basePath\agents\$a")) { $allExist = $false }
-    }
-    $allExist
-} $false
-
-Test-Item "Workflow Commands Exist" {
-    Test-Path "$basePath\commands\build.md" -and Test-Path "$basePath\commands\resume.md"
-} $false
-
-Test-Item "State Persistence Directory" {
-    Test-Path "$basePath\work"
-} $false
-
-# --- Summary ---
-Write-Host "`n══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host "HEALTH CHECK SUMMARY" -ForegroundColor Cyan
-Write-Host "══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host "  ✅ Passed:  $passed" -ForegroundColor Green
-Write-Host "  ❌ Failed:  $failed" -ForegroundColor Red
-Write-Host "  ⚠️  Warnings: $warnings" -ForegroundColor Yellow
-
-$total = $passed + $failed + $warnings
-$score = if ($total -gt 0) { [math]::Round($passed / $total * 100) } else { 0 }
-Write-Host "`n  Factory Health Score: $score%" -ForegroundColor (if ($score -ge 80) { "Green" } elseif ($score -ge 60) { "Yellow" } else { "Red" })
-
-if ($score -ge 90) {
-    Write-Host "`n🎉 EXCELLENT - Factory is fully operational!" -ForegroundColor Green
-} elseif ($score -ge 70) {
-    Write-Host "`n✅ GOOD - Minor issues, but factory will work" -ForegroundColor Yellow
-} elseif ($score -ge 50) {
-    Write-Host "`n⚠️  DEGRADED - Several components need attention" -ForegroundColor Yellow
-} else {
-    Write-Host "`n❌ CRITICAL - Factory not ready, fix failed items" -ForegroundColor Red
-}
-
-# --- Benchmark Mode ---
-if ($Benchmark) {
-    Write-Host "`n══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-    Write-Host "RUNNING BENCHMARKS..." -ForegroundColor Cyan
-    Write-Host "══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-    
-    $testPrompt = "Write a hello world function in Python"
-    $modelsToTest = @(
-        "ollama/qwen3.8-27b-65536",
-        "ollama/qwen3-coder-30b-65536",
-        "ollama/flint-40b-65536",
-        "ollama/mimo-v2.6-9b-65536"
-    )
-    
-    foreach ($model in $modelsToTest) {
-        Write-Host "`n  Benchmarking $model..." -ForegroundColor Yellow
-        try {
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $result = ollama run $model $testPrompt
-            $sw.Stop()
-            $tokens = $result.Length / 4  # rough estimate
-            $tps = [math]::Round($tokens / $sw.Elapsed.TotalSeconds, 1)
-            Write-Host "    Time: $($sw.Elapsed.TotalSeconds)s | Est. tokens: $tokens | Speed: $tps tok/s" -ForegroundColor Green
-        } catch {
-            Write-Host "    Failed: $($_.Exception.Message)" -ForegroundColor Red
-        }
-    }
-}
-
-exit $failed
+exit 0
