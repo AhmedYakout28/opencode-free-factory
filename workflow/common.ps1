@@ -419,11 +419,28 @@ function Get-PrimaryAgentModels {
         [Parameter(Mandatory = $true)][string]$ConfigRoot
     )
     $map = [ordered]@{}
-    foreach ($agentName in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+    foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $path = Join-Path $ConfigRoot "agents\$agentName.md"
         $map[$agentName] = Get-AgentFrontmatterModel -AgentFilePath $path
     }
     return $map
+}
+
+function Get-ConfiguredPluginPackages {
+    param(
+        [Parameter(Mandatory = $true)]$OpencodeCfg
+    )
+    $pkgs = [System.Collections.Generic.List[string]]::new()
+    if ($OpencodeCfg -and $OpencodeCfg.plugins) {
+        foreach ($entry in @($OpencodeCfg.plugins)) {
+            if ($entry -is [string]) {
+                $pkgs.Add($entry)
+            } elseif ($entry -and $entry.package) {
+                $pkgs.Add([string]$entry.package)
+            }
+        }
+    }
+    return @($pkgs)
 }
 
 function Build-ChainForPool {
@@ -475,7 +492,28 @@ function Build-ChainForPool {
         }
     }
 
-    return @($selected)
+    # Round-robin interleave by provider so cross-provider fallback starts at index 1
+    $providerOrder = [System.Collections.Generic.List[string]]::new()
+    $buckets = @{}
+    foreach ($item in $selected) {
+        $prov = (Split-ModelRef -ModelRef $item).Provider
+        if (-not $buckets.ContainsKey($prov)) {
+            $providerOrder.Add($prov)
+            $buckets[$prov] = [System.Collections.Generic.Queue[string]]::new()
+        }
+        $buckets[$prov].Enqueue($item)
+    }
+
+    $interleaved = [System.Collections.Generic.List[string]]::new()
+    while ($interleaved.Count -lt $selected.Count) {
+        foreach ($prov in $providerOrder) {
+            if ($buckets[$prov].Count -gt 0) {
+                $interleaved.Add($buckets[$prov].Dequeue())
+            }
+        }
+    }
+
+    return @($interleaved)
 }
 
 function New-PresetFallbackConfig {
@@ -540,7 +578,7 @@ function New-PresetFallbackConfig {
     $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength 10
 
     $agentsSection = [ordered]@{}
-    foreach ($agentName in @('maestro', 'planner', 'critic', 'executor', 'verifier')) {
+    foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
         $agentsSection[$agentName] = [ordered]@{
             fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength 8)
@@ -549,9 +587,9 @@ function New-PresetFallbackConfig {
     $agentsSection['build'] = [ordered]@{
         fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength 8)
     }
-    $plannerBase = (Split-ModelRef -ModelRef $primaries['planner']).BaseId
+    $maestroBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
     $agentsSection['plan'] = [ordered]@{
-        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $plannerBase -TierQuotas $agentQuotas -MaxLength 8)
+        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength 8)
     }
 
     $maxLen = $globalChain.Count

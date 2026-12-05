@@ -1,18 +1,21 @@
-# OpenCode Free Factory v2 (Clean Cloud-Only Edition)
+# OpenCode Free Factory v2.1 (Lean 3-Role Orch + DCP Edition)
 
-Verified multi-agent OpenCode workflow running on live-tested free cloud models (`opencode-runtime-fallback` single-plugin architecture), replacing the broken v1 3-plugin / 11-provider / Ollama bundle.
+Verified multi-agent OpenCode workflow combining **3 lean roles** (`maestro`, `executor`, `auditor`), **2 complementary OpenCode V2 plugins** (`opencode-runtime-fallback` + `opencode-dcp`), and **3 quota-saving engineering rules** on zero-paid-spend cloud models.
 
-## Architecture Overview
+## Architecture Overview (v2.1)
 
-- **Single Fallback Plugin**: Only `opencode-runtime-fallback` is configured in `opencode.json`. Competing routers (`opencode-model-router`, `free-model-router.ts`) and local runners (`ollama/`, `lmstudio/`, `vllm/`) were removed.
-- **Primary Agent Models** (`agents/*.md`, 5 distinct live-verified families at `$0.00` cost):
-  - `maestro` -> `opencode/deepseek-v4.1-flash-free#high`
-  - `planner` -> `opencode/nemotron-3.5-super-vl-free#high`
-  - `critic` -> `opencode/iceman-free`
-  - `executor` -> `opencode/flint-40b-free#high`
-  - `verifier` -> `opencode/hy4-flash-free`
-- **Quota-Conscious Loop (`agents/maestro.md`)**: 1 mandatory critique round (`APPROVE` proceeds after incorporating notes; 2nd round only on `REVISE`) and 1 post-phase `critic` review after `verifier` (`planner` called only on architectural redesigns).
-- **Deterministic Fallback Chains (`opencode-fallback.jsonc`)**: Global chain of 10 unique `BaseId`s and per-agent chains of 8 unique `BaseId`s with `max_fallback_attempts: 10`, strictly excluding each agent's own primary `BaseId` (`model#high` never falls back to `model`).
+- **Lean 3-Role Crew (`agents/*.md`, 3 distinct live-verified families at `$0.00` cost)**:
+  - `maestro` -> `opencode/deepseek-v4.1-flash-free#high` (Orch = Orchestrator + Planner combined; `edit: deny` outside `.opencode/work/**`, `shell: deny`).
+  - `executor` -> `opencode/flint-40b-free#high` (Coder; implements one phase cleanly and runs its phase verification command).
+  - `auditor` -> `opencode/iceman-free` (Independent cross-family Critic + Verifier combined; `edit: deny` outside `.opencode/work/**`; audits plans once and verifies `git diff` + real test execution).
+- **The 3 Golden Rules**:
+  1. **Adaptive Triage (Step 0)**: Small 1-2 file fixes use `FAST-TRACK` (`plan -> execute -> audit`, skipping plan critique); larger features use `FULL-2-GATE` (1 plan audit, max 1 fix round per phase before escalating).
+  2. **Hard Size Caps (`<= 150` lines plan, `<= 80-100` lines reports)**: Eliminates multi-round 50KB context bloat before any code is written.
+  3. **Cross-Family Diversity & Provider-Interleaved Fallback**: `maestro`, `executor`, and `auditor` must use distinct model families, and `opencode-fallback.jsonc` interleaves fallback candidates round-robin by provider (`opencode/*` -> `openrouter/*:free` -> `github-copilot/*`) with `retry_on_errors` so provider quota exhaustion jumps to another provider immediately.
+- **Curated OpenCode V2 Plugins (`opencode.json`)**:
+  - `opencode-runtime-fallback` (`youngbinkim0/opencode-fallback`): automatic error/rate-limit/status fallback across per-agent and global chains.
+  - `opencode-dcp` (`arafays/opencode-dcp`, v2.0.6): dynamic context pruning and model-driven `prune` tool across main + subagent sessions (`maxContextLimit: 65%`, protecting `.opencode/work/**`) to cut redundant tool-output tokens.
+  - *Optional future add-on (Round 002)*: `opencode-qwen-auth` (`foxswat/opencode-qwen-auth`) for zero-card Qwen OAuth free daily quota, alongside zero-card developer keys (`NVIDIA NIM`, `Groq`, `Cerebras`, `Z.AI`).
 
 ## Explicit Cost & Entitlement Contracts (`workflow/allowlist.json`)
 
@@ -20,45 +23,39 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 
 | Preset | Allowed `cost_class` | Policy Guarantee |
 |---|---|---|
-| `free-plus-copilot` (default) | `zero_billing`, `copilot_entitlement` | Uses `opencode/*-free` (Tier 1) + `openrouter/*:free` (Tier 2) + `github-copilot/*` safety net (Tier 3). Excludes `google/*` unless explicitly opted in. |
+| `free-plus-copilot` (default) | `zero_billing`, `copilot_entitlement` | Uses `opencode/*-free` (Tier 1) + `openrouter/*:free` (Tier 2) + `github-copilot/*` safety net (Tier 3), provider-interleaved. Excludes `google/*` unless opted in. |
 | `strict-free-no-copilot` | `zero_billing` | Zero `github-copilot/*` and zero `google/*` entries. Only `opencode/*-free` and `:free$` OpenRouter endpoints. |
 | `free-plus-copilot-and-google` | `zero_billing`, `copilot_entitlement`, `google_free_tier_only` | **Fail-closed**: requires `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED = 'true'` to prevent accidental billing on a paid GCP project. |
 
-### Known Account Notes
-- **OpenRouter `:free` cap**: Accounts without `$10` lifetime credit have a `50 requests/day` limit on `openrouter/*:free`. For that reason, zero agents use `openrouter/*:free` as their primary model; OpenRouter sits in Tier 2 fallback (`opencode-runtime-fallback` detects `free-models-per-day` provider-wide rate limits and skips remaining OpenRouter candidates cleanly).
-- **GitHub Copilot Tier 3**: If the signed-in GitHub OAuth account does not have an active Copilot subscription entitlement, OpenCode reports `ModelUnavailableError` and `opencode-runtime-fallback` skips Copilot entries safely.
-
 ## Honest Privacy Disclosure (Non-ZDR)
 
-> **Important:** Free cloud endpoints (`opencode/*-free`, `openrouter/*:free`) do **NOT** guarantee enterprise Zero-Data-Retention (ZDR). Prompts, code snippets, and tool outputs may be logged or used under provider free-tier terms. Never send production credentials, API tokens, `service.json`, or regulated PII to free cloud endpoints.
+> **Important:** Free cloud endpoints (`opencode/*-free`, `openrouter/*:free`) do **NOT** guarantee enterprise Zero-Data-Retention (ZDR). Never send `service.json`, `auth.json`, API tokens, or regulated PII to free cloud endpoints.
 
 ## PowerShell Workflow Commands (PS 5.1 Compatible)
 
-Run from the repo root (or deployed `~/.config/opencode`):
-
 ```powershell
-# 1. Validate configs, allowlist compliance, secret hygiene, and live catalog
+# 1. Validate 3-role crew, cross-family rules, interleaving, retry_on_errors, secrets, and catalog
 powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1
 
 # 2. Inspect active models and fallback chain depths
 .\workflow\switch-models.ps1 -List
 
-# 3. Switch an agent's primary model (validated against allowlist + live catalog)
-.\workflow\switch-models.ps1 -Agent executor -Model opencode/deepseek-v4.1-flash-free
+# 3. Switch a role's primary model (enforces allowlist + cross-family separation + live catalog)
+.\workflow\switch-models.ps1 -Agent auditor -Model opencode/hy4-flash-free
 
 # 4. Toggle Copilot fallback on/off
 .\workflow\switch-models.ps1 -Preset strict-free-no-copilot
 .\workflow\switch-models.ps1 -Preset free-plus-copilot
 
-# 5. Test reversible deploy + rollback in isolated temp directories (no live changes)
+# 5. Test reversible deploy, rollback, HOME alignment, semver CLI sort, missing-file abort, and gho_ check
 .\workflow\test-deploy.ps1
 
-# 6. Preview, deploy cleanly to ~/.config/opencode, reload service, or rollback
+# 6. Preview, deploy cleanly to ~/.config/opencode (backing up retired split agents), or rollback
 .\workflow\deploy.ps1 -WhatIf
 .\workflow\deploy.ps1 -ReloadService
 .\workflow\deploy.ps1 -Rollback latest
 
-# 7. Run bounded live completion + read tool-call + controlled fallback smoke tests
+# 7. Run bounded live completion + read tool-call + status-only retry_on_errors fallback smoke tests
 .\workflow\smoke-test.ps1
 
 # 8. Show dashboard / launch OpenCode
