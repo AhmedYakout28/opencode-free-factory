@@ -36,3 +36,24 @@ The direction is sound: it removes the known paid/unavailable v1 entries, drops 
 2. For the public-repo secret gate, scan tracked content with a real secret scanner or at minimum validate the index as well as the working tree. `.gitignore` prevents new untracked files from being added, but cannot protect a credential already tracked or present in git history.
 
 No approval/merge action is intended by this review.
+
+
+---
+
+## Stage B Follow-Up Review (Human-Relayed After Commit `ab99302`, 2026-12-05)
+
+- **Source**: Relayed verbatim by Project Owner from ChatGPT review of PR #1 (`ab99302`) — archived directly to save reviewer write quota without invoking `@codex review`.
+
+```text
+لسه مش جاهز للموافقة.
+
+الـPlanner عالج فعلاً الملاحظات الأصلية الـ14، وأضاف اختبارات تشغيلية ونسخة احتياطية واسترجاع. لكن المراجعة الآلية الأخيرة على آخر commit (`ab9930…`) وجدت 5 ملاحظات جديدة، وكلها ما زالت مفتوحة:
+
+- `HOME` قد يشير لمسار مختلف عن مسار النشر، فيقرأ الـplugin إعدادات قديمة.
+- `deploy.ps1` لا يتحقق من كل ملفات المصدر قبل أن يبدأ الحذف/النسخ، مما قد يترك نشرًا جزئيًا.
+- الإعداد يستخدم `retryable_status_codes` بينما الـplugin يتوقع `retry_on_errors`؛ بالتالي fallback لبعض أخطاء HTTP قد لا يعمل.
+- فحص الأسرار لا يلتقط prefix الخاص بـGitHub OAuth: `gho_`.
+- اختيار نسخة الـCLI يرتب أرقام الإصدارات كنص؛ وقد يختار `2.9` بدل `2.10`.
+
+أهمها عمليًا هو نقطة `retry_on_errors`، وهي ظاهرة أيضًا في ملف الإعداد الحالي. إذن ردي: يصلح هذه الخمس، يشغّل الاختبارات مرة أخرى، ثم يطلب مراجعة نهائية. لا أوافق على الدمج الآن.
+```
