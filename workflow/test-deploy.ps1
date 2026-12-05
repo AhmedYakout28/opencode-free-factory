@@ -214,7 +214,7 @@ try {
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
             $statusOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
-            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral')) 'connect-free-providers.ps1 -StatusOnly lists all 11 external free providers'
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral')) 'connect-free-providers.ps1 -StatusOnly lists all 10 external free providers'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
