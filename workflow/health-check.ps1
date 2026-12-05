@@ -45,6 +45,8 @@ $requiredFiles = @(
     'workflow\test-deploy.ps1',
     'workflow\smoke-test.ps1',
     'workflow\start-factory.ps1',
+    'workflow\sync-providers.ps1',
+    'workflow\PROVIDERS-CATALOG.md',
     'workflow\README.md',
     'agents\maestro.md',
     'agents\executor.md',
@@ -137,32 +139,36 @@ if ($fallbackCfg) {
     }
 }
 
-# Check 4: Preset definition & fail-closed Google billing gate
+# Check 4: Preset definition & fail-closed billing gates (Copilot AI Credits + Google AI Studio)
 $presetValid = $false
 if ($allowlist -and $activePreset) {
     $presetProp = $allowlist.presets.PSObject.Properties[$activePreset]
     if ($presetProp) {
         $presetObj = $presetProp.Value
+        $reqEnvs = @(Get-PresetRequiredEnvs -PresetObj $presetObj)
         $googleRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($presetObj.requires_env) {
-            $envVal = [Environment]::GetEnvironmentVariable($presetObj.requires_env)
-            if ($envVal -eq 'true') {
-                $presetValid = $true
-                Report-Check -Status 'PASS' -Label '04-PresetAndGoogleGate' -Detail "Preset '$activePreset' active with `$env:$($presetObj.requires_env)=true."
-            } else {
-                Report-Check -Status 'FAIL' -Label '04-PresetAndGoogleGate' -Detail "Preset '$activePreset' requires `$env:$($presetObj.requires_env)='true'."
-            }
-        } elseif ($googleRefs.Count -gt 0) {
-            Report-Check -Status 'FAIL' -Label '04-PresetAndGoogleGate' -Detail "Found google/* models without Google-confirmed preset."
+        $copilotRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) })
+        $missingEnvs = @($reqEnvs | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne 'true' })
+
+        if ($missingEnvs.Count -gt 0) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail ("Preset '$activePreset' blocked: set " + (($missingEnvs | ForEach-Object { "`$env:$_='true'" }) -join ' and ') + '.')
+        } elseif ($copilotRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found github-copilot/* models without `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED='true'."
+        } elseif ($googleRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found google/* models without `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true'."
         } else {
             $presetValid = $true
-            Report-Check -Status 'PASS' -Label '04-PresetAndGoogleGate' -Detail "Preset '$activePreset' valid; zero unverified google/* routes."
+            $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google routes' }
+            Report-Check -Status 'PASS' -Label '04-PresetAndBillingGates' -Detail "Preset '$activePreset' valid ($gateDesc)."
+            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0) {
+                Report-Check -Status 'WARN' -Label '04b-AccountBillingUnverifiable' -Detail 'Account-level billing settings ($0 Copilot AI Credits additional-usage stop / GCP free-tier detachment) cannot be verified automatically; relying on operator confirmation env vars.'
+            }
         }
     } else {
-        Report-Check -Status 'FAIL' -Label '04-PresetAndGoogleGate' -Detail "Unknown active_preset '$activePreset'."
+        Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Unknown active_preset '$activePreset'."
     }
 } else {
-    Report-Check -Status 'FAIL' -Label '04-PresetAndGoogleGate' -Detail 'Missing allowlist or active_preset.'
+    Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail 'Missing allowlist or active_preset.'
 }
 
 # Check 5: Explicit strict-free-no-copilot contract verification
@@ -227,11 +233,9 @@ if ($fallbackCfg) {
             $dupFailures.Add("global invalid '$m'")
         }
     }
-    if ($gModels.Count -ge 2) {
-        $gProviders = @($gModels | ForEach-Object { (Split-ModelRef -ModelRef $_).Provider } | Select-Object -Unique)
-        if ($gProviders.Count -ge 2 -and ((Split-ModelRef -ModelRef $gModels[0]).Provider -eq (Split-ModelRef -ModelRef $gModels[1]).Provider)) {
-            $dupFailures.Add("global chain is not provider-interleaved at index 0->1")
-        }
+    $gRr = Test-RoundRobinProviderOrder -Chain $gModels
+    if (-not $gRr.Valid) {
+        $dupFailures.Add("global: $($gRr.Reason)")
     }
 
     if ($fallbackCfg.agents -and $primaries) {
@@ -261,11 +265,9 @@ if ($fallbackCfg) {
                     $dupFailures.Add("${aName}: invalid '$m'")
                 }
             }
-            if ($aModels.Count -ge 2) {
-                $aProviders = @($aModels | ForEach-Object { (Split-ModelRef -ModelRef $_).Provider } | Select-Object -Unique)
-                if ($aProviders.Count -ge 2 -and ((Split-ModelRef -ModelRef $aModels[0]).Provider -eq (Split-ModelRef -ModelRef $aModels[1]).Provider)) {
-                    $dupFailures.Add("${aName}: chain is not provider-interleaved at index 0->1")
-                }
+            $aRr = Test-RoundRobinProviderOrder -Chain $aModels
+            if (-not $aRr.Valid) {
+                $dupFailures.Add("${aName}: $($aRr.Reason)")
             }
         }
     }
@@ -301,7 +303,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
@@ -347,24 +349,38 @@ if ($isGitRepo) {
 
     $trackedForbidden = @()
     $secretHits = [System.Collections.Generic.List[string]]::new()
-    if (Get-Command git -ErrorAction SilentlyContinue) {
+    $gitScanCompleted = $false
+    $gitScanError = $null
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $gitCmd) {
+        $gitScanError = "Git executable is unavailable; cannot verify tracked and untracked files."
+    } else {
         Push-Location $ConfigRoot
         try {
             $lsTracked = @(git ls-files)
-            $trackedForbidden = @($lsTracked | Where-Object {
-                $_ -match '(^|/)service\.json$' -or
-                $_ -match '\.log$' -or
-                $_ -match '\.state\.json$' -or
-                ($_ -match '(^|/)\.env(\.|$)' -and $_ -notmatch '\.env\.example$')
-            })
-            $lsOthers = @(git ls-files --others --exclude-standard)
-            $secretRegex = '(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35}|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9\-_]{20,})'
-            foreach ($rel in ($lsTracked + $lsOthers | Select-Object -Unique)) {
-                $full = Join-Path $ConfigRoot $rel
-                if ((Test-Path $full) -and $rel -ne 'workflow\health-check.ps1' -and $rel -ne 'workflow/health-check.ps1') {
-                    $hits = Select-String -Path $full -Pattern $secretRegex -ErrorAction SilentlyContinue
-                    foreach ($h in $hits) {
-                        $secretHits.Add("${rel}:$($h.LineNumber)")
+            if ($LASTEXITCODE -ne 0) {
+                $gitScanError = "git ls-files exited $LASTEXITCODE."
+            } else {
+                $lsOthers = @(git ls-files --others --exclude-standard)
+                if ($LASTEXITCODE -ne 0) {
+                    $gitScanError = "git ls-files --others exited $LASTEXITCODE."
+                } else {
+                    $gitScanCompleted = $true
+                    $trackedForbidden = @($lsTracked | Where-Object {
+                        $_ -match '(^|/)service\.json$' -or
+                        $_ -match '\.log$' -or
+                        $_ -match '\.state\.json$' -or
+                        ($_ -match '(^|/)\.env(\.|$)' -and $_ -notmatch '\.env\.example$')
+                    })
+                    $secretRegex = '(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35}|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9\-_]{20,})'
+                    foreach ($rel in ($lsTracked + $lsOthers | Select-Object -Unique)) {
+                        $full = Join-Path $ConfigRoot $rel
+                        if ((Test-Path $full) -and $rel -ne 'workflow\health-check.ps1' -and $rel -ne 'workflow/health-check.ps1') {
+                            $hits = Select-String -Path $full -Pattern $secretRegex -ErrorAction SilentlyContinue
+                            foreach ($h in $hits) {
+                                $secretHits.Add("${rel}:$($h.LineNumber)")
+                            }
+                        }
                     }
                 }
             }
@@ -373,10 +389,11 @@ if ($isGitRepo) {
         }
     }
 
-    if ($missingGi.Count -eq 0 -and @($wtForbidden).Count -eq 0 -and $trackedForbidden.Count -eq 0 -and $secretHits.Count -eq 0) {
+    if ($gitScanCompleted -and $missingGi.Count -eq 0 -and @($wtForbidden).Count -eq 0 -and $trackedForbidden.Count -eq 0 -and $secretHits.Count -eq 0) {
         Report-Check -Status 'PASS' -Label '10-SecretAndGitHygiene' -Detail 'Git index and worktree clean: zero service.json, logs, state files, or token patterns.'
     } else {
         $parts = @()
+        if ($gitScanError) { $parts += $gitScanError }
         if ($missingGi.Count -gt 0) { $parts += "Missing .gitignore: $($missingGi -join ',')" }
         if (@($wtForbidden).Count -gt 0) { $parts += "Worktree forbidden: $((@($wtForbidden) | ForEach-Object { $_.Name }) -join ',')" }
         if ($trackedForbidden.Count -gt 0) { $parts += "Tracked forbidden: $($trackedForbidden -join ',')" }

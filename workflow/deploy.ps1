@@ -37,6 +37,8 @@ $managedFiles = @(
     'workflow\test-deploy.ps1',
     'workflow\smoke-test.ps1',
     'workflow\start-factory.ps1',
+    'workflow\sync-providers.ps1',
+    'workflow\PROVIDERS-CATALOG.md',
     'workflow\README.md'
 )
 

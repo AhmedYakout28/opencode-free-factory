@@ -9,7 +9,7 @@ param(
     [ValidateSet('maestro', 'executor', 'auditor')]
     [string]$Agent,
     [string]$Model,
-    [ValidateSet('free-plus-copilot', 'strict-free-no-copilot', 'free-plus-copilot-and-google')]
+    [ValidateSet('strict-free-no-copilot', 'free-plus-copilot', 'free-plus-google', 'free-plus-copilot-and-google')]
     [string]$Preset,
     [switch]$AllowSharedPrimary,
     [switch]$SkipLiveCatalogCheck

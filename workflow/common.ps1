@@ -300,6 +300,75 @@ function Get-Allowlist {
     return (Read-JsonFile -Path $allowlistPath)
 }
 
+function Get-PresetRequiredEnvs {
+    param(
+        [Parameter(Mandatory = $true)]$PresetObj
+    )
+    $list = [System.Collections.Generic.List[string]]::new()
+    if ($PresetObj.PSObject.Properties['requires_envs'] -and $PresetObj.requires_envs) {
+        foreach ($ev in @($PresetObj.requires_envs)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$ev)) {
+                $list.Add([string]$ev)
+            }
+        }
+    } elseif ($PresetObj.PSObject.Properties['requires_env'] -and $PresetObj.requires_env) {
+        $list.Add([string]$PresetObj.requires_env)
+    }
+    return @($list)
+}
+
+function Test-RoundRobinProviderOrder {
+    param(
+        [string[]]$Chain
+    )
+    if (-not $Chain -or $Chain.Count -le 1) {
+        return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+    }
+
+    $actual = [System.Collections.Generic.List[string]]::new()
+    $providerOrder = [System.Collections.Generic.List[string]]::new()
+    $remaining = @{}
+
+    foreach ($ref in $Chain) {
+        try {
+            $prov = (Split-ModelRef -ModelRef $ref).Provider
+        } catch {
+            return [pscustomobject]@{ Valid = $false; Reason = $_.Exception.Message }
+        }
+        $actual.Add($prov)
+        if (-not $remaining.ContainsKey($prov)) {
+            $providerOrder.Add($prov)
+            $remaining[$prov] = 0
+        }
+        $remaining[$prov] = [int]$remaining[$prov] + 1
+    }
+
+    if ($providerOrder.Count -le 1) {
+        return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+    }
+
+    $expected = [System.Collections.Generic.List[string]]::new()
+    while ($expected.Count -lt $actual.Count) {
+        foreach ($prov in $providerOrder) {
+            if ($remaining[$prov] -gt 0) {
+                $expected.Add($prov)
+                $remaining[$prov] = [int]$remaining[$prov] - 1
+            }
+        }
+    }
+
+    for ($i = 0; $i -lt $actual.Count; $i++) {
+        if ($actual[$i] -ne $expected[$i]) {
+            return [pscustomobject]@{
+                Valid  = $false
+                Reason = "Round-robin order violated at index ${i}: expected provider '$($expected[$i])' but found '$($actual[$i])'"
+            }
+        }
+    }
+
+    return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
+}
+
 function Test-AllowedModelRef {
     param(
         [Parameter(Mandatory = $true)][string]$ModelRef,
@@ -346,14 +415,21 @@ function Test-AllowedModelRef {
     }
     $presetObj = $presetProp.Value
 
-    if ($presetObj.requires_env) {
-        $envVal = [Environment]::GetEnvironmentVariable($presetObj.requires_env)
+    foreach ($reqEnv in @(Get-PresetRequiredEnvs -PresetObj $presetObj)) {
+        $envVal = [Environment]::GetEnvironmentVariable($reqEnv)
         if ($envVal -ne 'true') {
-            return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' requires `$env:$($presetObj.requires_env)='true'."; Parts = $parts }
+            return [pscustomobject]@{ Valid = $false; Reason = "Preset '$PresetName' requires `$env:$reqEnv='true'."; Parts = $parts }
         }
     }
 
     $costClass = $modelEntry.Value.cost_class
+    if ($costClass -eq 'copilot_entitlement' -and ([Environment]::GetEnvironmentVariable('OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED='true' confirming `$0 additional-usage stop-usage budget."; Parts = $parts }
+    }
+    if ($costClass -eq 'google_free_tier_only' -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' requires `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true' confirming unbilled AI Studio project."; Parts = $parts }
+    }
+
     if (@($presetObj.allowed_cost_classes) -notcontains $costClass) {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' has cost_class '$costClass', which is disallowed by preset '$PresetName'."; Parts = $parts }
     }
@@ -466,6 +542,31 @@ function Build-ChainForPool {
         $byTier[$t] += $baseId
     }
 
+    # Pre-interleave within each tier so multi-provider tiers (e.g. openrouter, nvidia, kilo, zai) are represented evenly
+    foreach ($tierKey in @($byTier.Keys)) {
+        $tierList = @($byTier[$tierKey])
+        if ($tierList.Count -le 1) { continue }
+        $tProvOrder = [System.Collections.Generic.List[string]]::new()
+        $tBuckets = @{}
+        foreach ($cand in $tierList) {
+            $prov = (Split-ModelRef -ModelRef $cand).Provider
+            if (-not $tBuckets.ContainsKey($prov)) {
+                $tProvOrder.Add($prov)
+                $tBuckets[$prov] = [System.Collections.Generic.Queue[string]]::new()
+            }
+            $tBuckets[$prov].Enqueue($cand)
+        }
+        $tierMixed = [System.Collections.Generic.List[string]]::new()
+        while ($tierMixed.Count -lt $tierList.Count) {
+            foreach ($prov in $tProvOrder) {
+                if ($tBuckets[$prov].Count -gt 0) {
+                    $tierMixed.Add($tBuckets[$prov].Dequeue())
+                }
+            }
+        }
+        $byTier[$tierKey] = @($tierMixed)
+    }
+
     $selected = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 
@@ -529,10 +630,10 @@ function New-PresetFallbackConfig {
     }
     $presetObj = $presetProp.Value
 
-    if ($presetObj.requires_env) {
-        $envVal = [Environment]::GetEnvironmentVariable($presetObj.requires_env)
+    foreach ($reqEnv in @(Get-PresetRequiredEnvs -PresetObj $presetObj)) {
+        $envVal = [Environment]::GetEnvironmentVariable($reqEnv)
         if ($envVal -ne 'true') {
-            throw "Preset '$PresetName' blocked: set `$env:$($presetObj.requires_env) = 'true' to confirm zero-billing Google project."
+            throw "Preset '$PresetName' blocked: set `$env:$reqEnv = 'true' before enabling gated billing/quota routes."
         }
     }
 
@@ -557,16 +658,20 @@ function New-PresetFallbackConfig {
     }
 
     switch ($PresetName) {
-        'free-plus-copilot' {
-            $globalQuotas = @{ '1' = 6; '2' = 2; '3' = 2; '4' = 0 }
-            $agentQuotas = @{ '1' = 4; '2' = 2; '3' = 2; '4' = 0 }
-        }
         'strict-free-no-copilot' {
-            $globalQuotas = @{ '1' = 6; '2' = 4; '3' = 0; '4' = 0 }
-            $agentQuotas = @{ '1' = 6; '2' = 2; '3' = 0; '4' = 0 }
+            $globalQuotas = @{ '1' = 5; '2' = 5; '3' = 0; '4' = 0 }
+            $agentQuotas = @{ '1' = 4; '2' = 4; '3' = 0; '4' = 0 }
+        }
+        'free-plus-copilot' {
+            $globalQuotas = @{ '1' = 5; '2' = 3; '3' = 2; '4' = 0 }
+            $agentQuotas = @{ '1' = 3; '2' = 3; '3' = 2; '4' = 0 }
+        }
+        'free-plus-google' {
+            $globalQuotas = @{ '1' = 4; '2' = 4; '4' = 2; '3' = 0 }
+            $agentQuotas = @{ '1' = 3; '2' = 3; '4' = 2; '3' = 0 }
         }
         'free-plus-copilot-and-google' {
-            $globalQuotas = @{ '1' = 5; '2' = 2; '4' = 2; '3' = 1 }
+            $globalQuotas = @{ '1' = 4; '2' = 3; '4' = 2; '3' = 1 }
             $agentQuotas = @{ '1' = 3; '2' = 2; '4' = 2; '3' = 1 }
         }
         default {
