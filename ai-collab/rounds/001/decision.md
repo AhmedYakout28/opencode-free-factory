@@ -144,3 +144,73 @@ LIVE_SERVICE_JSON_PRESENT=True LIVE_NODE_MODULES_PRESENT=True
 
 [PASS] All live smoke, tool-call, and fallback probes succeeded at cost=0.
 ```
+
+
+---
+
+## 1.C Stage B Follow-Up Review (5 / 5 Accepted After Commit `ab99302`)
+
+| ID | Location | Finding Summary | Decision | 1-Line Reason & Fix |
+|---|---|---|---|---|
+| **P2 #8** | `workflow/common.ps1:6` | Inherited custom `$env:HOME` can diverge from `$env:USERPROFILE\.config\opencode` | **ACCEPTED** | Added `Get-OpenCodeHomeDir` and updated `Initialize-OpenCodeEnv -TargetConfigRoot` to align `$env:HOME` unconditionally with the target `<home>\.config\opencode` or `USERPROFILE`. |
+| **P2 #9** | `workflow/deploy.ps1:184` | `deploy.ps1` only checked some source paths during copy after backup/v1 cleanup | **ACCEPTED** | Added `workflow/test-deploy.ps1` and `workflow/smoke-test.ps1` to `health-check.ps1` `01-RequiredFiles` (`19` files) and added preflight `$missingManaged` guard at the top of `deploy.ps1` before `-WhatIf`/backup/deletion. |
+| **P2 #10** | `workflow/common.ps1:532` | Plugin expects `retry_on_errors` rather than `retryable_status_codes` | **ACCEPTED** | Switched `New-PresetFallbackConfig` and `opencode-fallback.jsonc` to `retry_on_errors` (`[401,402,408,429,500,502,503,504,529]`), asserted it in `health-check.ps1` Check `03`, and proved status-only HTTP 400 fallback in `smoke-test.ps1` with `retryable_error_patterns = @()`. |
+| **P2 #11** | `workflow/health-check.ps1:328` | Secret scan omitted GitHub OAuth `gho_` prefix | **ACCEPTED** | Updated Check `10` secret regex to include `gh[pousr]_[A-Za-z0-9]{20,}` (covering `gho_`, `ghp_`, `ghu_`, `ghs_`, `ghr_`), `github_pat_`, `sk-or-v1-`, `AIza`, `gsk_`, and `nvapi-`, and verified `gho_` detection in `test-deploy.ps1`. |
+| **P2 #12** | `workflow/common.ps1:38` | Lexical `Sort-Object FullName` sorts `2.9.x` ahead of `2.10.x` | **ACCEPTED** | Added semantic `[version]` key sorting (`Get-CliVersionKey`) in `Resolve-OpenCodeCli` and verified `2.10.0 > 2.9.9` in `test-deploy.ps1`. |
+
+---
+
+## 4. Stage B Patch 2 Verbatim Verification Outputs (`2026-12-05`)
+
+### 4.1 `workflow/test-deploy.ps1` (Deploy, Rollback, `HOME`, Semver, Missing-Source Abort, & `gho_` Secret Gate)
+```text
+[PASS] -WhatIf exited 0
+[PASS] -WhatIf created no backup directory
+[PASS] -WhatIf left v1 opencode.json untouched
+[PASS] deploy.ps1 exited 0
+[PASS] service.json survived deployment intact
+[PASS] node_modules survived deployment intact
+[PASS] deploy.ps1 -Rollback latest exited 0
+[PASS] service.json survived rollback intact
+[PASS] node_modules survived rollback intact
+[PASS] Original v1 opencode.json restored by rollback
+[PASS] Original v1 free-model-router.json restored by rollback
+[PASS] Initialize-OpenCodeEnv aligns HOME to custom .config/opencode target home
+[PASS] Initialize-OpenCodeEnv overrides stale HOME with USERPROFILE
+[PASS] Semantic CLI sort orders 2.10.0 > 2.9.9 (2.10.0 > 2.9.9)
+[FAIL] Managed source file(s) missing before deploy: workflow\smoke-test.ps1
+[PASS] deploy.ps1 aborts non-zero when a managed source file (smoke-test.ps1) is missing
+[PASS] Missing-managed-file abort created zero backups
+[PASS] Missing-managed-file abort left target completely untouched
+[PASS] health-check.ps1 Check 10 detects synthetic gho_ GitHub OAuth token and exits non-zero
+
+[PASS] All isolated deploy, rollback, HOME, semver, preflight, and secret assertions succeeded.
+```
+
+### 4.2 Live Target Deploy (`deploy.ps1 -ReloadService`) + `health-check.ps1` + Status-Only `smoke-test.ps1`
+```text
+[PASS] Created backup snapshot 'C:\Users\Administrator\.config\opencode-backups\backup-20261205-022112-989' (19 existing files archived; service.json & node_modules/ untouched in place).
+[PASS] Deployed 19 v2 files to 'C:\Users\Administrator\.config\opencode'.
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\Users\Administrator\.config\opencode) ===
+[PASS] 01-RequiredFiles: All 19 v2 files present.
+[PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
+[PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; single plugin opencode-runtime-fallback; retry_on_errors=401,402,408,429,500,502,503,504,529.
+[PASS] 10-SecretAndGitHygiene: Live/temp target (non-git). service.json preserved=True.
+[PASS] 12-LiveCatalogCheck: All 11 unique configured BaseIds verified present in live catalog (408 models).
+[WARN] 12b-CatalogDrift: Upstream catalog drift detected (live count=408 sha=d55cc671320f; pinned count=409 sha=0e2f46f12cd4). Not a config failure.
+SUMMARY: PASS=12 WARN=1 FAIL=0
+[PASS] OpenCode background service reloaded cleanly (1416ms).
+
+=== LIVE SMOKE SUITE (CLI=...\opencode-cli.exe, ConfigRoot=C:\Users\Administrator\.config\opencode) ===
+[PASS] agent=maestro   requested=opencode/deepseek-v4.1-flash-free#high     base=opencode/deepseek-v4.1-flash-free    exit=0 ms=1778 cost=0 reply=PONG
+[PASS] agent=planner   requested=opencode/nemotron-3.5-super-vl-free#high   base=opencode/nemotron-3.5-super-vl-free  exit=0 ms=1448 cost=0 reply=PONG
+[PASS] agent=critic    requested=opencode/iceman-free                       base=opencode/iceman-free                 exit=0 ms=1929 cost=0 reply=PONG
+[PASS] agent=executor  requested=opencode/flint-40b-free#high               base=opencode/flint-40b-free              exit=0 ms=1305 cost=0 reply=PONG
+[PASS] agent=verifier  requested=opencode/hy4-flash-free                    base=opencode/hy4-flash-free              exit=0 ms=3380 cost=0 reply=PONG
+[PASS] executor=opencode/flint-40b-free#high tools=[read:completed] ms=9446 cost=0 reply=FACTORY_TOOL_OK_2026
+[PASS] Controlled trigger 'opencode/tidepool-alpha-free' errored (cli_exit=1) and fell back cleanly (ms=5664, cost=0, reply=FALLBACK_OK)
+       LOG: [2026-12-05T00:21:41.358Z] [INFO] [opencode-fallback] [pid=8044] Planned fallback for session ses_dbc6c0cebffecju3hPV02WvtPb: opencode/tidepool-alpha-free -> opencode/nemotron-3.5-lightning-free (will be attempt 1)
+       LOG: [2026-12-05T00:21:41.445Z] [INFO] [opencode-fallback] [pid=8044] V2 fallback dispatched {"sessionID":"ses_dbc6c0cebffecju3hPV02WvtPb","from":"opencode/tidepool-alpha-free","model":"opencode/nemotron-3.5-lightning-free"}
+
+[PASS] All live smoke, tool-call, and fallback probes succeeded at cost=0.
+```

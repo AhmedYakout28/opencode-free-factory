@@ -5,7 +5,8 @@
 - **Active Branch**: `ai/round-001` (branched from `main` @ `79208d4`)
 - **Base Branch**: `main`
 - **Remote / PR Status**: `OPEN` — `https://github.com/AhmedYakout28/opencode-free-factory`, PR #1: `https://github.com/AhmedYakout28/opencode-free-factory/pull/1`
-- **Status**: `ROUND_001_STAGE_B_IMPLEMENTED_AND_VERIFIED`
-- **Last Completed Action**: Accepted all 14 PR #1 review points in `ai-collab/rounds/001/decision.md`, implemented the clean single-plugin cloud-only v2 configuration and PowerShell 5.1 workflow (`workflow/`), passed `health-check.ps1` (`13 PASS / 0 FAIL`), `test-deploy.ps1`, `switch-models.ps1` guard/preset tests, deployed safely to `~/.config/opencode` (pre-migration backup: `C:\Users\Administrator\.config\opencode-backups\backup-20261204-211839-875`), and passed `smoke-test.ps1` (all 5 primaries `cost=0`, `executor` `read` tool-call, and controlled fallback dispatch proof).
+- **Status**: `ROUND_001_STAGE_B_PATCH2_VERIFIED_READY_FOR_CHATGPT_REVIEW`
+- **Last Completed Action**: Fixed all 5 follow-up Codex findings from `ab99302` (`HOME` alignment, semantic CLI version sort, `retry_on_errors` + status-only fallback proof, preflight check on all 19 managed source files, and `gho_` secret scan), added model-agnostic `ai-collab/RESUME.md`, archived relayed review verbatim, deployed to `~/.config/opencode`, and re-passed `health-check.ps1` (`12 PASS / 1 WARN upstream drift / 0 FAIL`), `test-deploy.ps1`, and `smoke-test.ps1` (`cost=0`).
 - **Next Action**:
-  1. Final review on PR #1 (`@codex review` / ChatGPT) and human approval to merge into `main`.
+  1. ChatGPT read-only review on PR #1 (no `@codex review` ping) and Human merge approval into `main`.
+  2. Queue **Round 002 (`multi-provider-free-pool`)** per `ai-collab/RESUME.md` after connecting additional zero-card providers.

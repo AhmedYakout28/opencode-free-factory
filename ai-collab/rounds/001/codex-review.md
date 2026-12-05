@@ -125,3 +125,53 @@ The deployment is required to preserve `service.json` and `node_modules/`, but n
 Useful? React with 👍 / 👎.
 
 <!-- codex-code-review-finding:v1 -->
+
+
+---
+
+## Follow-Up Inline Findings on Commit `ab99302` (`5` New Findings)
+
+### Finding 8 — `workflow/common.ps1:6`
+
+- **Comment URL**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1#discussion_r4804992480
+- **Created**: `2026-12-04T20:15:00Z` (commit `ab99302`)
+
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Keep HOME aligned with the deploy target**
+
+When PowerShell inherits a custom `$env:HOME` that differs from `$env:USERPROFILE`, this guard leaves it unchanged, while `deploy.ps1` defaults its target to `$env:USERPROFILE\.config\opencode`. The fallback plugin resolves its config under `$HOME\.config\opencode`, so deployment can update one config while runtime fallback reads a stale or missing one. Normalize `HOME` to the deploy home or derive the target from the same home path.
+
+### Finding 9 — `workflow/deploy.ps1:184`
+
+- **Comment URL**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1#discussion_r4804992496
+- **Created**: `2026-12-04T20:15:00Z` (commit `ab99302`)
+
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Validate every managed source file before mutating the target**
+
+If a managed source file is missing—such as `workflow/smoke-test.ps1` or `workflow/test-deploy.ps1`, which the preflight health check does not require—the script can pass validation, create a backup, remove obsolete files, and copy earlier entries before exiting here. That leaves a partial deployment on the target unless the operator manually rolls it back. Check all managed source paths before backing up or changing the target.
+
+### Finding 10 — `workflow/common.ps1:532`
+
+- **Comment URL**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1#discussion_r4804992507
+- **Created**: `2026-12-04T20:15:00Z` (commit `ab99302`)
+
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Use the plugin's `retry_on_errors` setting**
+
+When a provider returns HTTP 408 without a timeout phrase in its message, this configured status list should trigger fallback, but plugin v0.3.1 names the setting `retry_on_errors`, not `retryable_status_codes`. The plugin ignores this key, and the smoke test uses the same unknown key, so it does not verify status-only fallback. Emit `retry_on_errors` in the generated and checked-in config.
+
+### Finding 11 — `workflow/health-check.ps1:328`
+
+- **Comment URL**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1#discussion_r4804992527
+- **Created**: `2026-12-04T20:15:00Z` (commit `ab99302`)
+
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Add GitHub OAuth token prefixes to the secret scan**
+
+If a GitHub OAuth access token is accidentally committed in a tracked or non-ignored untracked file, this regex does not recognize its `gho_` prefix, so Check 10 can report a clean worktree even though this repo uses GitHub Copilot OAuth. Include it in the scan along with other supported GitHub token prefixes.
+
+### Finding 12 — `workflow/common.ps1:38`
+
+- **Comment URL**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1#discussion_r4804992540
+- **Created**: `2026-12-04T20:15:00Z` (commit `ab99302`)
+
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Sort installed CLI versions numerically**
+
+When `PATH` has no CLI and the Desktop CLI directory retains both `2.9.x` and `2.10.x` installs, `Sort-Object FullName -Descending` compares version path text lexically, so `2.9.x` sorts ahead of `2.10.x` and this resolver returns the stale binary. Parse and sort the version component semantically.
