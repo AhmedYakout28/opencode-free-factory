@@ -105,29 +105,33 @@ try {
         }
     }
 
-    # --- 2. Executor read-only tool-call smoke test ---
+    # --- 2. Executor read + edit tool-call smoke test ---
     Write-Host ''
-    Write-Host '[2/5] Executor Read-Only Tool-Call Probe:' -ForegroundColor Cyan
+    Write-Host '[2/5] Executor Read + Edit Tool-Call Probe:' -ForegroundColor Cyan
     $toolDir = Join-Path $workRoot 'tool-probe'
     New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
-    Write-Utf8NoBom -Path (Join-Path $toolDir 'smoke-fixture.txt') -Content "FACTORY_TOOL_OK_2026`n"
+    $fixturePath = Join-Path $toolDir 'smoke-fixture.txt'
+    Write-Utf8NoBom -Path $fixturePath -Content "FACTORY_TOOL_OK_2026`n"
 
     $execModel = $primaries['executor']
     $toolRes = Invoke-OpenCodeCaptured -CliPath $cli `
-        -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $execModel, 'Use the read tool to read smoke-fixture.txt in the current directory and reply with its exact content only.') `
+        -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $execModel, 'Use the read tool to read smoke-fixture.txt in the current directory, then use the edit or write tool to append a second line FACTORY_EDIT_OK_2026 to smoke-fixture.txt, and finally reply with FACTORY_TOOL_OK_2026 FACTORY_EDIT_OK_2026.') `
         -WorkingDirectory $toolDir `
         -TimeoutSeconds $TimeoutSeconds
 
     $toolParsed = Parse-OpenCodeJsonl -RawOutput $toolRes.StdOut
     $hasReadTool = (@($toolParsed.Tools | Where-Object { $_ -like 'read:*' })).Count -gt 0
-    $toolOk = (-not $toolRes.TimedOut) -and ($toolRes.ExitCode -eq 0) -and $hasReadTool -and ($toolParsed.Text -match 'FACTORY_TOOL_OK_2026') -and ($toolParsed.Cost -eq 0)
+    $hasWriteOrEditTool = (@($toolParsed.Tools | Where-Object { $_ -like 'edit:*' -or $_ -like 'write:*' })).Count -gt 0
+    $fixtureAfter = if (Test-Path $fixturePath) { [System.IO.File]::ReadAllText($fixturePath, [System.Text.Encoding]::UTF8) } else { '' }
+    $fileEdited = ($fixtureAfter -match 'FACTORY_TOOL_OK_2026') -and ($fixtureAfter -match 'FACTORY_EDIT_OK_2026')
+    $toolOk = (-not $toolRes.TimedOut) -and ($toolRes.ExitCode -eq 0) -and $hasReadTool -and $hasWriteOrEditTool -and $fileEdited -and ($toolParsed.Cost -eq 0)
     if ($toolOk) {
-        Write-Host ("[PASS] executor={0} tools=[{1}] ms={2} cost={3} reply={4}" -f `
+        Write-Host ("[PASS] executor={0} tools=[{1}] file_edited=True ms={2} cost={3} reply={4}" -f `
             $execModel, ($toolParsed.Tools -join ','), $toolRes.ElapsedMs, $toolParsed.Cost, ($toolParsed.Text -replace "\r?\n", ' ')) -ForegroundColor Green
     } else {
         $failures++
-        Write-Host ("[FAIL] executor={0} exit={1} tools=[{2}] text='{3}' errors='{4}'" -f `
-            $execModel, $toolRes.ExitCode, ($toolParsed.Tools -join ','), $toolParsed.Text, ($toolParsed.Errors -join '; ')) -ForegroundColor Red
+        Write-Host ("[FAIL] executor={0} exit={1} tools=[{2}] file_edited={3} text='{4}' errors='{5}'" -f `
+            $execModel, $toolRes.ExitCode, ($toolParsed.Tools -join ','), $fileEdited, $toolParsed.Text, ($toolParsed.Errors -join '; ')) -ForegroundColor Red
     }
 
     # --- 3. Same-Provider Status-Only retry_on_errors Fallback Probe ---

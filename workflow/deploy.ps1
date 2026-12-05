@@ -24,6 +24,7 @@ $managedFiles = @(
     'opencode.json',
     'opencode-fallback.jsonc',
     'package.json',
+    'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',

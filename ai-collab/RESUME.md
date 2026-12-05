@@ -17,21 +17,21 @@
 - **Active Branch**: `ai/round-001` (base: `main` @ `79208d4`)
 - **Open PR**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1
 - **Live OpenCode Config Target**: `C:\Users\Administrator\.config\opencode`
-- **Latest Backup Snapshot**: `C:\Users\Administrator\.config\opencode-backups\backup-20261205-163140-714`
+- **Latest Backup Snapshot**: `C:\Users\Administrator\.config\opencode-backups\backup-20261205-170853-762`
 - **Paused Repo (DO NOT TOUCH)**: `C:\AIClipAgent\AIClipAgent_pro` (`ai/round-001` / AI-Clipping PR #1)
 
 ---
 
-## 2. Where We Are Right Now (v2.1 + All 5 Codex Findings Resolved)
+## 2. Where We Are Right Now (v2.1 + All Codex Final Review Findings + `opencode/auto`)
 
 - **Default Preset**: `strict-free-no-copilot` (strictly `$0/0` zero-billing cloud routes). `free-plus-copilot` is fail-closed behind `OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true` (`$0` additional-usage stop-usage budget), and `google/*` is fail-closed behind `OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`.
-- **Lean 3-Role Crew**: `maestro` (`deepseek-v4.1-flash-free#high`), `executor` (`flint-40b-free#high`), `auditor` (`iceman-free`) + `opencode-runtime-fallback@0.3.1` + `opencode-dcp@2.0.6`.
+- **Lean 3-Role Crew + `opencode/auto`**: `maestro` (`deepseek-v4.1-flash-free#high`), `executor` (`flint-40b-free#high`), `auditor` (`iceman-free`) + `opencode-runtime-fallback@0.3.1` + `opencode-dcp@2.0.6` + `plugins/factory-auto-router.js` (`opencode/auto` smart role & thinking effort selector in OpenCode Models list).
 - **Verification**:
-  - `.\workflow\health-check.ps1`: `PASS=13 WARN=0 FAIL=0` (full-chain round-robin validation, fail-closed `git` secret check, `25` required files, `retry_on_errors`).
-  - `.\workflow\test-deploy.ps1`: `exit 0` across all 14 regression groups.
-  - `.\workflow\smoke-test.ps1`: live primary completions, `executor` `read` tool-call, same-provider HTTP 400 fallback, live cross-provider `opencode -> openrouter/*:free` (`CROSS_OK`), and multi-hop fallback (`MULTIHOP_OK`) all passed at `cost=0`. Live host also runs opt-in `free-plus-google` (`google/gemini-3.5-flash-lite` verified `PASS_PONG 3563ms`), while repo default remains `strict-free-no-copilot`; `github-copilot/*` failed live probe with `provider.no-route`.
-- **Windows CI**: `.github/workflows/ci.yml` runs `health-check.ps1 -OfflineCatalogOnly` and `test-deploy.ps1` on `windows-latest` using Windows PowerShell 5.1 (CI verified green on prior PR #1 commits; re-verifying new `ai/round-001` push).
-- **Dynamic Provider Expansion**: **327** OpenCode v2.4.5 providers indexed in `workflow/PROVIDERS-CATALOG.md`, **14** free providers & gateways in `workflow/connect-free-providers.ps1` (`All` / `ExtraGateways`), and isolated `workflow/sync-providers.ps1 -ProbeLive` expanded `allowlist.json` to **31** `$0/0` models across **6** live zero-billing providers with a **15-deep** round-robin chain.
+  - `.\workflow\health-check.ps1`: `PASS=13 WARN=0 FAIL=0` (full-chain round-robin validation, strict primary `family` diversity + opaque `is_auto_router` ban, fail-closed `git` secret check, `26` required files, `retry_on_errors`).
+  - `.\workflow\test-deploy.ps1`: `exit 0` across all **18** regression groups (deploy/rollback, billing gates, round-robin interleaving, `Test-ZeroCostMetadata`, unprobed `pending_unverified_candidates` isolation, atomic rollback, cross-family enforcement, and `factory-auto-router.js` Node unit tests).
+  - Live probes: `opencode/auto` listed in live `opencode-cli.exe models` and verified across `--agent plan` + `--agent build` (`factory-auto-router.log` cooldown skip to `inferx/Qwen3-Coder-Next-FP8` at `cost=0`); direct Executor `read`+`edit` tool probe passed on `inferx/Qwen3-Coder-Next-FP8` (`5465ms`, `exit=0`, `cost=0`) while `opencode/*-free` hit temporary daily `429 FreeUsageLimitError` (`retryAfterMs ~34163000`). Live host runs opt-in `free-plus-google`.
+- **Windows CI**: `.github/workflows/ci.yml` runs `health-check.ps1 -OfflineCatalogOnly` and `test-deploy.ps1` (all 18 groups including Node unit tests) on `windows-latest` using Windows PowerShell 5.1.
+- **Dynamic Provider Expansion**: **14** free providers & gateways in `workflow/connect-free-providers.ps1` (`All` / `ExtraGateways`); `workflow/sync-providers.ps1` requires `-ProbeLive` for active admission (`allowlist.models`, **54** tracked entries with `score_provenance`), isolates unprobed discovery in `pending_unverified_candidates`, validates all nested cost fields (`Test-ZeroCostMetadata`), and rolls back atomically on failure.
 
 ---
 

@@ -5,12 +5,11 @@
 - **Active Branch**: `ai/round-001` (branched from `main` @ `79208d4`)
 - **Base Branch**: `main`
 - **Remote / PR Status**: `OPEN` — `https://github.com/AhmedYakout28/opencode-free-factory`, PR #1: `https://github.com/AhmedYakout28/opencode-free-factory/pull/1`
-- **Status**: `ROUND_002_PATCH_2_VERIFIED_READY_FOR_PUSH`
-- **Last Completed Action (Round 002 Patch 2, 2026-12-05)**:
-  - Isolated `workflow/sync-providers.ps1 -ProbeLive` inside a temp `.opencode\opencode-fallback.jsonc` (`enabled: false`) so `opencode-runtime-fallback` cannot mask probe errors; admitted 19 new `$0/0` models (`31` total `$0/0` models across 6 live providers, 15-deep round-robin `global` chain).
-  - Updated `workflow/allowlist.json` snapshot to live SHA256 (`df8aef...`, 1081 models) and recorded live probe outcomes: `google/gemini-3.5-flash-lite` (`PASS_PONG 3563ms`), `github-copilot/*` (`provider.no-route`), `groq` (`Request too large`), `aihubmix` (HTTP `404`), and `foxswat/opencode-qwen-auth` v0.3.4 (`@opencode-ai/plugin ^1.0.150` v1 SDK incompatibility).
-  - Expanded `workflow/connect-free-providers.ps1` to **14** free providers with `-Group ExtraGateways` (`inferx`, `tokenharbor`, `orcarouter`, `unorouter` — all HTTP 200 verified) plus `workflow/PROVIDERS-CATALOG.md` and `workflow/SKILLS-AND-PLUGINS-GUIDE.md`.
-  - Repo default remains `strict-free-no-copilot` (`health-check.ps1` `PASS=13 WARN=0 FAIL=0`, `test-deploy.ps1` all 14 groups pass); live host uses `free-plus-google` opt-in (`OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`).
+- **Status**: `ROUND_002_PATCH_3_CODEX_FIXES_AND_AUTO_ROUTER_VERIFIED`
+- **Last Completed Action (Round 002 Patch 3, 2026-12-05)**:
+  - Resolved all 3 Codex Final Review findings (`P1` executor primary mismatch `agents/executor.md` -> `opencode/flint-40b-free#high` + strict family diversity/anti-auto-router primary guard + upgraded `read`+`edit` executor smoke probe; `P1` mandatory `-ProbeLive`, `pending_unverified_candidates` isolation, `Test-ZeroCostMetadata` full cost-component validation, atomic sync rollback; `P2` explicit `score_provenance` across all 54 models + `Get-HeuristicRoleScores` formula/docs separation).
+  - Implemented `plugins/factory-auto-router.js` (`opencode/auto` — *Auto (Free Factory - Best per Role & Effort)*) in OpenCode's Models picker: selects top active verified model per role, classifies prompt complexity, sets quota-protected effort (`low`/`medium`/`high` verified against live model `variants`), tracks retry cooldowns, and enforces fail-closed billing gates.
+  - Deployed to live `C:\Users\Administrator\.config\opencode` (snapshot `backup-20261205-170853-762`, live `free-plus-google` opt-in), verified `opencode/auto` live, ran `health-check.ps1` (`PASS=13 WARN=0 FAIL=0` in clean repo) and `test-deploy.ps1` (all 18 groups pass).
 - **Next Action**:
-  1. Push `ai/round-001` updates to GitHub and verify Windows PowerShell 5.1 CI passes green on PR #1.
-  2. Ready for Codex merge review on PR #1 into `main`.
+  1. Push `ai/round-001` fixes to GitHub and verify Windows PowerShell 5.1 CI passes green on PR #1.
+  2. Ready for final Codex approval on PR #1 into `main`.

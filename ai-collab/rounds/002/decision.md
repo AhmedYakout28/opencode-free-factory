@@ -170,3 +170,33 @@ SUMMARY: PASS=13 WARN=0 FAIL=0
 3. **Benchmark-Weighted Per-Role Chains & 3 Bundled Efficiency Skills**:
    - Added `family`, `efficiency`, and `role_scores` (`maestro`, `executor`, `auditor`) to `allowlist.json` + `Get-ModelRoleScore` / role-aware `Build-ChainForPool` in `common.ps1` + [MODEL-BENCHMARKS-GUIDE.md](../../../workflow/MODEL-BENCHMARKS-GUIDE.md).
    - Bundled 3 OpenCode-native skills under `skills/` (`concise-output`, `systematic-debugging`, `strict-verification`) deployed to `~/.config/opencode/skills/`, plus [SKILLS-AND-PLUGINS-GUIDE.md](../../../workflow/SKILLS-AND-PLUGINS-GUIDE.md) and **14-group** regression suite (`workflow/test-deploy.ps1`).
+
+
+---
+
+## Round 002 Patch 3 — Codex Final Review Fixes & `opencode/auto` Smart Role + Effort Router (`2026-12-05`)
+
+1. **Codex P1 #1 — Executor Primary Alignment, Family Diversity & Read+Edit Smoke Probe**:
+   - Restored `agents/executor.md` to `opencode/flint-40b-free#high` (eliminating mismatch with `workflow/README.md`, `workflow/MODEL-BENCHMARKS-GUIDE.md`, and restoring out-of-the-box built-in 3-family diversity: `maestro`=`deepseek`, `executor`=`flint`, `auditor`=`iceman`).
+   - Enforced distinct `family` across fixed primaries and banned opaque `is_auto_router: true` models (`kilo/kilo-auto/free`, `kilo/openrouter/free`, `orcarouter/*`) from fixed primary slots in `workflow/health-check.ps1` Check 07 and `workflow/switch-models.ps1`.
+   - Upgraded `workflow/smoke-test.ps1` `[2/5]` to verify **both `read` and `edit`/`write` tool calls** + actual disk mutation + `cost=0`.
+   - Honest live probe evidence on host:
+     - Built-in `opencode/*-free` endpoints hit temporary daily quota (`429 FreeUsageLimitError`, `retryAfterMs ~34163000`) during the re-run; `opencode-runtime-fallback` automatically recovered `[2/5]` via executor fallback and completed `tools=[read:completed,edit:completed]` with `file_edited=True`.
+     - Direct isolated Read+Edit probe on #1 executor fallback `inferx/Qwen3-Coder-Next-FP8` passed cleanly (`EXIT=0 MS=5465 tools=[read:completed,edit:completed] FILE_AFTER=FACTORY_TOOL_OK_2026\nFACTORY_EDIT_OK_2026 cost=0`).
+     - Earlier Read+Edit probe on `kilo/kilo-auto/free` also passed (`exit=0 ms=5609 tools=[read:completed,edit:completed] cost=0`).
+
+2. **Codex P1 #2 — Full-Cost Validation, Mandatory `-ProbeLive`, Pending Separation & Atomic Sync**:
+   - Added recursive `Test-ZeroCostMetadata` in `workflow/common.ps1` validating `input`, `output`, `cache_read`, `cache_write`, `reasoning`, `input_audio`, `output_audio`, `context_over_200k.*`, and `tiers[].*` (skipping only threshold metadata descriptors like `tier: { type: "context", size: 272000 }`).
+   - Made `-ProbeLive` mandatory in `workflow/sync-providers.ps1` before admitting any model into `allowlist.models` / `opencode-fallback.jsonc`; non-probed discovery writes only to `allowlist.pending_unverified_candidates` (never read by `Build-ChainForPool` or `Test-AllowedModelRef`).
+   - Added atomic snapshot+rollback around `allowlist.json` write and `New-PresetFallbackConfig` regeneration so any generation failure restores prior files verbatim.
+   - Added CI-safe offline regression Tests 15–17 in `workflow/test-deploy.ps1`.
+
+3. **Codex P2 #3 — Benchmark Score Provenance Clarity**:
+   - Added `score_provenance` (`type`, `published_benchmark`, `live_probe`, `role_score_basis = heuristic_routing_weight_not_measured_benchmark`) to all **54** model entries in `workflow/allowlist.json`.
+   - Renamed `Get-BenchmarkRoleScores` to `Get-HeuristicRoleScores` in `workflow/sync-providers.ps1` documenting the exact scoring formula, and added provenance separation legends and columns to `workflow/MODEL-BENCHMARKS-GUIDE.md`.
+
+4. **New Feature — `opencode/auto` Smart Role & Thinking Effort Router (`plugins/factory-auto-router.js`)**:
+   - Added global auto-discovered v2 plugin (`plugins/factory-auto-router.js`, `"type": "module"` in `package.json`), deployed cleanly via `workflow/deploy.ps1` (`26` managed files) and audited by `workflow/health-check.ps1` Check 01 & Check 09.
+   - Exposes `Auto (Free Factory - Best per Role & Effort)` (`opencode/auto`) directly in OpenCode's **Models** picker alongside `build` / `plan` / `maestro`.
+   - Routes per active role + prompt complexity (`simple`/`standard`/`complex`) + `efficiency` quota protection (`medium` cap on verbose models) + live-verified `variants` fail-safe guard via `ctx.session.hook("prompt")` + `ctx.session.switchModel`, while tracking retry cooldowns via `ctx.session.hook("retry")` and enforcing fail-closed billing gates.
+   - Verified `opencode/auto` appears in live `opencode-cli.exe models`, tested live `--agent plan` + `--agent build` auto-routing with cooldown avoidance (`inferx/Qwen3-Coder-Next-FP8` tool-call completion `exit=0 cost=0`), and added Node unit tests (Test 18).

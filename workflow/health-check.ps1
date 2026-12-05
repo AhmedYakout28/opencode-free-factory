@@ -37,6 +37,7 @@ $requiredFiles = @(
     'opencode.json',
     'opencode-fallback.jsonc',
     'package.json',
+    'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
     'workflow\common.ps1',
     'workflow\switch-models.ps1',
@@ -223,10 +224,28 @@ if ($allowFailures.Count -eq 0 -and $presetValid) {
 $dupFailures = [System.Collections.Generic.List[string]]::new()
 if ($primaries) {
     $primaryBaseSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $primaryFamilyMap = @{}
     foreach ($pRole in $primaries.Keys) {
         $pBase = (Split-ModelRef -ModelRef $primaries[$pRole]).BaseId
         if (-not $primaryBaseSet.Add($pBase)) {
             $dupFailures.Add("cross-family violation: duplicate primary BaseId '$pBase' on '$pRole'")
+        }
+        if ($allowlist -and $allowlist.models) {
+            $pEntryProp = $allowlist.models.PSObject.Properties[$pBase]
+            if ($pEntryProp) {
+                $pEntry = $pEntryProp.Value
+                if ($pEntry.PSObject.Properties['is_auto_router'] -and $pEntry.is_auto_router -eq $true) {
+                    $dupFailures.Add("cross-family violation: opaque auto-router '$pBase' cannot be a fixed primary for '$pRole'")
+                }
+                if ($pEntry.PSObject.Properties['family'] -and -not [string]::IsNullOrWhiteSpace([string]$pEntry.family)) {
+                    $fam = ([string]$pEntry.family).ToLowerInvariant()
+                    if ($primaryFamilyMap.ContainsKey($fam)) {
+                        $dupFailures.Add("cross-family violation: duplicate primary family '$fam' on '$pRole' (already used by '$($primaryFamilyMap[$fam])')")
+                    } else {
+                        $primaryFamilyMap[$fam] = $pRole
+                    }
+                }
+            }
         }
     }
 }
@@ -313,7 +332,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }

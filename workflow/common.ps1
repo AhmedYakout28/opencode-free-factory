@@ -850,7 +850,7 @@ function Get-LiveCatalogSnapshot {
         throw "Failed to fetch live catalog via '$CliPath models --standalone' (exit=$($res.ExitCode), err=$($res.StdErr))."
     }
 
-    $models = $res.StdOut -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | Sort-Object -CaseSensitive
+    $models = $res.StdOut -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and $_ -ne 'opencode/auto' } | Sort-Object -CaseSensitive
     $joined = ($models -join "`n")
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
     $sha = ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
@@ -865,4 +865,119 @@ function Get-LiveCatalogSnapshot {
         Count  = $models.Count
         Sha256 = $sha
     }
+}
+
+function Test-ZeroCostNode {
+    param(
+        $Node,
+        [bool]$InTierEntry = $false,
+        [string]$ParentKey = ''
+    )
+
+    if ($null -eq $Node) {
+        return $true
+    }
+
+    if ($Node -is [int] -or $Node -is [int64] -or $Node -is [double] -or $Node -is [decimal] -or $Node -is [single] -or
+        $Node -is [uint32] -or $Node -is [uint64] -or $Node -is [byte] -or $Node -is [sbyte] -or $Node -is [int16] -or $Node -is [uint16]) {
+        $d = [double]$Node
+        if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) {
+            return $false
+        }
+        return ($d -eq 0.0)
+    }
+
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($k in $Node.Keys) {
+            $ks = [string]$k
+            $v = $Node[$k]
+            if ($InTierEntry -and $ks -eq 'tier') {
+                $tierMetaKeys = @('type', 'size', 'context', 'threshold', 'min', 'max')
+                $isThresholdObj = $false
+                if ($v -is [System.Collections.IDictionary] -and $v.Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tk in $v.Keys) {
+                        if ($tierMetaKeys -notcontains ([string]$tk)) { $isThresholdObj = $false; break }
+                    }
+                } elseif ($v -is [pscustomobject] -and @($v.PSObject.Properties).Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tp in $v.PSObject.Properties) {
+                        if ($tierMetaKeys -notcontains $tp.Name) { $isThresholdObj = $false; break }
+                    }
+                }
+                if ($isThresholdObj) { continue }
+            }
+            if (-not (Test-ZeroCostNode -Node $v -InTierEntry $InTierEntry -ParentKey $ks)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if ($Node -is [pscustomobject]) {
+        foreach ($p in $Node.PSObject.Properties) {
+            $ks = $p.Name
+            $v = $p.Value
+            if ($InTierEntry -and $ks -eq 'tier') {
+                $tierMetaKeys = @('type', 'size', 'context', 'threshold', 'min', 'max')
+                $isThresholdObj = $false
+                if ($v -is [System.Collections.IDictionary] -and $v.Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tk in $v.Keys) {
+                        if ($tierMetaKeys -notcontains ([string]$tk)) { $isThresholdObj = $false; break }
+                    }
+                } elseif ($v -is [pscustomobject] -and @($v.PSObject.Properties).Count -gt 0) {
+                    $isThresholdObj = $true
+                    foreach ($tp in $v.PSObject.Properties) {
+                        if ($tierMetaKeys -notcontains $tp.Name) { $isThresholdObj = $false; break }
+                    }
+                }
+                if ($isThresholdObj) { continue }
+            }
+            if (-not (Test-ZeroCostNode -Node $v -InTierEntry $InTierEntry -ParentKey $ks)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if (($Node -is [System.Collections.IEnumerable]) -and -not ($Node -is [string])) {
+        $childTierFlag = ($ParentKey -eq 'tiers') -or $InTierEntry
+        foreach ($elem in $Node) {
+            if (-not (Test-ZeroCostNode -Node $elem -InTierEntry $childTierFlag -ParentKey $ParentKey)) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    # Any non-numeric, non-null scalar (for example a string price) fails closed
+    return $false
+}
+
+function Test-ZeroCostMetadata {
+    param(
+        $CostObj
+    )
+    if ($null -eq $CostObj) {
+        return $false
+    }
+
+    $hasInput = $false
+    $hasOutput = $false
+    if ($CostObj -is [System.Collections.IDictionary]) {
+        $hasInput = $CostObj.Contains('input') -and ($null -ne $CostObj['input'])
+        $hasOutput = $CostObj.Contains('output') -and ($null -ne $CostObj['output'])
+    } elseif ($CostObj -is [pscustomobject]) {
+        $ip = $CostObj.PSObject.Properties['input']
+        $op = $CostObj.PSObject.Properties['output']
+        $hasInput = ($null -ne $ip) -and ($null -ne $ip.Value)
+        $hasOutput = ($null -ne $op) -and ($null -ne $op.Value)
+    }
+
+    if (-not $hasInput -or -not $hasOutput) {
+        return $false
+    }
+
+    return (Test-ZeroCostNode -Node $CostObj -InTierEntry $false -ParentKey '')
 }
