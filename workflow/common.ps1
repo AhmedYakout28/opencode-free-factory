@@ -94,6 +94,32 @@ function Resolve-OpenCodeCli {
     throw "OpenCode CLI not found. Checked PATH, '$desktopRoot', and '$localBin'."
 }
 
+function Read-SharedTempText {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    if (-not (Test-Path $Path)) { return '' }
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+            try {
+                $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+                try {
+                    return $sr.ReadToEnd()
+                } finally {
+                    $sr.Dispose()
+                }
+            } finally {
+                $fs.Dispose()
+            }
+        } catch [System.IO.IOException] {
+            if ($attempt -eq 5) { return '' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    return ''
+}
+
 function Invoke-OpenCodeCaptured {
     param(
         [Parameter(Mandatory = $true)][string]$CliPath,
@@ -131,18 +157,19 @@ function Invoke-OpenCodeCaptured {
             } catch {
                 try { $proc.Kill() } catch {}
             }
+            Start-Sleep -Milliseconds 100
             return [pscustomobject]@{
                 TimedOut   = $true
                 ExitCode   = 124
                 ElapsedMs  = $sw.ElapsedMilliseconds
-                StdOut     = if (Test-Path $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
-                StdErr     = if (Test-Path $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                StdOut     = (Read-SharedTempText -Path $outFile)
+                StdErr     = (Read-SharedTempText -Path $errFile)
             }
         }
 
         $proc.WaitForExit()
-        $stdout = if (Test-Path $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
-        $stderr = if (Test-Path $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+        $stdout = Read-SharedTempText -Path $outFile
+        $stderr = Read-SharedTempText -Path $errFile
 
         return [pscustomobject]@{
             TimedOut  = $false
