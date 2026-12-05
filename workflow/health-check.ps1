@@ -169,7 +169,7 @@ if ($allowlist -and $activePreset) {
             $presetValid = $true
             $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google/DevTier routes' }
             Report-Check -Status 'PASS' -Label '04-PresetAndBillingGates' -Detail "Preset '$activePreset' valid ($gateDesc)."
-            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0 -or $devTierRefs.Count -gt 0) {
+            if ($copilotRefs.Count -gt 0 -or $googleRefs.Count -gt 0 -or $devTierRefs.Count -gt 0 -or $reqEnvs.Count -gt 0) {
                 Report-Check -Status 'WARN' -Label '04b-AccountBillingUnverifiable' -Detail 'Account-level billing settings ($0 Copilot AI Credits additional-usage stop / GCP free-tier detachment / zero-card dev-tier accounts) cannot be verified automatically; relying on operator confirmation env vars.'
             }
         }
