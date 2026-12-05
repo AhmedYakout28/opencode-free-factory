@@ -51,7 +51,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
 }
 
 $nonAutoProviders = @('opencode', 'github-copilot', 'google')
-$devTierProviders = @('groq', 'cerebras', 'sambanova', 'mistral')
+$devTierProviders = @('groq', 'sambanova', 'mistral')
 $devTierConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -eq 'true')
 $nonTextRegex = '(?i)(whisper|tts|audio|speech|image|flux|paligemma|lyria|embed|rerank|guard|moderation|streampetr|sparsedrive|bevformer|detector|voice)'
 $codingBonusRegex = '(?i)(coder|code|kimi|glm|deepseek|qwen|flint|minimax|nemotron|mistral)'

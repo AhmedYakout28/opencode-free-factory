@@ -154,7 +154,7 @@ if ($allowlist -and $activePreset) {
         $reqEnvs = @(Get-PresetRequiredEnvs -PresetObj $presetObj)
         $googleRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) })
         $copilotRefs = @($allConfigured | Where-Object { $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) })
-        $devTierRefs = @($allConfigured | Where-Object { $_.Ref -match '^(?i)(groq|cerebras|sambanova|mistral)/' })
+        $devTierRefs = @($allConfigured | Where-Object { $_.Ref -match '^(?i)(groq|sambanova|mistral)/' })
         $missingEnvs = @($reqEnvs | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne 'true' })
 
         if ($missingEnvs.Count -gt 0) {
@@ -164,7 +164,7 @@ if ($allowlist -and $activePreset) {
         } elseif ($googleRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -ne 'true')) {
             Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found google/* models without `$env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED='true'."
         } elseif ($devTierRefs.Count -gt 0 -and ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -ne 'true')) {
-            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found dev-free-tier models (groq/cerebras/sambanova/mistral) without `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true'."
+            Report-Check -Status 'FAIL' -Label '04-PresetAndBillingGates' -Detail "Found dev-free-tier models (groq/sambanova/mistral) without `$env:OPENCODE_DEV_FREE_TIERS_CONFIRMED='true'."
         } else {
             $presetValid = $true
             $gateDesc = if ($reqEnvs.Count -gt 0) { "confirmed via " + ($reqEnvs -join ',') } else { 'zero gated Copilot/Google/DevTier routes' }
@@ -190,7 +190,7 @@ if ($allowlist) {
         $disallowedInStrict = @($allConfigured | Where-Object {
             $_.Ref.StartsWith('github-copilot/', [System.StringComparison]::OrdinalIgnoreCase) -or
             $_.Ref.StartsWith('google/', [System.StringComparison]::OrdinalIgnoreCase) -or
-            $_.Ref -match '^(?i)(groq|cerebras|sambanova|mistral)/'
+            $_.Ref -match '^(?i)(groq|sambanova|mistral)/'
         })
         if ($disallowedInStrict.Count -eq 0) {
             Report-Check -Status 'PASS' -Label '05-StrictFreeContract' -Detail 'strict-free-no-copilot active: zero github-copilot/* and zero google/* entries verified.'

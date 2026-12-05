@@ -2,7 +2,7 @@
     "schema_version":  1,
     "catalog_snapshot":  {
                              "cli_version":  "2.4.5",
-                             "captured_at_utc":  "2026-12-05T13:48:56Z",
+                             "captured_at_utc":  "2026-12-05T13:58:27Z",
                              "model_count":  1081,
                              "sha256":  "df8aef81309fd770e67041a082fceebfb9c428dda3c1ef125181c6fa3f0a28bf"
                          },
@@ -40,7 +40,17 @@
                                    "openrouter/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "openrouter/scaledown/toolcall:free":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
                                    "zai/glm-4.7-flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
-                                   "zai/glm-4.6v-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)"
+                                   "zai/glm-4.6v-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "aihubmix/qwen3.8-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/nemotron-3-super-120b-a12b-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-minimax-m2.7-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/gemma-4-31b-it-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/glm-4.7-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/recursive/flint-v1.1":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "nvidia/minimaxai/minimax-m3.1-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "nvidia/thinkingmachines/inkling-2-small":  "Failed live probe during sync-providers (exit=124, timedOut=True)"
                                },
     "presets":  {
                     "strict-free-no-copilot":  {
@@ -479,6 +489,90 @@
                                                                  "auditor":  83
                                                              },
                                              "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3192ms)"
-                                         }
+                                         },
+                   "kilo/reflection/beam-contributor":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "other",
+                                                            "efficiency":  "medium",
+                                                            "role_scores":  {
+                                                                                "maestro":  82,
+                                                                                "executor":  78,
+                                                                                "auditor":  79
+                                                                            },
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1389ms)"
+                                                        },
+                   "kilo/kilo-auto/free":  {
+                                               "cost_class":  "zero_billing",
+                                               "tier":  2,
+                                               "family":  "kilo",
+                                               "efficiency":  "high",
+                                               "role_scores":  {
+                                                                   "maestro":  84,
+                                                                   "executor":  86,
+                                                                   "auditor":  84
+                                                               },
+                                               "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1192ms)"
+                                           },
+                   "kilo/nvidia/nemotron-3.5-lightning:free":  {
+                                                                   "cost_class":  "zero_billing",
+                                                                   "tier":  2,
+                                                                   "family":  "nemotron",
+                                                                   "efficiency":  "high",
+                                                                   "role_scores":  {
+                                                                                       "maestro":  76,
+                                                                                       "executor":  83,
+                                                                                       "auditor":  75
+                                                                                   },
+                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1258ms)"
+                                                               },
+                   "kilo/recursive/flint-v1.1:free":  {
+                                                          "cost_class":  "zero_billing",
+                                                          "tier":  2,
+                                                          "family":  "flint",
+                                                          "efficiency":  "high",
+                                                          "role_scores":  {
+                                                                              "maestro":  83,
+                                                                              "executor":  91,
+                                                                              "auditor":  81
+                                                                          },
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6207ms)"
+                                                      },
+                   "nvidia/stepfun-ai/step-5-preview":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "open-weight",
+                                                            "efficiency":  "high",
+                                                            "role_scores":  {
+                                                                                "maestro":  81,
+                                                                                "executor":  84,
+                                                                                "auditor":  81
+                                                                            },
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (24774ms)"
+                                                        },
+                   "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning":  {
+                                                                                "cost_class":  "zero_billing",
+                                                                                "tier":  2,
+                                                                                "family":  "nemotron",
+                                                                                "efficiency":  "high",
+                                                                                "role_scores":  {
+                                                                                                    "maestro":  80,
+                                                                                                    "executor":  82,
+                                                                                                    "auditor":  82
+                                                                                                },
+                                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1336ms)"
+                                                                            },
+                   "nvidia/poolside/laguna-xs-2.1":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  2,
+                                                         "family":  "other",
+                                                         "efficiency":  "medium",
+                                                         "role_scores":  {
+                                                                             "maestro":  82,
+                                                                             "executor":  78,
+                                                                             "auditor":  79
+                                                                         },
+                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2100ms)"
+                                                     }
                }
 }

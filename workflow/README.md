@@ -31,7 +31,7 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 ### Provider Verification, Benchmark Ranking & Skills Guides
 - **Live-verified zero-billing routes**: `opencode/*` (7 models + controlled fallback) and `openrouter/*:free` (cross-provider fallback verified live).
 - **Account-gated / unverified routes on default host**: `github-copilot/*`, `google/*`, and `dev_free_tier_only` (`groq`, `cerebras`, `sambanova`, `mistral`) are disabled by default and fail closed unless their confirmation env vars are explicitly set. Do not treat them as live-verified until your own account completes `smoke-test.ps1`.
-- **Adding providers & ranking fallback chains**: Run `.\workflow\connect-free-providers.ps1` to connect all 11 free external providers interactively, probe live models, rank them per role (`maestro`, `executor`, `auditor`) via `role_scores` in `allowlist.json`, deploy, and audit skills. See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md), [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md), and [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md).
+- **Adding providers & ranking fallback chains**: Run `.\workflow\connect-free-providers.ps1` to connect all 10 free external providers interactively, probe live models, rank them per role (`maestro`, `executor`, `auditor`) via `role_scores` in `allowlist.json`, deploy, and audit skills. See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md), [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md), and [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md).
 
 ## Honest Privacy Disclosure (Non-ZDR)
 
@@ -43,7 +43,7 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 # 1. Validate 3-role crew, billing gates, full round-robin interleaving, secret hygiene, and live catalog
 powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1
 
-# 2. Interactive batch wizard: connect all 11 free external providers, auto-sync, deploy & audit skills
+# 2. Interactive batch wizard: connect all 10 free external providers, auto-sync, deploy & audit skills
 .\workflow\connect-free-providers.ps1 -StatusOnly
 .\workflow\connect-free-providers.ps1
 .\workflow\connect-free-providers.ps1 -AuditSkills

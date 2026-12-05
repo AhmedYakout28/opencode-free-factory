@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Interactive batch wizard to connect all 11 recommended zero-card free OpenCode providers,
+    Interactive batch wizard to connect all 10 recommended zero-card free OpenCode providers,
     validate and import API keys safely without exposing secrets, probe models, and deploy live.
 #>
 
@@ -120,17 +120,6 @@ $providerCatalog = @(
     },
     [pscustomobject]@{
         Order       = 9
-        Id          = 'cerebras'
-        Label       = 'Cerebras'
-        CostClass   = 'dev_free_tier_only'
-        EnvName     = 'CEREBRAS_API_KEY'
-        PrefixHint  = 'csk-'
-        KeyUrl      = 'https://cloud.cerebras.ai/'
-        SampleModel = 'cerebras/gpt-oss-120b'
-        Hint        = 'Sign in (Free Developer tier, no card) -> API Keys -> Generate Key.'
-    },
-    [pscustomobject]@{
-        Order       = 10
         Id          = 'sambanova'
         Label       = 'SambaNova'
         CostClass   = 'dev_free_tier_only'
@@ -141,7 +130,7 @@ $providerCatalog = @(
         Hint        = 'Sign in (Free Developer tier, no card) -> APIs -> Create API Key.'
     },
     [pscustomobject]@{
-        Order       = 11
+        Order       = 10
         Id          = 'mistral'
         Label       = 'Mistral'
         CostClass   = 'dev_free_tier_only'
@@ -432,7 +421,7 @@ if ($selected.Count -eq 0) {
 }
 
 Write-Host '======================================================================' -ForegroundColor Cyan
-Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (11 FREE PROVIDERS)     ' -ForegroundColor Cyan
+Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (10 FREE PROVIDERS)     ' -ForegroundColor Cyan
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
@@ -450,7 +439,7 @@ foreach ($prov in $selected) {
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $ReconnectExisting) {
-        Write-Host ("[SKIP] {0}/11 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
+        Write-Host ("[SKIP] {0}/10 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -492,7 +481,7 @@ $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCl
     }
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
-    Write-Host ("[{0}/11] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host ("[{0}/10] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
     Write-Host "  Key URL : $($prov.KeyUrl)"
     Write-Host "  Steps   : $($prov.Hint)"
     if ($prov.CostClass -eq 'dev_free_tier_only') {
@@ -592,7 +581,7 @@ if ($WhatIf) {
 }
 
 if (-not $NoSync) {
-    $devProviderIds = @('groq', 'cerebras', 'sambanova', 'mistral')
+    $devProviderIds = @('groq', 'sambanova', 'mistral')
     $hasDevConnected = $false
     foreach ($dp in $devProviderIds) {
         if ($credsByProvider.ContainsKey($dp)) {
@@ -604,7 +593,7 @@ if (-not $NoSync) {
     $devConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -eq 'true')
     if ($hasDevConnected -and -not $devConfirmed -and -not $NonInteractiveKeys) {
         Write-Host ''
-        $confirmAns = Read-Host -Prompt 'Confirm your Groq/Cerebras/SambaNova/Mistral accounts are zero-card FREE developer tiers (no paid overage)? [y/N]'
+        $confirmAns = Read-Host -Prompt 'Confirm your Groq/SambaNova/Mistral accounts are zero-card FREE developer tiers (no paid overage)? [y/N]'
         if ($confirmAns -match '^(?i)y') {
             $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
             [Environment]::SetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED', 'true', 'User')
