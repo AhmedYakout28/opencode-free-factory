@@ -80,10 +80,10 @@ $providerCatalog = @(
         Label       = 'ModelScope'
         CostClass   = 'zero_billing'
         EnvName     = 'MODELSCOPE_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://www.modelscope.ai/my/myaccesstoken'
+        PrefixHint  = 'ms-'
+        KeyUrl      = 'https://modelscope.cn/my/myaccesstoken'
         SampleModel = 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct'
-        Hint        = 'Sign in -> Access Token -> New SDK Token (or modelscope.cn/my/myaccesstoken).'
+        Hint        = 'Use modelscope.cn (not .ai) + link Alibaba Cloud account -> copy ms-... SDK Token (press Enter to skip if not linked).'
     },
     [pscustomobject]@{
         Order       = 6
