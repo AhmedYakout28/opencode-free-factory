@@ -2,7 +2,7 @@
     "schema_version":  1,
     "catalog_snapshot":  {
                              "cli_version":  "2.4.5",
-                             "captured_at_utc":  "2026-12-05T13:58:27Z",
+                             "captured_at_utc":  "2026-12-05T14:08:41Z",
                              "model_count":  1081,
                              "sha256":  "df8aef81309fd770e67041a082fceebfb9c428dda3c1ef125181c6fa3f0a28bf"
                          },
@@ -50,7 +50,13 @@
                                    "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "nvidia/minimaxai/minimax-m3.1-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
-                                   "nvidia/thinkingmachines/inkling-2-small":  "Failed live probe during sync-providers (exit=124, timedOut=True)"
+                                   "nvidia/thinkingmachines/inkling-2-small":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "aihubmix/nemotron-3-nano-omni-30b-a3b-reasoning-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/ling-3.0-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/gemma-4-26b-a4b-it-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/nemotron-3.5-lightning-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "aihubmix/coding-glm-5.1-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "kilo/scaledown/toolcall":  "Failed live probe during sync-providers (exit=1, timedOut=False)"
                                },
     "presets":  {
                     "strict-free-no-copilot":  {
@@ -573,6 +579,78 @@
                                                                              "auditor":  79
                                                                          },
                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2100ms)"
-                                                     }
+                                                     },
+                   "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free":  {
+                                                                                   "cost_class":  "zero_billing",
+                                                                                   "tier":  2,
+                                                                                   "family":  "nemotron",
+                                                                                   "efficiency":  "high",
+                                                                                   "role_scores":  {
+                                                                                                       "maestro":  80,
+                                                                                                       "executor":  82,
+                                                                                                       "auditor":  82
+                                                                                                   },
+                                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1699ms)"
+                                                                               },
+                   "kilo/liquid/lfm-3-1.7b:free":  {
+                                                       "cost_class":  "zero_billing",
+                                                       "tier":  2,
+                                                       "family":  "other",
+                                                       "efficiency":  "high",
+                                                       "role_scores":  {
+                                                                           "maestro":  82,
+                                                                           "executor":  78,
+                                                                           "auditor":  79
+                                                                       },
+                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1306ms)"
+                                                   },
+                   "kilo/stealth/glyph-cluster":  {
+                                                      "cost_class":  "zero_billing",
+                                                      "tier":  2,
+                                                      "family":  "other",
+                                                      "efficiency":  "medium",
+                                                      "role_scores":  {
+                                                                          "maestro":  82,
+                                                                          "executor":  78,
+                                                                          "auditor":  79
+                                                                      },
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3020ms)"
+                                                  },
+                   "kilo/openrouter/free":  {
+                                                "cost_class":  "zero_billing",
+                                                "tier":  2,
+                                                "family":  "other",
+                                                "efficiency":  "medium",
+                                                "role_scores":  {
+                                                                    "maestro":  79,
+                                                                    "executor":  76,
+                                                                    "auditor":  79
+                                                                },
+                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1294ms)"
+                                            },
+                   "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b":  {
+                                                                        "cost_class":  "zero_billing",
+                                                                        "tier":  2,
+                                                                        "family":  "nemotron",
+                                                                        "efficiency":  "high",
+                                                                        "role_scores":  {
+                                                                                            "maestro":  76,
+                                                                                            "executor":  83,
+                                                                                            "auditor":  75
+                                                                                        },
+                                                                        "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1226ms)"
+                                                                    },
+                   "nvidia/nvidia/nemotron-3.5-bolt-e4b":  {
+                                                               "cost_class":  "zero_billing",
+                                                               "tier":  2,
+                                                               "family":  "other",
+                                                               "efficiency":  "medium",
+                                                               "role_scores":  {
+                                                                                   "maestro":  79,
+                                                                                   "executor":  76,
+                                                                                   "auditor":  79
+                                                                               },
+                                                               "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (880ms)"
+                                                           }
                }
 }
