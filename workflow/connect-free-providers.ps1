@@ -1,0 +1,696 @@
+<#
+.SYNOPSIS
+    Interactive batch wizard to connect all 14 recommended zero-card free OpenCode providers,
+    validate and import API keys safely without exposing secrets, probe models, and deploy live.
+#>
+
+param(
+    [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
+    [string[]]$Providers,
+    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways')]
+    [string]$Group = 'All',
+    [switch]$ReconnectExisting,
+    [switch]$StatusOnly,
+    [switch]$AuditSkills,
+    [switch]$NoBrowser,
+    [switch]$NoSync,
+    [switch]$SkipKeyVerify,
+    [string]$CliPath,
+    [string[]]$ExtraCliArgs = @(),
+    [hashtable]$NonInteractiveKeys,
+    [switch]$WhatIf
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+[void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
+
+if (-not $CliPath -and (-not ($AuditSkills -and -not $StatusOnly))) {
+    $CliPath = Resolve-OpenCodeCli
+}
+
+$providerCatalog = @(
+    [pscustomobject]@{
+        Order       = 1
+        Id          = 'nvidia'
+        Label       = 'Nvidia'
+        CostClass   = 'zero_billing'
+        EnvName     = 'NVIDIA_API_KEY'
+        PrefixHint  = 'nvapi-'
+        KeyUrl      = 'https://build.nvidia.com/settings/api-keys'
+        SampleModel = 'nvidia/minimaxai/minimax-m3.1-flash'
+        Hint        = 'Sign in -> click Generate API Key -> copy nvapi-... key (~40 RPM, 31 $0/0 models).'
+    },
+    [pscustomobject]@{
+        Order       = 2
+        Id          = 'openrouter'
+        Label       = 'OpenRouter'
+        CostClass   = 'zero_billing'
+        EnvName     = 'OPENROUTER_API_KEY'
+        PrefixHint  = 'sk-or-v1-'
+        KeyUrl      = 'https://openrouter.ai/settings/keys'
+        SampleModel = 'openrouter/nvidia/nemotron-3.5-super-vl:free'
+        Hint        = 'Sign in -> Keys -> Create Key (only :free models used, 50 req/day without $10 credit).'
+    },
+    [pscustomobject]@{
+        Order       = 3
+        Id          = 'kilo'
+        Label       = 'Kilo Gateway'
+        CostClass   = 'zero_billing'
+        EnvName     = 'KILO_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://app.kilo.ai/'
+        SampleModel = 'kilo/kilo-auto/free'
+        Hint        = 'Sign in -> Profile (personal account) -> scroll to bottom -> copy API Key.'
+    },
+    [pscustomobject]@{
+        Order       = 4
+        Id          = 'aihubmix'
+        Label       = 'AIHubMix'
+        CostClass   = 'zero_billing'
+        EnvName     = 'AIHUBMIX_API_KEY'
+        PrefixHint  = 'sk-'
+        KeyUrl      = 'https://aihubmix.com/'
+        SampleModel = 'aihubmix/qwen3.8-max-free'
+        Hint        = 'Log in -> Console / Dashboard -> API Keys -> Create New Secret Key (15 *-free models).'
+    },
+    [pscustomobject]@{
+        Order       = 5
+        Id          = 'modelscope'
+        Label       = 'ModelScope'
+        CostClass   = 'zero_billing'
+        EnvName     = 'MODELSCOPE_API_KEY'
+        PrefixHint  = 'ms-'
+        KeyUrl      = 'https://modelscope.cn/my/myaccesstoken'
+        SampleModel = 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct'
+        Hint        = 'Use modelscope.cn (not .ai) + link Alibaba Cloud account -> copy ms-... SDK Token (press Enter to skip if not linked).'
+    },
+    [pscustomobject]@{
+        Order       = 6
+        Id          = 'zai'
+        Label       = 'Z.AI'
+        CostClass   = 'zero_billing'
+        EnvName     = 'ZHIPU_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://z.ai/manage-apikey/apikey-list'
+        SampleModel = 'zai/glm-4.7-flash'
+        Hint        = 'Sign in -> Create API Key (free GLM Flash models).'
+    },
+    [pscustomobject]@{
+        Order       = 7
+        Id          = 'cohere'
+        Label       = 'Cohere'
+        CostClass   = 'zero_billing'
+        EnvName     = 'COHERE_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://dashboard.cohere.com/api-keys'
+        SampleModel = 'cohere/command-a-plus-05-2026'
+        Hint        = 'Sign in -> API Keys -> copy free Trial key (no credit card).'
+    },
+    [pscustomobject]@{
+        Order       = 8
+        Id          = 'groq'
+        Label       = 'Groq'
+        CostClass   = 'dev_free_tier_only'
+        EnvName     = 'GROQ_API_KEY'
+        PrefixHint  = 'gsk_'
+        KeyUrl      = 'https://console.groq.com/keys'
+        SampleModel = 'groq/openai/gpt-oss-120b'
+        Hint        = 'Sign in (Free Developer tier, no card) -> API Keys -> Create API Key.'
+    },
+    [pscustomobject]@{
+        Order       = 9
+        Id          = 'sambanova'
+        Label       = 'SambaNova'
+        CostClass   = 'dev_free_tier_only'
+        EnvName     = 'SAMBANOVA_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://cloud.sambanova.ai/apis'
+        SampleModel = 'sambanova/GLM-5.3'
+        Hint        = 'Sign in (Free Developer tier, no card) -> APIs -> Create API Key.'
+    },
+    [pscustomobject]@{
+        Order       = 10
+        Id          = 'mistral'
+        Label       = 'Mistral'
+        CostClass   = 'dev_free_tier_only'
+        EnvName     = 'MISTRAL_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://console.mistral.ai/api-keys'
+        SampleModel = 'mistral/ministral-14b-latest'
+        Hint        = 'Sign in (Free Experiment tier, no card) -> API Keys -> Create new key.'
+    },
+    [pscustomobject]@{
+        Order       = 11
+        Id          = 'inferx'
+        Label       = 'InferX'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'INFERX_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://model.inferx.net/catalog/endpoints'
+        SampleModel = 'inferx/Qwen3-Coder-Next-FP8-no-thinking'
+        Hint        = 'Sign up on inferx.net -> Dashboard -> API Keys (11 $0/0 tool-call models).'
+    },
+    [pscustomobject]@{
+        Order       = 12
+        Id          = 'tokenharbor'
+        Label       = 'Token Harbor'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'TOKENHARBOR_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://tokenharbor.ai/'
+        SampleModel = 'tokenharbor/deepseek-v4.1-flash:free'
+        Hint        = 'Sign up -> Dashboard -> API Keys (deepseek-v4.1-flash:free, mimo-v2.6-flash:free).'
+    },
+    [pscustomobject]@{
+        Order       = 13
+        Id          = 'orcarouter'
+        Label       = 'OrcaRouter'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'ORCAROUTER_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://www.orcarouter.ai/'
+        SampleModel = 'orcarouter/free'
+        Hint        = 'Sign up (no card, Hacker free tier) -> Dashboard -> API Keys.'
+    },
+    [pscustomobject]@{
+        Order       = 14
+        Id          = 'unorouter'
+        Label       = 'UnoRouter'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'UNOROUTER_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://unorouter.com/'
+        SampleModel = 'unorouter/nemotron-3-ultra-550b-a55b:free'
+        Hint        = 'Sign up -> Dashboard -> API Keys (free rotating models).'
+    }
+)
+
+function Get-ExportedCredentialsSafe {
+    param(
+        [string]$Cli,
+        [string[]]$ExtraArgs = @()
+    )
+    $prevErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = (& $Cli auth export @ExtraArgs 2>$null) -join "`n"
+    } finally {
+        $ErrorActionPreference = $prevErr
+    }
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return @{}
+    }
+    $parsed = $null
+    try {
+        $parsed = ConvertFrom-Json -InputObject $raw
+    } catch {
+        return @{}
+    }
+    $map = @{}
+    foreach ($item in @($parsed)) {
+        if (-not $item -or -not $item.integrationID) { continue }
+        $pid0 = [string]$item.integrationID
+        if (-not $map.ContainsKey($pid0)) {
+            $map[$pid0] = [System.Collections.Generic.List[object]]::new()
+        }
+        $vType = if ($item.value -and $item.value.type) { [string]$item.value.type } else { 'unknown' }
+        $map[$pid0].Add([pscustomobject]@{
+            Id     = [string]$item.id
+            Label  = [string]$item.label
+            Active = [bool]$item.active
+            Type   = $vType
+        })
+    }
+    return $map
+}
+
+function Convert-SecureStringToPlainText {
+    param(
+        [Parameter(Mandatory = $true)][System.Security.SecureString]$SecureValue
+    )
+    $bstr = [IntPtr]::Zero
+    try {
+        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureValue)
+        return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    } finally {
+        if ($bstr -ne [IntPtr]::Zero) {
+            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+    }
+}
+
+function Format-CleanedApiKey {
+    param(
+        [AllowEmptyString()][string]$RawInput,
+        [string]$EnvName
+    )
+    if ($null -eq $RawInput) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'Empty input.'; CleanKey = ''; MaskedPreview = '' }
+    }
+    $k = $RawInput.Trim()
+    $k = $k.Trim('"', "'")
+    if ($k -match '^(?i)export\s+(.+)$') {
+        $k = $matches[1].Trim()
+    }
+    if ($EnvName -and $k.StartsWith("$EnvName=", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $k = $k.Substring($EnvName.Length + 1).Trim().Trim('"', "'")
+    }
+    if ($k -match '^(?i)bearer\s+(.+)$') {
+        $k = $matches[1].Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($k)) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'API key is empty.'; CleanKey = ''; MaskedPreview = '' }
+    }
+    if ($k -match '^(?i)https?://') {
+        return [pscustomobject]@{ Valid = $false; Reason = 'Input looks like a URL, not an API key.'; CleanKey = ''; MaskedPreview = '' }
+    }
+    if ($k -match '\s') {
+        return [pscustomobject]@{ Valid = $false; Reason = 'API key contains whitespace or line breaks.'; CleanKey = ''; MaskedPreview = '' }
+    }
+    if ($k -match '[^\x21-\x7E]') {
+        return [pscustomobject]@{ Valid = $false; Reason = 'API key contains non-ASCII or control characters.'; CleanKey = ''; MaskedPreview = '' }
+    }
+    if ($k.Length -lt 10) {
+        return [pscustomobject]@{ Valid = $false; Reason = "API key looks too short ($($k.Length) chars)."; CleanKey = ''; MaskedPreview = '' }
+    }
+
+    $head = $k.Substring(0, [Math]::Min(4, $k.Length))
+    $tail = if ($k.Length -ge 6) { $k.Substring($k.Length - 2) } else { '' }
+    $masked = "${head}****${tail} [len=$($k.Length)]"
+    return [pscustomobject]@{
+        Valid         = $true
+        Reason        = 'OK'
+        CleanKey      = $k
+        MaskedPreview = $masked
+    }
+}
+
+function Remove-ProviderCredentials {
+    param(
+        [string]$Cli,
+        [string]$ProviderId,
+        [array]$ExistingCreds,
+        [string[]]$ExtraArgs = @()
+    )
+    foreach ($cred in @($ExistingCreds)) {
+        if (-not $cred.Id) { continue }
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $logoutOut = (& $Cli auth logout $ProviderId $cred.Id @ExtraArgs 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErr
+        }
+        if ($code -ne 0) {
+            throw "Failed to remove existing credential '$($cred.Id)' for '$ProviderId': $($logoutOut.Trim())"
+        }
+    }
+}
+
+function Import-ProviderApiKey {
+    param(
+        [string]$Cli,
+        [string]$ProviderId,
+        [string]$Label,
+        [string]$CleanKey,
+        [string[]]$ExtraArgs = @()
+    )
+    $credId = 'cred_' + ([guid]::NewGuid().ToString('N').Substring(0, 24))
+    $credObj = [pscustomobject]@{
+        id            = $credId
+        integrationID = $ProviderId
+        label         = $Label
+        active        = $true
+        value         = [pscustomobject]@{
+            type = 'key'
+            key  = $CleanKey
+        }
+    }
+    # Force JSON array wrapper explicitly because PS 5.1 unwraps single-item arrays in ConvertTo-Json
+    $jsonPayload = '[' + ($credObj | ConvertTo-Json -Depth 5 -Compress) + ']'
+    $prevOutEnc = $OutputEncoding
+    $prevErr = $ErrorActionPreference
+    $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $ErrorActionPreference = 'Continue'
+    try {
+        $impOut = ($jsonPayload | & $Cli auth import @ExtraArgs 2>&1 | Out-String)
+        $code = $LASTEXITCODE
+    } finally {
+        $OutputEncoding = $prevOutEnc
+        $ErrorActionPreference = $prevErr
+    }
+    if ($code -ne 0) {
+        throw "auth import failed for '$ProviderId' (exit=$code): $($impOut.Trim())"
+    }
+    return $credId
+}
+
+function Test-StoredProviderKey {
+    param(
+        [string]$Cli,
+        [string]$SampleModel,
+        [string[]]$ExtraArgs = @()
+    )
+    $argsList = @('run', '--auto', '--archived', '--format', 'json', '-m', $SampleModel, 'Reply with the single word PONG and nothing else.')
+    if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
+        $argsList += $ExtraArgs
+    }
+    try {
+        $probe = Invoke-OpenCodeCaptured -CliPath $Cli -Arguments $argsList -WorkingDirectory $ConfigRoot -TimeoutSeconds 18
+    } catch {
+        return [pscustomobject]@{
+            AuthFailed = $false
+            ProbeOk    = $false
+            Detail     = "Stored (probe skipped after local IO warning: $($_.Exception.Message))"
+        }
+    }
+    $combined = "$($probe.StdOut)`n$($probe.StdErr)"
+    if ($combined -match '(?i)(401|unauthorized|invalid[_\s-]*api[_\s-]*key|authentication\s*failed|invalid\s*token)') {
+        return [pscustomobject]@{ AuthFailed = $true; ProbeOk = $false; Detail = 'Provider returned an authentication error.' }
+    }
+    $ok = (-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.StdOut -match 'PONG')
+    return [pscustomobject]@{
+        AuthFailed = $false
+        ProbeOk    = $ok
+        Detail     = if ($ok) { "Live PONG verified ($($probe.ElapsedMs)ms)" } else { "Stored (probe deferred: exit=$($probe.ExitCode), timedOut=$($probe.TimedOut))" }
+    }
+}
+
+function Invoke-SkillsAndPluginsAudit {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir
+    )
+    Write-Host ''
+    Write-Host '=== SKILLS, PLUGINS & EFFICIENCY AUDIT ===' -ForegroundColor Cyan
+
+    $ocPath = Join-Path $RootDir 'opencode.json'
+    if (Test-Path $ocPath) {
+        try {
+            $ocCfg = Read-JsonFile -Path $ocPath
+            $pkgs = @(Get-ConfiguredPluginPackages -OpencodeCfg $ocCfg)
+            Write-Host ("  Active Plugins ({0}): {1}" -f $pkgs.Count, ($pkgs -join ', ')) -ForegroundColor Green
+        } catch {
+            Write-Host ("  [WARN] Could not inspect opencode.json plugins: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
+    $homeDir = Get-OpenCodeHomeDir
+    $skillRoots = @(
+        [pscustomobject]@{ Label = 'Repo Bundled'; Path = (Join-Path $RootDir 'skills') },
+        [pscustomobject]@{ Label = 'OpenCode Live'; Path = (Join-Path $homeDir '.config\opencode\skills') },
+        [pscustomobject]@{ Label = 'Host .agents'; Path = (Join-Path $homeDir '.agents\skills') },
+        [pscustomobject]@{ Label = 'Host .claude'; Path = (Join-Path $homeDir '.claude\skills') }
+    )
+    foreach ($sr in $skillRoots) {
+        if (Test-Path $sr.Path) {
+            $names = @(Get-ChildItem -Path $sr.Path -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'SKILL.md') } | Select-Object -ExpandProperty Name | Sort-Object)
+            Write-Host ("  {0,-14} ({1,2} skills): {2}" -f $sr.Label, $names.Count, ($names -join ', ')) -ForegroundColor Gray
+        } else {
+            Write-Host ("  {0,-14} ( 0 skills): <not created>" -f $sr.Label) -ForegroundColor DarkGray
+        }
+    }
+
+    $tierS = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media')
+    $repoSkillsDir = Join-Path $RootDir 'skills'
+    $missingTierS = @($tierS | Where-Object { -not (Test-Path (Join-Path $repoSkillsDir "$_\SKILL.md")) })
+    if ($missingTierS.Count -eq 0) {
+        Write-Host ("  [PASS] Tier-S bundled efficiency skills ready: {0}" -f ($tierS -join ', ')) -ForegroundColor Green
+    } else {
+        Write-Host ("  [WARN] Missing Tier-S bundled skills: {0}" -f ($missingTierS -join ', ')) -ForegroundColor Yellow
+    }
+
+    Write-Host '  Top GitHub Additions (see workflow\SKILLS-AND-PLUGINS-GUIDE.md):' -ForegroundColor Cyan
+    Write-Host '    - JuliusBrussee/caveman (~65% output token savings on verbose models)'
+    Write-Host '    - rtk-ai/rtk (60-90% terminal output token compression)'
+    Write-Host '    - obra/superpowers (selective TDD & brainstorming skills)'
+    Write-Host '  Guides: workflow\MODEL-BENCHMARKS-GUIDE.md | workflow\SKILLS-AND-PLUGINS-GUIDE.md' -ForegroundColor Gray
+}
+
+if ($AuditSkills -and -not $StatusOnly) {
+    Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
+    exit 0
+}
+
+$credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
+
+if ($StatusOnly) {
+    Write-Host '=== OPENCODE FREE PROVIDERS CONNECTION STATUS ===' -ForegroundColor Cyan
+    Write-Host ("  00. {0,-12} | {1,-16} | {2,-18} | Built-in 56 `$0/0 models (no key required)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
+    foreach ($p in $providerCatalog) {
+        $isConn = $credsByProvider.ContainsKey($p.Id)
+        $statusText = if ($isConn) { 'CONNECTED' } else { 'NOT CONNECTED' }
+        $color = if ($isConn) { 'Green' } else { 'Yellow' }
+        Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-18} | {4}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl) -ForegroundColor $color
+    }
+    Write-Host ''
+    Write-Host '  Note: foxswat/opencode-qwen-auth v0.3.4 targets OpenCode v1 SDK (@opencode-ai/plugin ^1.0.150); not compatible with v2.4.5 plugins[].' -ForegroundColor Gray
+    if ($AuditSkills) {
+        Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
+    }
+    exit 0
+}
+
+$selected = @($providerCatalog | Where-Object {
+    if ($Group -eq 'StrictZeroOnly' -and $_.CostClass -ne 'zero_billing') { return $false }
+    if ($Group -eq 'DevTiersOnly' -and $_.CostClass -ne 'dev_free_tier_only') { return $false }
+    if ($Group -eq 'ExtraGateways' -and $_.Tag -ne 'ExtraGateway') { return $false }
+    if ($Providers -and $Providers.Count -gt 0) { return ($Providers -contains $_.Id) }
+    return $true
+})
+
+if ($selected.Count -eq 0) {
+    Write-Host '[WARN] No matching providers selected.' -ForegroundColor Yellow
+    exit 0
+}
+
+Write-Host '======================================================================' -ForegroundColor Cyan
+Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (14 FREE PROVIDERS)     ' -ForegroundColor Cyan
+Write-Host '======================================================================' -ForegroundColor Cyan
+Write-Host "CLI: $CliPath"
+Write-Host "Target Group: $Group ($($selected.Count) providers)"
+if (-not $NonInteractiveKeys) {
+    Write-Host 'Tips: Keys are masked on input. Type "c" + Enter to paste from Clipboard, Enter to skip, or "q" to finish.' -ForegroundColor Gray
+}
+Write-Host ''
+
+$storedNow = [System.Collections.Generic.List[string]]::new()
+$skippedNow = [System.Collections.Generic.List[string]]::new()
+$quitEarly = $false
+
+foreach ($prov in $selected) {
+    if ($quitEarly) { break }
+
+    $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
+    if ($alreadyConn -and -not $ReconnectExisting) {
+        Write-Host ("[SKIP] {0}/14 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
+        $skippedNow.Add($prov.Id)
+        continue
+    }
+
+    if ($NonInteractiveKeys) {
+        if (-not $NonInteractiveKeys.ContainsKey($prov.Id)) {
+            $skippedNow.Add($prov.Id)
+            continue
+        }
+        $rawKey = [string]$NonInteractiveKeys[$prov.Id]
+        $cleaned = Format-CleanedApiKey -RawInput $rawKey -EnvName $prov.EnvName
+        if (-not $cleaned.Valid) {
+            throw "Invalid key supplied for '$($prov.Id)': $($cleaned.Reason)"
+        }
+        if ($WhatIf) {
+            Write-Host "[WHATIF] Would import credential for '$($prov.Id)' ($($cleaned.MaskedPreview))." -ForegroundColor Cyan
+            continue
+        }
+        if ($alreadyConn) {
+            Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds $credsByProvider[$prov.Id] -ExtraArgs $ExtraCliArgs
+        }
+        $newCredId = Import-ProviderApiKey -Cli $CliPath -ProviderId $prov.Id -Label $prov.Label -CleanKey $cleaned.CleanKey -ExtraArgs $ExtraCliArgs
+        if (-not $SkipKeyVerify) {
+            $ver = Test-StoredProviderKey -Cli $CliPath -SampleModel $prov.SampleModel -ExtraArgs $ExtraCliArgs
+            if ($ver.AuthFailed) {
+                Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds @([pscustomobject]@{ Id = $newCredId }) -ExtraArgs $ExtraCliArgs
+                throw "Provider '$($prov.Id)' rejected the supplied API key (authentication error)."
+            }
+        }
+        Write-Host "[PASS] Stored $($prov.Id): $($cleaned.MaskedPreview)" -ForegroundColor Green
+        $storedNow.Add($prov.Id)
+        $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
+        continue
+    }
+
+    Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
+    Write-Host ("[{0}/14] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host "  Key URL : $($prov.KeyUrl)"
+    Write-Host "  Steps   : $($prov.Hint)"
+    if ($prov.CostClass -eq 'dev_free_tier_only') {
+        Write-Host '  Notice  : Ensure you use a zero-card Free Developer account (no paid overage enabled).' -ForegroundColor Yellow
+    }
+
+    if ($WhatIf) {
+        Write-Host "[WHATIF] Would open browser URL and prompt for $($prov.EnvName)." -ForegroundColor Cyan
+        continue
+    }
+
+    if (-not $NoBrowser) {
+        try {
+            Start-Process $prov.KeyUrl | Out-Null
+            Write-Host '  [INFO] Opened key page in your default browser.' -ForegroundColor Gray
+        } catch {
+            Write-Host "  [WARN] Could not auto-open browser; open URL manually: $($prov.KeyUrl)" -ForegroundColor Yellow
+        }
+    }
+
+    while ($true) {
+        $sec = Read-Host -Prompt "  Paste $($prov.EnvName) (masked), 'c' for Clipboard, Enter to skip, 'q' to finish" -AsSecureString
+        $plain = Convert-SecureStringToPlainText -SecureValue $sec
+        $trimmedCmd = $plain.Trim()
+
+        if ([string]::IsNullOrWhiteSpace($trimmedCmd)) {
+            Write-Host "  [SKIP] Skipped $($prov.Id)." -ForegroundColor Gray
+            $skippedNow.Add($prov.Id)
+            break
+        }
+        if ($trimmedCmd -ieq 'q') {
+            $quitEarly = $true
+            Write-Host '  [INFO] Stopping wizard loop and proceeding to sync/deploy.' -ForegroundColor Cyan
+            break
+        }
+
+        $candidateInput = $plain
+        if ($trimmedCmd -ieq 'c') {
+            try {
+                $candidateInput = Get-Clipboard -Raw
+            } catch {
+                Write-Host '  [WARN] Clipboard is empty or not text. Copy the key first or paste directly.' -ForegroundColor Yellow
+                continue
+            }
+        }
+
+        $cleaned = Format-CleanedApiKey -RawInput $candidateInput -EnvName $prov.EnvName
+        if (-not $cleaned.Valid) {
+            Write-Host "  [WARN] $($cleaned.Reason) Try again (or press Enter to skip)." -ForegroundColor Yellow
+            continue
+        }
+
+        if ($prov.PrefixHint -and -not $cleaned.CleanKey.StartsWith($prov.PrefixHint, [System.StringComparison]::Ordinal)) {
+            $ans = Read-Host -Prompt "  [WARN] Key does not start with expected prefix '$($prov.PrefixHint)'. Save anyway? [y/N]"
+            if ($ans -notmatch '^(?i)y') {
+                Write-Host '  [INFO] Retry pasting the key or press Enter to skip.' -ForegroundColor Gray
+                continue
+            }
+        }
+
+        if ($alreadyConn) {
+            Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds $credsByProvider[$prov.Id] -ExtraArgs $ExtraCliArgs
+        }
+        $newCredId = Import-ProviderApiKey -Cli $CliPath -ProviderId $prov.Id -Label $prov.Label -CleanKey $cleaned.CleanKey -ExtraArgs $ExtraCliArgs
+
+        if (-not $SkipKeyVerify) {
+            Write-Host "  [INFO] Verifying key against $($prov.SampleModel)..." -ForegroundColor Gray
+            $ver = Test-StoredProviderKey -Cli $CliPath -SampleModel $prov.SampleModel -ExtraArgs $ExtraCliArgs
+            if ($ver.AuthFailed) {
+                Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds @([pscustomobject]@{ Id = $newCredId }) -ExtraArgs $ExtraCliArgs
+                Write-Host "  [WARN] $($prov.Id) rejected this API key (401/Unauthorized). Credential removed so you can re-paste." -ForegroundColor Yellow
+                $alreadyConn = $false
+                continue
+            }
+            Write-Host "  [PASS] Stored $($prov.Id): $($cleaned.MaskedPreview) | $($ver.Detail)" -ForegroundColor Green
+        } else {
+            Write-Host "  [PASS] Stored $($prov.Id): $($cleaned.MaskedPreview)" -ForegroundColor Green
+        }
+
+        $storedNow.Add($prov.Id)
+        if ($AuditSkills -and -not $StatusOnly) {
+    Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
+    exit 0
+}
+
+$credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
+        break
+    }
+}
+
+Write-Host ''
+Write-Host ("=== SUMMARY: stored=$($storedNow.Count) skipped=$($skippedNow.Count) ===") -ForegroundColor Cyan
+
+if ($WhatIf) {
+    Write-Host '[WHATIF] Skipping sync-providers and deploy.' -ForegroundColor Cyan
+    exit 0
+}
+
+if (-not $NoSync) {
+    $devProviderIds = @('groq', 'sambanova', 'mistral')
+    $hasDevConnected = $false
+    foreach ($dp in $devProviderIds) {
+        if ($credsByProvider.ContainsKey($dp)) {
+            $hasDevConnected = $true
+            break
+        }
+    }
+
+    $devConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -eq 'true')
+    if ($hasDevConnected -and -not $devConfirmed -and -not $NonInteractiveKeys) {
+        Write-Host ''
+        $confirmAns = Read-Host -Prompt 'Confirm your Groq/SambaNova/Mistral accounts are zero-card FREE developer tiers (no paid overage)? [y/N]'
+        if ($confirmAns -match '^(?i)y') {
+            $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
+            [Environment]::SetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED', 'true', 'User')
+            $devConfirmed = $true
+            Write-Host '[PASS] Saved OPENCODE_DEV_FREE_TIERS_CONFIRMED=true in User environment.' -ForegroundColor Green
+        } else {
+            Write-Host '[INFO] Keeping dev-tier providers disabled (strict $0/0 routes only).' -ForegroundColor Gray
+        }
+    }
+
+    Write-Host ''
+    Write-Host '=== AUTO-SYNCING NEW MODELS & REBUILDING FALLBACK CHAINS ===' -ForegroundColor Cyan
+    $syncScript = Join-Path $ConfigRoot 'workflow\sync-providers.ps1'
+    if ($hasDevConnected -and $devConfirmed) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive -IncludeDevFreeTiers
+    } else {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[FAIL] sync-providers.ps1 failed.' -ForegroundColor Red
+        exit 1
+    }
+
+    if ($hasDevConnected -and $devConfirmed) {
+        $alAfter = Read-JsonFile -Path (Join-Path $ConfigRoot 'workflow\allowlist.json')
+        $hasDevModelAdmitted = $false
+        foreach ($mp in $alAfter.models.PSObject.Properties) {
+            if ($mp.Value.cost_class -eq 'dev_free_tier_only') {
+                $hasDevModelAdmitted = $true
+                break
+            }
+        }
+        $fbNow = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
+        if ($hasDevModelAdmitted -and $fbNow.active_preset -eq 'strict-free-no-copilot') {
+            $swScript = Join-Path $ConfigRoot 'workflow\switch-models.ps1'
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $swScript -ConfigRoot $ConfigRoot -Preset 'free-plus-dev-tiers'
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host '[FAIL] switch-models.ps1 -Preset free-plus-dev-tiers failed.' -ForegroundColor Red
+                exit 1
+            }
+        }
+    }
+
+    Write-Host ''
+    Write-Host '=== DEPLOYING UPDATED CONFIG TO LIVE OPENCODE ===' -ForegroundColor Cyan
+    $deployScript = Join-Path $ConfigRoot 'workflow\deploy.ps1'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript -SourceRoot $ConfigRoot -ReloadService
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[FAIL] deploy.ps1 failed.' -ForegroundColor Red
+        exit 1
+    }
+
+    Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
+}
+
+exit 0

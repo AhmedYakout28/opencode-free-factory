@@ -8,3 +8,4 @@ service.json
 .env.*
 !.env.example
 .opencode/work/
+.opencode/opencode-fallback.json*
