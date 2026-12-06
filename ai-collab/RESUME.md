@@ -1,33 +1,25 @@
 # Resume Checkpoint — Model-Agnostic GitHub Handoff
 
-> **For Any Incoming Model (Claude Sonnet, Gemini Carbon/Neon/Flash, ChatGPT, or Codex):**
-> Read files in this exact order before taking action:
-> 1. `ai-collab/RESUME.md` (this file)
-> 2. `ai-collab/STATE.md`
-> 3. `ai-collab/rounds/004/codex-review-brief.md` (Round 004 Seera Coffee forensic telemetry & `v2.3` co-design brief)
->
-> **Do not** re-run or re-plan completed `v2.2` steps on `main`, and **do not** implement `v2.3` runtime changes on `ai/round-004` until Codex Gate-1 feedback is reviewed.
+Any new agent session (Claude, GPT/Codex, Gemini, OpenCode) taking over this repository MUST read files in this exact order before making changes:
 
----
+1. [`ai-collab/PROTOCOL.md`](./PROTOCOL.md)
+2. [`ai-collab/ROLES.md`](./ROLES.md)
+3. [`ai-collab/STATE.md`](./STATE.md)
+4. [`ai-collab/rounds/004/codex-review.md`](./rounds/004/codex-review.md)
+5. [`ai-collab/rounds/004/codex-review-brief.md`](./rounds/004/codex-review-brief.md)
+6. [`ai-collab/rounds/004/decision.md`](./rounds/004/decision.md)
 
-## 1. Active Workspace & Git Coordinates
+## Quick Facts
 
 - **Active Repository**: `https://github.com/AhmedYakout28/opencode-free-factory` (Public, MIT)
 - **Local Repo Path**: `<workspace-root>/opencode-free-factory`
-- **Active Branch**: `ai/round-004` (base: `main` @ `a7e03ef`)
+- **Active Branch**: `ai/round-004` / PR `#2` (base: `main` @ `a7e03ef`)
 - **Live OpenCode Config Target**: `<user-home>/.config/opencode`
+- **Core Regression Gate**: `.\workflow\health-check.ps1` (must show `FAIL=0 WARN=0` across `23` check groups)
+- **Rules**: Never push directly to `main`, never merge PR `#2`, never fabricate telemetry (`UNVERIFIED` when absent), and keep Gate 2 runtime edits locked until Codex signs off on `v2.3` Gate 1 (`ai/round-004`).
 
----
+## Current Checkpoint
 
-## 2. Where We Are Right Now (`v2.2` Shipped -> `v2.3` Co-Design Gate 1)
-
-- **Shipped on `main` (`a7e03ef`)**:
-  - Lean 3-role cross-family crew (`maestro`, `executor`, `auditor`), `opencode-runtime-fallback@0.3.1`, `opencode-dcp@2.0.6`, `plugins/factory-auto-router.js` (`opencode/auto`, persisted `retryAfterMs` cooldowns, Turn-0 `cooldown_preempt`, fail-closed `NoHealthyRouteError`).
-  - Dynamic Skill Auto-Discovery in `workflow/deploy.ps1` + optional 10-skill community installer (`workflow/install-community-skills.ps1`) + cross-edition Windows PowerShell 5.1 & PowerShell 7 CI (`PASS=13 WARN=0 FAIL=0`, `23/23` regression groups).
-- **Round 004 Brief**: [`ai-collab/rounds/004/codex-review-brief.md`](./rounds/004/codex-review-brief.md) — documents live `seera-coffee` telemetry (`11` sessions, `34.73M` tokens, `$0.0000`, `2` quota errors in `619` msgs, `32` skill loads, `199.2m` runtime breakdown) and proposes 6 `v2.3` levers (`executor` adaptive effort, phase pre-audit contract checks, unified browser QA harness, tighter DCP pruning, `/brainstorm` command, selective community skill routing).
-
----
-
-## 3. Quick Handoff Prompt (Copy-Paste When Switching Models)
-
-> Read `ai-collab/RESUME.md`, `ai-collab/STATE.md`, and `ai-collab/rounds/004/codex-review-brief.md` in `AhmedYakout28/opencode-free-factory` (branch `ai/round-004`). Continue strictly from the Gate-1 Codex review state without redoing shipped `v2.2` work, and reply concisely in Arabic.
+- **Gate 1 Package Updated (Awaiting Final Codex Sign-Off on PR `#2`)**:
+  - Forensic baseline (`ses_db4c9be06ffe35x7xK2xkHNU6i`, `588.8m`, `19` sessions, `2,086` msgs, `134.76M` tokens, `db_cost = $0.0000`, `41` `cooldown_preempt`, `37` `V2 fallback dispatched`), deliverable audit, P0 ping-pong + workspace containment root-causes, and controlled A/B plans are recorded under [`ai-collab/rounds/004/`](./rounds/004/).
+  - Gate 2 runtime PRs (`PR-A` P0 fixes, `PR-B` contract checks + browser/layout QA harness, `PR-C` telemetry + `/brainstorm`) remain **unstarted** per Gate-1 review discipline.
