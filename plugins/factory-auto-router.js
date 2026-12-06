@@ -28,8 +28,11 @@ import {
   isPathInsideRoot,
   isMultiRepoParentDir,
   loadCrossRepoAllowlist,
+  inspectWorkStateRoots,
+  extractSessionContextHint,
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
+  evaluateShellWorkspaceAccess,
 } from "../lib/workspace-guard.js";
 import {
   ExecutorConcurrencyError,
@@ -67,8 +70,11 @@ export {
   isPathInsideRoot,
   isMultiRepoParentDir,
   loadCrossRepoAllowlist,
+  inspectWorkStateRoots,
+  extractSessionContextHint,
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
+  evaluateShellWorkspaceAccess,
   ExecutorConcurrencyError,
   isWriteCapableAgent,
   isTempQaArtifactPath,
@@ -404,16 +410,53 @@ export default {
     }
     const autoSessions = new Map();
     const fallbackSessions = new Map();
+    const sessionBindings = new Map();
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
+
+    const resolveSessionScope = (sessionID, toolName = "", input = {}) => {
+      const launchDir = projectDir || process.cwd();
+      const existing = sessionID ? sessionBindings.get(sessionID) : null;
+      const hint = extractSessionContextHint({ toolName, input, launchDir });
+      let workSlug = (existing && existing.workSlug) || hint.workSlug || null;
+      let sessionRoot = (existing && existing.activeRoot) || hint.deliverableRoot || null;
+
+      if (hint.workSlug && !sessionRoot) {
+        sessionRoot = resolveActiveProjectRoot({
+          launchDir,
+          sessionID,
+          workSlug: hint.workSlug,
+          env: process.env,
+        });
+      }
+
+      if (sessionID && (workSlug || sessionRoot)) {
+        sessionBindings.set(sessionID, { workSlug, activeRoot: sessionRoot });
+      }
+
+      const activeRoot = resolveActiveProjectRoot({
+        launchDir,
+        sessionID,
+        sessionRoot,
+        workSlug,
+        env: process.env,
+      });
+
+      if (sessionID && activeRoot && (!existing || !existing.activeRoot)) {
+        sessionBindings.set(sessionID, { workSlug, activeRoot });
+      }
+
+      return { launchDir, workSlug, activeRoot };
+    };
 
     const finalizeLease = async (lease, sessionKeys, reason) => {
       if (!lease) return;
       if (lease._finalizePromise) return lease._finalizePromise;
       lease._finalizePromise = (async () => {
         const launchDir = projectDir || process.cwd();
-        const deliverableRoot = lease.deliverableRoot || resolveActiveProjectRoot({ launchDir, env: process.env });
+        const scope = resolveSessionScope(lease.childSessionID || lease.sessionID);
+        const deliverableRoot = lease.deliverableRoot || scope.activeRoot;
         const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
         try {
           const summary = await executorGuard.runCleanup({
@@ -1226,6 +1269,7 @@ export default {
                 if (event.type === "session.deleted") {
                   fallbackSessions.delete(sessionID);
                   autoSessions.delete(sessionID);
+                  sessionBindings.delete(sessionID);
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
                 if (st.dispatch || st.awaitingExecution) continue;
@@ -1249,7 +1293,20 @@ export default {
     }
 
     if (ctx.tool && typeof ctx.tool.transform === "function") {
-      const guardedFsTools = new Set(["grep", "glob", "read", "write", "edit"]);
+      const guardedFsTools = new Set([
+        "grep",
+        "glob",
+        "read",
+        "write",
+        "edit",
+        "find_by_name",
+        "grep_search",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+      ]);
+      const guardedShellTools = new Set(["shell", "bash", "execute", "run_command"]);
       registrations.push(
         await ctx.tool.transform((editor) => {
           for (const tool of editor.list()) {
@@ -1260,8 +1317,8 @@ export default {
                 const nativeExecute = t.execute;
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
-                  const launchDir = projectDir || process.cwd();
-                  const activeRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
+                  const sessId = context && context.sessionID ? context.sessionID : undefined;
+                  const { launchDir, activeRoot } = resolveSessionScope(sessId, toolName, input);
                   const workDir = path.join(launchDir, ".opencode", "work");
                   const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
                   let access;
@@ -1277,7 +1334,7 @@ export default {
                     if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
                       appendAutoLog(configRoot, {
                         event: "workspace_containment_blocked",
-                        sessionID: context && context.sessionID ? context.sessionID : undefined,
+                        sessionID: sessId,
                         tool: toolName,
                         targetPath: err.targetPath,
                         activeRoot: err.activeRoot,
@@ -1287,13 +1344,8 @@ export default {
                     throw err;
                   }
                   const res = await nativeExecute(input, context);
-                  if (toolName === "write" && access && access.targetPath) {
-                    executorGuard.trackCreatedArtifact(
-                      context && context.sessionID ? context.sessionID : undefined,
-                      access.targetPath,
-                      activeRoot,
-                      workDir
-                    );
+                  if ((toolName === "write" || toolName === "write_file") && access && access.targetPath) {
+                    executorGuard.trackCreatedArtifact(sessId, access.targetPath, activeRoot, workDir);
                   }
                   return res;
                 };
@@ -1301,18 +1353,44 @@ export default {
               continue;
             }
 
-            if (toolName === "shell") {
+            if (guardedShellTools.has(toolName)) {
               editor.update(tool.id, (t) => {
                 const nativeExecute = t.execute;
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
+                  const sessId = context && context.sessionID ? context.sessionID : undefined;
+                  const { launchDir, activeRoot } = resolveSessionScope(sessId, toolName, input);
+                  const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                  const cmd = String((input && (input.command || input.cmd || input.CommandLine)) || "");
+                  const workdir = (input && (input.workdir || input.cwd || input.Cwd)) || null;
+                  try {
+                    evaluateShellWorkspaceAccess({
+                      command: cmd,
+                      workdir,
+                      launchDir,
+                      activeRoot,
+                      crossRepoAllowlist,
+                    });
+                  } catch (err) {
+                    if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "workspace_containment_blocked",
+                        sessionID: sessId,
+                        tool: toolName,
+                        targetPath: err.targetPath,
+                        activeRoot: err.activeRoot,
+                        reason: err.reason,
+                      });
+                    }
+                    throw err;
+                  }
+
                   const res = await nativeExecute(input, context);
                   // Security: NEVER scrape PIDs from stdout text or trust bare metadata.pid.
                   // Only register processes with cryptographically/OS-verified ownership metadata.
                   const ownedProc = res && res.metadata ? res.metadata.ownedProcess : null;
                   if (ownedProc && typeof ownedProc === "object") {
-                    const sessKey = context && context.sessionID ? context.sessionID : undefined;
-                    executorGuard.registerOwnedProcess(sessKey, ownedProc);
+                    executorGuard.registerOwnedProcess(sessId, ownedProc);
                   }
                   return res;
                 };
@@ -1325,14 +1403,16 @@ export default {
                 const nativeExecute = t.execute;
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
-                  const launchDir = projectDir || process.cwd();
-                  const deliverableRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
+                  const sessId = context && context.sessionID ? context.sessionID : "";
+                  const subScope = resolveSessionScope(sessId, "subagent", input);
+                  const launchDir = subScope.launchDir;
+                  const deliverableRoot = subScope.activeRoot;
                   const workDir = path.join(launchDir, ".opencode", "work");
                   let lease = null;
                   try {
                     lease = executorGuard.acquire({
-                      sessionID: context && context.sessionID ? context.sessionID : "",
-                      parentSessionID: context && context.sessionID ? context.sessionID : "",
+                      sessionID: sessId,
+                      parentSessionID: sessId,
                       agent: input && input.agent ? input.agent : "",
                       description: input && input.description ? input.description : "",
                       lockPath: executorLockPath,
@@ -1343,7 +1423,7 @@ export default {
                     if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {
                       appendAutoLog(configRoot, {
                         event: "executor_concurrency_blocked",
-                        sessionID: context && context.sessionID ? context.sessionID : undefined,
+                        sessionID: sessId || undefined,
                         agent: input && input.agent ? input.agent : "executor",
                         activeSessionID: err.activeSessionID,
                         activeDescription: err.activeDescription,
@@ -1379,6 +1459,12 @@ export default {
                           async progress(update) {
                             if (update && typeof update.sessionID === "string") {
                               childSessionID = update.sessionID;
+                              if (subScope.workSlug || subScope.activeRoot) {
+                                sessionBindings.set(childSessionID, {
+                                  workSlug: subScope.workSlug || null,
+                                  activeRoot: subScope.activeRoot || null,
+                                });
+                              }
                               if (lease) {
                                 executorGuard.bindChildSession(lease.leaseId, childSessionID);
                               }
@@ -1466,6 +1552,7 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
+      sessionBindings.clear();
       cooldownMap.clear();
       availableModels.clear();
       await Promise.all(registrations.map((reg) => reg.dispose()));
