@@ -76,12 +76,12 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
 | Rank | Model ID | Provider | Provenance Class | Role Weight *(Heuristic)* | Notes |
 |---:|---|---|---|---:|---|
 | **Primary** | `opencode/flint-40b-free#high` | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
-| 2 | `inferx/Qwen3-Coder-Next-FP8` | `inferx` | `Published + Heuristic` | **94** | Dedicated coding Qwen MoE (`6237ms` `cost=0`) |
-| 3 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **93** | External Flint coding gateway (`6207ms` `cost=0`) |
-| 4 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **93** | OpenRouter Flint mirror (`cost=0`) |
-| 5 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **92** | Strong coding + tool execution (`2613ms` `cost=0`) |
-| 6 | `kilo/nvidia/nemotron-3.5-super-vl:free` | `kilo` | `Published + Heuristic` | **90** | Structured concise output (`1641ms` `cost=0`) |
-| 7 | `nvidia/mistralai/mistral-large-4-1t-a52b` | `nvidia` | `Published + Heuristic` | **90** | Complex multi-file refactors |
+| 2 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **93** | Sustained **421** messages at `$0.00` during multi-phase stress build (`6207ms`) |
+| 3 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **93** | OpenRouter Flint mirror (`cost=0`) |
+| 4 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **92** | Strong coding + tool execution; sustained **338** messages at `$0.00` (`2613ms`) |
+| 5 | `kilo/nvidia/nemotron-3.5-super-vl:free` | `kilo` | `Published + Heuristic` | **90** | Structured concise output (`1641ms` `cost=0`) |
+| 6 | `nvidia/mistralai/mistral-large-4-1t-a52b` | `nvidia` | `Published + Heuristic` | **90** | Complex multi-file refactors |
+| 7 | `inferx/Qwen3-Coder-Next-FP8` | `inferx` | `Published + Heuristic` | **89** | Verified `read`+`edit` (`5465ms`); hit `tenant quota exceeded` 14x under sustained load -> ranked below Kilo/TokenHarbor |
 | 8 | `cohere/north-mini-code-1.0` | `cohere` | `Live Probe + Heuristic` | **88** | Code-specialized Cohere endpoint (`943ms` `cost=0`) |
 
 ### Stage 3: `auditor` (Plan Critique, Diff Review & Independent Verification)
@@ -107,7 +107,7 @@ OpenCode auto-discovers `plugins/factory-auto-router.js`, adding **`Auto (Free F
 1. **Reads Only Verified Active Models (`allowlist.models`)**:
    - Enforces `active_preset` and all fail-closed billing env gates (`OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED`, `OPENCODE_GOOGLE_FREE_TIER_CONFIRMED`, `OPENCODE_DEV_FREE_TIERS_CONFIRMED`).
    - Never selects from `pending_unverified_candidates`, `excluded_broken_models`, or opaque `is_auto_router` proxies.
-   - Skips any model/provider currently in retry cooldown (tracked from `retry` events).
+   - Reads real server `retryAfterMs` cooldown durations (clamped `3m–12h`) persisted across restarts in `~/.config/opencode/factory-auto-cooldown.state.json`. This bridges upstream `opencode-runtime-fallback@0.3.1`'s `isProviderWideRateLimitError()` limitation (which only recognizes Anthropic TPM errors), classifying `provider.free-limit`, `free-models-per-day`, and `tenant quota exceeded` as provider-wide lockouts and pre-emptively routing subagents and compaction child sessions onto healthy `$0/0` providers.
 2. **Role + Complexity + Thinking Effort (`variant`) Selection**:
    - Maps active OpenCode agent -> role (`plan`/`maestro` -> `maestro`, `build`/`executor` -> `executor`, `auditor` -> `auditor`).
    - Classifies prompt complexity (`simple`, `standard`, `complex`) from length, attached files, and keywords.

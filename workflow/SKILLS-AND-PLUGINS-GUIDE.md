@@ -10,6 +10,7 @@
 |---|---|---|---|
 | **`opencode-runtime-fallback`** | `youngbinkim0/opencode-fallback` (`0.3.1`) | Automatic rate-limit (`429`) and HTTP (`401/402/408/500/502/503/504/529`) failover across `opencode-fallback.jsonc` | `max_fallback_attempts: 10+`, `cooldown_seconds: 180`, provider round-robin |
 | **`opencode-dcp`** *(Dynamic Context Pruning)* | `arafays/opencode-dcp` (`2.0.6`) | Prunes stale tool outputs & bloated turns dynamically so sessions don't choke free context windows | `allowSubAgents: true`, `maxContextLimit: "65%"`, protects `.opencode/work/**` |
+| **`factory-auto-router`** *(auto-discovered)* | Local [`plugins/factory-auto-router.js`](../plugins/factory-auto-router.js) | Exposes `opencode/auto` Smart Role & Effort picker, persists server `retryAfterMs` cooldowns, and pre-empts subagents off rate-limited providers | Auto-loaded from `~/.config/opencode/plugins/` with zero `opencode.json` schema noise |
 
 > **Important Note on Adding Extra OpenCode Plugins**: `workflow/health-check.ps1` enforces an explicit plugin allowlist (`opencode-runtime-fallback`, `opencode-dcp`) to prevent broken/conflicting routers. If you intentionally install an extra OpenCode plugin (such as `foxswat/opencode-qwen-auth` or `obra/superpowers`), add its package name to `$allowedPlugins` in [`health-check.ps1`](./health-check.ps1) — or better yet for skills, **copy just the 2–3 skills you need** into `~/.config/opencode/skills/` with zero plugin bloat!
 
@@ -17,13 +18,14 @@
 
 ## 2. Tier-S Bundled Native OpenCode Skills (Deployed Automatically to `~/.config/opencode/skills/`)
 
-These 3 ultra-lean skills (`< 30` lines each) live in this repo under `skills/` and deploy automatically via `.\workflow\deploy.ps1 -ReloadService`:
+These 4 ultra-lean skills (`< 35` lines each) live in this repo under `skills/` and deploy automatically via `.\workflow\deploy.ps1 -ReloadService`:
 
 | Skill Name | File | Trigger Condition | Measured Benefit on Free Models |
 |---|---|---|---|
 | **`concise-output`** | [SKILL.md](../skills/concise-output/SKILL.md) | Every planning, coding, and review turn | Removes conversational filler & wordiness (critical on GLM/large thinkers) -> saves **40–65% output tokens** |
 | **`systematic-debugging`** | [SKILL.md](../skills/systematic-debugging/SKILL.md) | Any failing test, non-zero exit code, build break, or runtime mismatch | Forces 1 reproduce + 1 root-cause hypothesis + 1-strike escalation -> eliminates 4-turn trial-and-error loops |
 | **`strict-verification`** | [SKILL.md](../skills/strict-verification/SKILL.md) | End of every `executor` phase and every `auditor` verdict | Blocks fake "looks good" / stale test claims -> catches regressions before commits |
+| **`arabic-web-design-media`** | [SKILL.md](../skills/arabic-web-design-media/SKILL.md) | Any Arabic/bilingual web, landing, marketing, or frontend UI task | Enforces paired Arabic typography, WCAG AA contrast, anti-AI-slop restraint, and authentic SVGs/royalty-free visuals instead of generic `placeholder.svg` boxes |
 
 ---
 

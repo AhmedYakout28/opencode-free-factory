@@ -69,7 +69,9 @@ Heuristic routing score formula (NOT a measured SWE-bench or LiveCodeBench score
       +5 maestro/auditor and +2 executor when models.json reasoning == true
       +3 maestro and +2 executor when models.json context >= 256,000
   - Efficiency classification ('high' vs 'medium') penalizes known verbose thinkers so lean
-    high-intelligence models rank above verbose equivalents for quota preservation.
+    high-intelligence models rank above verbose equivalents for quota preservation, and
+    qwen3-coder-next stays capped at executor=89 so tight-quota gateways rank below
+    high-throughput sustained gateways (kilo=93, tokenharbor=92).
   - Candidate sort key in sync-providers adds +10 for reasoning and up to +10 for context (cap 1M).
 #>
 function Get-HeuristicRoleScores {
@@ -87,7 +89,7 @@ function Get-HeuristicRoleScores {
 
     if ($slug -match 'deepseek-v4') { $family = 'deepseek'; $eff = 'high'; $m = 96; $e = 92; $a = 93; $pubBench = 'DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)'; $hasPublished = $true }
     elseif ($slug -match 'kimi-k3') { $family = 'kimi'; $eff = 'high'; $m = 94; $e = 93; $a = 91; $pubBench = 'Kimi-K3 series ~76.8-80.2% SWE-bench Verified range (published card)'; $hasPublished = $true }
-    elseif ($slug -match 'qwen3-coder-next') { $family = 'qwen'; $eff = 'high'; $m = 86; $e = 94; $a = 86; $pubBench = 'Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)'; $hasPublished = $true }
+    elseif ($slug -match 'qwen3-coder-next') { $family = 'qwen'; $eff = 'high'; $m = 86; $e = 89; $a = 86; $pubBench = 'Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)'; $hasPublished = $true }
     elseif ($slug -match 'qwen3-coder') { $family = 'qwen'; $eff = 'high'; $m = 85; $e = 94; $a = 86; $pubBench = 'Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)'; $hasPublished = $true }
     elseif ($slug -match 'qwen3\.6-35b') { $family = 'qwen'; $eff = 'high'; $m = 88; $e = 89; $a = 88; $pubBench = 'Qwen3.6 MoE family baseline (published Qwen series card)'; $hasPublished = $true }
     elseif ($slug -match 'qwen(3\.8|4)-max') { $family = 'qwen'; $eff = 'high'; $m = 93; $e = 91; $a = 92; $pubBench = 'Qwen Max series baseline (published Qwen card)'; $hasPublished = $true }

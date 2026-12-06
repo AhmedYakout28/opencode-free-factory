@@ -74,7 +74,7 @@ try {
     foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
         Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
         Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
@@ -544,8 +544,110 @@ console.log("AUTO_ROUTER_UNIT_TESTS_OK");
     }
     Assert-True (($nodeExit -eq 0) -and ($nodeOut -match 'AUTO_ROUTER_UNIT_TESTS_OK')) 'factory-auto-router.js Node unit tests passed (role/complexity/effort/quota-cap/safe-variants/cooldown/billing-gates)'
 
+    # 19. retryAfterMs cooldown parsing, persistence & subagent pre-emption tests
+    $cdStatePath = (Join-Path $tempRoot 'factory-auto-cooldown.state.json').Replace('\', '\\')
+    $disabledProjDir = Join-Path $tempRoot 'disabled-proj'
+    $enabledProjDir = Join-Path $tempRoot 'enabled-proj'
+    New-Item -ItemType Directory -Path (Join-Path $disabledProjDir '.opencode'), (Join-Path $enabledProjDir '.opencode') -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $disabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":false}'
+    Write-Utf8NoBom -Path (Join-Path $enabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":true}'
+    $disabledProjEsc = $disabledProjDir.Replace('\', '\\')
+    $enabledProjEsc = $enabledProjDir.Replace('\', '\\')
+    $testCdMjs = Join-Path $tempRoot 'test-cooldown-preempt.mjs'
+    $cdMjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {
+  parseCooldownFromError,
+  loadCooldownState,
+  saveCooldownState,
+  isModelInActiveCooldown,
+  isProjectFallbackDisabled,
+  selectOptimalRoute,
+} from "$routerJsUri";
+
+const cdFree = parseCooldownFromError({ type: "provider.free-limit", message: "Free usage limit reached", retryAfterMs: 34178000 }, 180000);
+assert.ok(cdFree);
+assert.equal(cdFree.durationMs, 34178000);
+assert.equal(cdFree.providerWide, true);
+
+const cdClamped = parseCooldownFromError({ type: "provider.free-limit", retryAfterMs: 999999999 }, 180000);
+assert.equal(cdClamped.durationMs, 12 * 60 * 60 * 1000);
+
+const cdInferx = parseCooldownFromError({ type: "provider.quota", message: "Provider request failed with HTTP 429: service failure: tenant tn-abc quota exceeded" }, 180000);
+assert.ok(cdInferx);
+assert.equal(cdInferx.providerWide, true);
+assert.equal(cdInferx.durationMs, 180000);
+
+const cdOpenRouter = parseCooldownFromError({ type: "provider.rate-limit", message: "Rate limit exceeded: free-models-per-day" }, 180000);
+assert.equal(cdOpenRouter.providerWide, true);
+
+const now = 1700000000000;
+const m = new Map([
+  ["provider:opencode", now + 34178000],
+  ["expired/model", now - 5000],
+]);
+saveCooldownState("$cdStatePath", m, now);
+const loaded = loadCooldownState("$cdStatePath", now);
+assert.equal(loaded.has("provider:opencode"), true);
+assert.equal(loaded.has("expired/model"), false);
+
+assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", loaded, now), true);
+assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", loaded, now + 40000000), false);
+
+assert.equal(isProjectFallbackDisabled("$disabledProjEsc"), true);
+assert.equal(isProjectFallbackDisabled("$enabledProjEsc"), false);
+
+const allowlist = JSON.parse(fs.readFileSync("$allowlistFsPath", "utf8"));
+const preemptRoute = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Implement multi-file API module cleanly",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  cooldownMap: loaded,
+  nowMs: now,
+});
+assert.equal(preemptRoute.baseId, "kilo/recursive/flint-v1.1:free");
+
+const compactionPreempt = selectOptimalRoute({
+  agent: "compaction",
+  promptText: "Produce the compaction summary.",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  cooldownMap: loaded,
+  nowMs: now,
+});
+assert.notEqual(compactionPreempt.providerID, "opencode");
+console.log("COOLDOWN_PREEMPT_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testCdMjs -Content $cdMjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $cdOut = (& $nodeCmd.Source $testCdMjs 2>&1 | Out-String)
+        $cdExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($cdExit -eq 0) -and ($cdOut -match 'COOLDOWN_PREEMPT_TESTS_OK')) 'factory-auto-router.js persisted retryAfterMs cooldown, provider-wide lockout, and executor pre-emption tests passed'
+
+    # 20. 4th Tier-S design skill, agent guardrails, and tenant fallback pattern checks
+    $designSkillRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'skills\arabic-web-design-media\SKILL.md'), [System.Text.Encoding]::UTF8)
+    $maestroRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\maestro.md'), [System.Text.Encoding]::UTF8)
+    $executorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\executor.md'), [System.Text.Encoding]::UTF8)
+    $auditorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\auditor.md'), [System.Text.Encoding]::UTF8)
+    $repoPatterns = @($repoFb.retryable_error_patterns)
+    Assert-True ($designSkillRaw -match 'name:\s*arabic-web-design-media') 'skills/arabic-web-design-media/SKILL.md defines Tier-S Arabic design & media skill'
+    Assert-True (($maestroRaw -match 'concise-output') -and ($maestroRaw -match 'arabic-web-design-media') -and ($maestroRaw -match 'Workspace Guard') -and ($maestroRaw -match '1-Strike')) 'agents/maestro.md enforces skills, workspace guard, ambiguity check, and 1-strike subagent hygiene'
+    Assert-True (($executorRaw -match 'concise-output') -and ($executorRaw -match 'systematic-debugging') -and ($executorRaw -match 'arabic-web-design-media') -and ($executorRaw -match 'prune')) 'agents/executor.md enforces skills, batched verification, and mandatory prune'
+    Assert-True (($auditorRaw -match 'strict-verification') -and ($auditorRaw -match 'concise-output')) 'agents/auditor.md enforces strict-verification, concise-output, and semantic checks'
+    Assert-True (($repoPatterns -contains 'quota exceeded') -and ($repoPatterns -contains 'tenant')) 'opencode-fallback.jsonc includes tenant and quota exceeded retryable_error_patterns'
+
     Write-Host ''
-    Write-Host '[PASS] All 18 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, and Auto-router assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 20 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, and guardrail assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
