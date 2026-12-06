@@ -21,6 +21,7 @@ if (-not $BackupRoot) { $BackupRoot = Join-Path (Get-OpenCodeHomeDir) '.config\o
 [void](Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot)
 
 $managedFiles = @(
+    'AGENTS.md',
     'opencode.json',
     'opencode-fallback.jsonc',
     'package.json',

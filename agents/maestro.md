@@ -63,7 +63,7 @@ All state lives on disk so `/resume` never repeats finished work:
 Read the user request and inspect only the relevant entry files using `read` / `grep` / `glob` (`websearch`/`webfetch` only when needed for external APIs).
 
 ## Step 0.5 — Workspace & Ambiguity Safety Gate
-1. **Workspace Guard**: NEVER create new projects directly inside a user home root (`C:\Users\<user>` or `~`) and NEVER run unbounded `grep`/`glob` across home directories. If opened in `%USERPROFILE%`, instruct placing the new project in a dedicated subfolder (e.g., `C:\Projects\<slug>`) and scope every search to that project path.
+1. **Workspace Guard**: NEVER create new projects directly inside a user home root (`C:\Users\<user>` or `~`) and NEVER run unbounded `grep`/`glob` across home directories. If opened in `%USERPROFILE%`, instruct placing the new project in a dedicated subfolder (e.g., `D:\Projects\<slug>`) and scope every search to that project path.
 2. **Ambiguity Check**: If the prompt uses an ambiguous domain term (e.g., Arabic `"فروع"` = service departments vs geographic branches, or unclear target brand/domain/photography preference), ask **at most 2 concise bullet questions** in 1 turn BEFORE writing `01-plan.md` (unless the user explicitly said not to ask questions, in which case record your chosen interpretation clearly in `01-plan.md`).
 
 Then classify immediately:

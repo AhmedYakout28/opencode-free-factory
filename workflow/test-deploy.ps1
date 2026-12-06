@@ -830,11 +830,13 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $maestroRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\maestro.md'), [System.Text.Encoding]::UTF8)
     $executorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\executor.md'), [System.Text.Encoding]::UTF8)
     $auditorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\auditor.md'), [System.Text.Encoding]::UTF8)
+    $agentsMdRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'AGENTS.md'), [System.Text.Encoding]::UTF8)
     $repoPatterns = @($repoFb.retryable_error_patterns)
     Assert-True ($designSkillRaw -match 'name:\s*arabic-web-design-media') 'skills/arabic-web-design-media/SKILL.md defines Tier-S Arabic design & media skill'
     Assert-True (($maestroRaw -match 'concise-output') -and ($maestroRaw -match 'arabic-web-design-media') -and ($maestroRaw -match 'Workspace Guard') -and ($maestroRaw -match '1-Strike')) 'agents/maestro.md enforces skills, workspace guard, ambiguity check, and 1-strike subagent hygiene'
-    Assert-True (($executorRaw -match 'concise-output') -and ($executorRaw -match 'systematic-debugging') -and ($executorRaw -match 'arabic-web-design-media') -and ($executorRaw -match 'prune')) 'agents/executor.md enforces skills, batched verification, and mandatory prune'
-    Assert-True (($auditorRaw -match 'strict-verification') -and ($auditorRaw -match 'concise-output')) 'agents/auditor.md enforces strict-verification, concise-output, and semantic checks'
+    Assert-True (($executorRaw -match 'concise-output') -and ($executorRaw -match 'systematic-debugging') -and ($executorRaw -match 'arabic-web-design-media') -and ($executorRaw -match 'browser-automation') -and ($executorRaw -match 'prune')) 'agents/executor.md enforces skills, browser QA, batched verification, and mandatory prune'
+    Assert-True (($auditorRaw -match 'strict-verification') -and ($auditorRaw -match 'concise-output') -and ($auditorRaw -match 'browser-automation')) 'agents/auditor.md enforces strict-verification, concise-output, browser QA, and semantic checks'
+    Assert-True (($agentsMdRaw -match 'D:\\Projects') -and ($agentsMdRaw -match 'concise-output') -and ($agentsMdRaw -match 'arabic-web-design-media') -and ($agentsMdRaw -match 'browser-automation') -and ($agentsMdRaw -match 'systematic-debugging') -and ($agentsMdRaw -match 'strict-verification') -and ($agentsMdRaw -match 'bdk-\*')) 'AGENTS.md defines D:\Projects workspace rule, auto-skill routing table, and dormant skill guardrails'
     Assert-True (($repoPatterns -contains 'quota exceeded') -and ($repoPatterns -contains 'tenant')) 'opencode-fallback.jsonc includes tenant and quota exceeded retryable_error_patterns'
 
     Write-Host ''

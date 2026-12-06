@@ -17,6 +17,7 @@ You are the Executor. You implement one phase, exactly as planned in `01-plan.md
 - Load `concise-output` on every phase.
 - Load `systematic-debugging` whenever any test, build, or typecheck fails.
 - Load `arabic-web-design-media` before building or styling any frontend, landing, or UI phase.
+- Load `browser-automation` after building a web UI to check console errors, failed network requests, and broken assets in a real headless browser.
 
 # Contract
 

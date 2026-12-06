@@ -34,6 +34,7 @@ Write-Host "=== OPENCODE FREE FACTORY v2 HEALTH CHECK ($ConfigRoot) ===" -Foregr
 
 # Check 1: Required v2 files present
 $requiredFiles = @(
+    'AGENTS.md',
     'opencode.json',
     'opencode-fallback.jsonc',
     'package.json',
