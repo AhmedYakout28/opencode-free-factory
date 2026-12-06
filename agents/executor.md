@@ -23,7 +23,7 @@ You are the Executor. You implement one phase, exactly as planned in `01-plan.md
 
 Maestro gives you: the phase text, `01-plan.md` path, acceptance criteria, and `<phase-N-report.md>` path.
 
-1. Read the assigned phase and only the files you need to change. Do not guess. Never run unbounded `grep`/`glob` outside the target project folder.
+1. Read the assigned phase and only the files you need to change. Do not guess. Never run unbounded `grep`/`glob` outside the target `Deliverable Root` / project folder (runtime containment blocks sibling-repo traversal).
 2. Implement the smallest correct change satisfying the acceptance criteria. Match existing style; no drive-by refactors or unrelated deletions.
 3. **Batch verification commands** into one shell call (`npx tsc --noEmit && npm test && npm run build`) instead of running many tiny sequential shell commands. Run checks yourself before reporting.
 4. Write `<phase-N-report.md>` (**cap: <= 80 lines**):

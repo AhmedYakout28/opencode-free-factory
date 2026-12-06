@@ -21,6 +21,16 @@ import {
   planUnifiedFallback,
 } from "../lib/cooldown-fallback.js";
 
+import {
+  WorkspaceContainmentError,
+  normalizeFsPath,
+  isPathInsideRoot,
+  isMultiRepoParentDir,
+  loadCrossRepoAllowlist,
+  resolveActiveProjectRoot,
+  evaluateWorkspaceAccess,
+} from "../lib/workspace-guard.js";
+
 export {
   NoHealthyRouteError,
   stripJsoncComments,
@@ -36,6 +46,13 @@ export {
   isProjectFallbackDisabled,
   readFallbackConfig,
   planUnifiedFallback,
+  WorkspaceContainmentError,
+  normalizeFsPath,
+  isPathInsideRoot,
+  isMultiRepoParentDir,
+  loadCrossRepoAllowlist,
+  resolveActiveProjectRoot,
+  evaluateWorkspaceAccess,
 };
 
 const PLUGIN_ID = "factory-auto-router";
@@ -1026,6 +1043,49 @@ export default {
           }
         }
       })();
+    }
+
+    if (ctx.tool && typeof ctx.tool.transform === "function") {
+      const guardedTools = new Set(["grep", "glob", "read", "write", "edit"]);
+      registrations.push(
+        await ctx.tool.transform((editor) => {
+          for (const tool of editor.list()) {
+            const toolName = String((tool && (tool.name || tool.id)) || "").trim().toLowerCase();
+            if (!guardedTools.has(toolName)) continue;
+            editor.update(tool.id, (t) => {
+              const nativeExecute = t.execute;
+              if (typeof nativeExecute !== "function") return;
+              t.execute = async (input, context) => {
+                const launchDir = projectDir || process.cwd();
+                const activeRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
+                const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                try {
+                  evaluateWorkspaceAccess({
+                    toolName,
+                    input,
+                    launchDir,
+                    activeRoot,
+                    crossRepoAllowlist,
+                  });
+                } catch (err) {
+                  if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
+                    appendAutoLog(configRoot, {
+                      event: "workspace_containment_blocked",
+                      sessionID: context && context.sessionID ? context.sessionID : undefined,
+                      tool: toolName,
+                      targetPath: err.targetPath,
+                      activeRoot: err.activeRoot,
+                      reason: err.reason,
+                    });
+                  }
+                  throw err;
+                }
+                return nativeExecute(input, context);
+              };
+            });
+          }
+        })
+      );
     }
 
     return async () => {
