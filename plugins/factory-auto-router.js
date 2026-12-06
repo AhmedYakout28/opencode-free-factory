@@ -30,6 +30,15 @@ import {
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
 } from "../lib/workspace-guard.js";
+import {
+  ExecutorConcurrencyError,
+  isWriteCapableAgent,
+  isTempQaArtifactPath,
+  extractPreviewServerPatterns,
+  createExecutorGuard,
+  cleanupPreviewProcesses,
+  cleanupTempQaArtifacts,
+} from "../lib/executor-guard.js";
 
 export {
   NoHealthyRouteError,
@@ -53,6 +62,13 @@ export {
   loadCrossRepoAllowlist,
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
+  ExecutorConcurrencyError,
+  isWriteCapableAgent,
+  isTempQaArtifactPath,
+  extractPreviewServerPatterns,
+  createExecutorGuard,
+  cleanupPreviewProcesses,
+  cleanupTempQaArtifacts,
 };
 
 const PLUGIN_ID = "factory-auto-router";
@@ -354,7 +370,10 @@ export default {
     const pluginFile = fileURLToPath(import.meta.url);
     const configRoot = path.dirname(path.dirname(pluginFile));
     const cooldownStatePath = path.join(configRoot, "factory-auto-cooldown.state.json");
+    const executorLockPath = path.join(configRoot, "factory-executor-lock.state.json");
     const projectDir = ctx.location && ctx.location.directory ? ctx.location.directory : null;
+    const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
+    const backgroundExecutorLeases = new Map();
 
     const availableModels = new Map();
     const cooldownMap = loadCooldownState(cooldownStatePath, Date.now());
@@ -363,6 +382,33 @@ export default {
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
+
+    const finalizeLease = (lease, sessionKeys, reason) => {
+      if (!lease || lease._finalized) return;
+      lease._finalized = true;
+      const launchDir = projectDir || process.cwd();
+      const deliverableRoot = lease.deliverableRoot || resolveActiveProjectRoot({ launchDir, env: process.env });
+      const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
+      const summary = executorGuard.runCleanup({
+        sessionKeys: [...sessionKeys, lease.childSessionID, lease.sessionID, lease.leaseId],
+        reason,
+        deliverableRoot,
+        workDir,
+      });
+      executorGuard.release(lease.leaseId);
+      if (lease.childSessionID) {
+        backgroundExecutorLeases.delete(lease.childSessionID);
+      }
+      if (summary.pidsStopped.length > 0 || summary.filesRemoved.length > 0) {
+        appendAutoLog(configRoot, {
+          event: "executor_cleanup",
+          sessionID: lease.childSessionID || lease.sessionID,
+          reason,
+          pidsStopped: summary.pidsStopped.length,
+          filesRemoved: summary.filesRemoved.length,
+        });
+      }
+    };
 
     const syncDiskCooldowns = (nowMs = Date.now()) => {
       const persisted = loadCooldownState(cooldownStatePath, nowMs);
@@ -946,7 +992,19 @@ export default {
                 armFirstTokenTimer(sessionID, sState);
                 continue;
               }
-              if (!st) continue;
+              if (!st) {
+                const bgLeaseOnly = backgroundExecutorLeases.get(sessionID);
+                if (bgLeaseOnly) {
+                  if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "interrupted");
+                  } else if (event.type === "session.execution.failed") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "failure");
+                  } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "success");
+                  }
+                }
+                continue;
+              }
 
               if (
                 event.type === "session.text.delta" ||
@@ -963,7 +1021,9 @@ export default {
                 clearSessionTimer(st);
                 st.active = false;
                 st.awaitingExecution = false;
+                let dispatched = false;
                 if (st.pending) {
+                  dispatched = true;
                   void dispatchPlannedFallback(sessionID, st, false);
                 } else if (event.data.error) {
                   const nowMs = Date.now();
@@ -1007,8 +1067,15 @@ export default {
                     });
                     if (plan.success) {
                       st.pending = plan;
+                      dispatched = true;
                       void dispatchPlannedFallback(sessionID, st, false);
                     }
+                  }
+                }
+                if (!dispatched) {
+                  const bgLease = backgroundExecutorLeases.get(sessionID);
+                  if (bgLease) {
+                    finalizeLease(bgLease, [sessionID], "failure");
                   }
                 }
               } else if (
@@ -1024,6 +1091,10 @@ export default {
                 st.cancelled = true;
                 st.awaitingExecution = false;
                 st.pending = null;
+                const bgLease = backgroundExecutorLeases.get(sessionID);
+                if (bgLease) {
+                  finalizeLease(bgLease, [sessionID], "interrupted");
+                }
                 if (event.type === "session.deleted") {
                   fallbackSessions.delete(sessionID);
                   autoSessions.delete(sessionID);
@@ -1034,6 +1105,10 @@ export default {
                 st.active = false;
                 st.pending = null;
                 st.expectedInterrupts = 0;
+                const bgLease = backgroundExecutorLeases.get(sessionID);
+                if (bgLease) {
+                  finalizeLease(bgLease, [sessionID], "success");
+                }
               }
             }
           } catch {
@@ -1046,43 +1121,207 @@ export default {
     }
 
     if (ctx.tool && typeof ctx.tool.transform === "function") {
-      const guardedTools = new Set(["grep", "glob", "read", "write", "edit"]);
+      const guardedFsTools = new Set(["grep", "glob", "read", "write", "edit"]);
       registrations.push(
         await ctx.tool.transform((editor) => {
           for (const tool of editor.list()) {
             const toolName = String((tool && (tool.name || tool.id)) || "").trim().toLowerCase();
-            if (!guardedTools.has(toolName)) continue;
-            editor.update(tool.id, (t) => {
-              const nativeExecute = t.execute;
-              if (typeof nativeExecute !== "function") return;
-              t.execute = async (input, context) => {
-                const launchDir = projectDir || process.cwd();
-                const activeRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
-                const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
-                try {
-                  evaluateWorkspaceAccess({
-                    toolName,
-                    input,
-                    launchDir,
-                    activeRoot,
-                    crossRepoAllowlist,
-                  });
-                } catch (err) {
-                  if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
-                    appendAutoLog(configRoot, {
-                      event: "workspace_containment_blocked",
-                      sessionID: context && context.sessionID ? context.sessionID : undefined,
-                      tool: toolName,
-                      targetPath: err.targetPath,
-                      activeRoot: err.activeRoot,
-                      reason: err.reason,
+
+            if (guardedFsTools.has(toolName)) {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const launchDir = projectDir || process.cwd();
+                  const activeRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
+                  const workDir = path.join(launchDir, ".opencode", "work");
+                  const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                  let access;
+                  try {
+                    access = evaluateWorkspaceAccess({
+                      toolName,
+                      input,
+                      launchDir,
+                      activeRoot,
+                      crossRepoAllowlist,
                     });
+                  } catch (err) {
+                    if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "workspace_containment_blocked",
+                        sessionID: context && context.sessionID ? context.sessionID : undefined,
+                        tool: toolName,
+                        targetPath: err.targetPath,
+                        activeRoot: err.activeRoot,
+                        reason: err.reason,
+                      });
+                    }
+                    throw err;
                   }
-                  throw err;
-                }
-                return nativeExecute(input, context);
-              };
-            });
+                  const res = await nativeExecute(input, context);
+                  if (toolName === "write" && access && access.targetPath) {
+                    executorGuard.trackCreatedArtifact(
+                      context && context.sessionID ? context.sessionID : undefined,
+                      access.targetPath,
+                      activeRoot,
+                      workDir
+                    );
+                  }
+                  return res;
+                };
+              });
+              continue;
+            }
+
+            if (toolName === "shell") {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const cmd = String((input && (input.command || input.cmd)) || "");
+                  const isPreviewCmd = extractPreviewServerPatterns(cmd).length > 0;
+                  const res = await nativeExecute(input, context);
+                  if (isPreviewCmd || (res && res.metadata && res.metadata.previewPid)) {
+                    const sessKey = context && context.sessionID ? context.sessionID : undefined;
+                    const explicitPid = res && res.metadata ? Number(res.metadata.previewPid || res.metadata.pid) : NaN;
+                    if (Number.isInteger(explicitPid) && explicitPid > 0) {
+                      executorGuard.registerPreviewPid(sessKey, explicitPid);
+                    }
+                    const textTail = `${res && res.content ? res.content : ""} ${
+                      res && res.output && res.output.stdout ? res.output.stdout : ""
+                    }`;
+                    for (const m of textTail.matchAll(/(?:\bpid[=:\s]+|preview_pid[=:\s]+)(\d{2,7})\b/gi)) {
+                      executorGuard.registerPreviewPid(sessKey, Number(m[1]));
+                    }
+                  }
+                  return res;
+                };
+              });
+              continue;
+            }
+
+            if (toolName === "subagent") {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const launchDir = projectDir || process.cwd();
+                  const deliverableRoot = resolveActiveProjectRoot({ launchDir, env: process.env });
+                  const workDir = path.join(launchDir, ".opencode", "work");
+                  let lease = null;
+                  try {
+                    lease = executorGuard.acquire({
+                      sessionID: context && context.sessionID ? context.sessionID : "",
+                      parentSessionID: context && context.sessionID ? context.sessionID : "",
+                      agent: input && input.agent ? input.agent : "",
+                      description: input && input.description ? input.description : "",
+                      lockPath: executorLockPath,
+                      workDir,
+                      deliverableRoot,
+                    });
+                  } catch (err) {
+                    if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "executor_concurrency_blocked",
+                        sessionID: context && context.sessionID ? context.sessionID : undefined,
+                        agent: input && input.agent ? input.agent : "executor",
+                        activeSessionID: err.activeSessionID,
+                        activeDescription: err.activeDescription,
+                      });
+                    }
+                    throw err;
+                  }
+
+                  let childSessionID = "";
+                  let handedOffBackground = false;
+                  let exitReason = "success";
+
+                  const abortHandler = () => {
+                    exitReason = "cancelled";
+                    if (lease) {
+                      finalizeLease(lease, [childSessionID], "cancelled");
+                    }
+                  };
+                  if (context && context.signal) {
+                    if (context.signal.aborted) {
+                      abortHandler();
+                      throw new DOMException("Subagent cancelled", "AbortError");
+                    }
+                    context.signal.addEventListener("abort", abortHandler, { once: true });
+                  }
+
+                  const wrappedContext =
+                    context && typeof context === "object"
+                      ? {
+                          ...context,
+                          async progress(update) {
+                            if (update && typeof update.sessionID === "string") {
+                              childSessionID = update.sessionID;
+                              if (lease) {
+                                executorGuard.bindChildSession(lease.leaseId, childSessionID);
+                              }
+                            }
+                            if (typeof context.progress === "function") {
+                              await context.progress(update);
+                            }
+                          },
+                        }
+                      : context;
+
+                  try {
+                    const result = await nativeExecute(input, wrappedContext);
+                    const isBgRunning =
+                      Boolean(input && input.background === true) ||
+                      (result && result.output && result.output.status === "running") ||
+                      (result && result.metadata && result.metadata.status === "running");
+
+                    if (lease && isBgRunning && childSessionID) {
+                      handedOffBackground = true;
+                      backgroundExecutorLeases.set(childSessionID, lease);
+                    }
+                    return result;
+                  } catch (err) {
+                    const st = childSessionID ? fallbackSessions.get(childSessionID) : null;
+                    if (st && (st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !disposed) {
+                      while ((st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !st.recoveryFailed && !disposed) {
+                        if (context && context.signal && context.signal.aborted) break;
+                        await new Promise((r) => setTimeout(r, 50));
+                      }
+                      if (!st.recoveryFailed && !st.cancelled && ctx.session && typeof ctx.session.context === "function") {
+                        const msgs = await ctx.session.context({ sessionID: childSessionID });
+                        const assistant = Array.isArray(msgs)
+                          ? [...msgs].reverse().find((m) => m && m.type === "assistant" && !m.error)
+                          : null;
+                        const output = assistant && Array.isArray(assistant.content)
+                          ? assistant.content.filter((p) => p && p.type === "text").map((p) => p.text).join("\n")
+                          : "";
+                        if (output.trim()) {
+                          return {
+                            output: { sessionID: childSessionID, status: "completed", output },
+                            content: `<subagent sessionID="${childSessionID}" state="completed">\n${output}\n</subagent>`,
+                            metadata: { sessionID: childSessionID, status: "completed" },
+                          };
+                        }
+                      }
+                    }
+                    if (exitReason === "success") {
+                      exitReason =
+                        err && (err.name === "AbortError" || /interrupt/i.test(String(err.message || "")))
+                          ? "cancelled"
+                          : "failure";
+                    }
+                    throw err;
+                  } finally {
+                    if (context && context.signal) {
+                      context.signal.removeEventListener("abort", abortHandler);
+                    }
+                    if (lease && !handedOffBackground) {
+                      finalizeLease(lease, [childSessionID], exitReason);
+                    }
+                  }
+                };
+              });
+            }
           }
         })
       );
@@ -1091,6 +1330,13 @@ export default {
     return async () => {
       disposed = true;
       controller.abort();
+      for (const lease of [...backgroundExecutorLeases.values()]) {
+        finalizeLease(lease, [], "interrupted");
+      }
+      const active = executorGuard.getActiveLease();
+      if (active) {
+        finalizeLease(active, [], "interrupted");
+      }
       for (const st of fallbackSessions.values()) {
         clearSessionTimer(st);
       }
