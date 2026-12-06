@@ -8,6 +8,7 @@ param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$TargetRoot,
     [string]$BackupRoot,
+    [string[]]$SkillScanRoots,
     [switch]$WhatIf,
     [string]$Rollback,
     [switch]$ReloadService,
@@ -41,6 +42,7 @@ $managedFiles = @(
     'workflow\start-factory.ps1',
     'workflow\sync-providers.ps1',
     'workflow\connect-free-providers.ps1',
+    'workflow\install-community-skills.ps1',
     'workflow\PROVIDERS-CATALOG.md',
     'workflow\MODEL-BENCHMARKS-GUIDE.md',
     'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
@@ -206,6 +208,15 @@ foreach ($rel in $managedFiles) {
     Copy-FileEnsuringDir -Src $src -Dst (Join-Path $TargetRoot $rel)
 }
 Write-Host "[PASS] Deployed $($managedFiles.Count) v2 files to '$TargetRoot'." -ForegroundColor Green
+
+# Dynamic Skill Auto-Discovery (injects into deployed AGENTS.md only; repo AGENTS.md stays untouched)
+if ($SkillScanRoots -and $SkillScanRoots.Count -gt 0) {
+    $disc = Get-DiscoveredLocalSkills -TargetRoot $TargetRoot -SkillScanRoots $SkillScanRoots
+} else {
+    $disc = Get-DiscoveredLocalSkills -TargetRoot $TargetRoot
+}
+Update-DeployedAgentsMdWithLocalSkills -AgentsMdPath (Join-Path $TargetRoot 'AGENTS.md') -Discovery $disc
+Write-Host "[PASS] Dynamic Skill Auto-Discovery: injected $($disc.ActiveSkills.Count) local skill(s) into deployed AGENTS.md (ignored $($disc.DormantNames.Count) dormant skill(s))." -ForegroundColor Green
 
 # Post-deploy health check on target
 $targetHc = Join-Path $TargetRoot 'workflow\health-check.ps1'

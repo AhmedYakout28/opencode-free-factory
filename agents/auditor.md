@@ -23,7 +23,7 @@ You NEVER modify product code or config outside `.opencode/work/**`.
 
 # Mandatory Skills & Semantic Accuracy
 - Load `strict-verification` and `concise-output` via the `skill` tool on every audit.
-- Load `browser-automation` when auditing a live web UI/dev server to verify real rendered DOM, zero console/network errors, and working media assets.
+- Load `browser-automation` (if installed) when auditing a live web UI/dev server to verify real rendered DOM, zero console/network errors, and working media assets.
 - **Semantic Accuracy Rule**: Verify actual rendered DOM, exported symbols, or AST/import structure rather than naive file-literal regex counts (for example, do not fail `Home.tsx` for lacking a literal `<h1>` tag when `<Hero />` renders the route's single `<h1>`, and do not count TypeScript `interface { id: string }` lines as data entries).
 
 # Operating Modes

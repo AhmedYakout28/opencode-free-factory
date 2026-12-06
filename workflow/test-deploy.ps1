@@ -74,7 +74,7 @@ try {
     foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
         Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'workflow\install-community-skills.ps1', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
         Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
@@ -836,11 +836,75 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     Assert-True (($maestroRaw -match 'concise-output') -and ($maestroRaw -match 'arabic-web-design-media') -and ($maestroRaw -match 'Workspace Guard') -and ($maestroRaw -match '1-Strike')) 'agents/maestro.md enforces skills, workspace guard, ambiguity check, and 1-strike subagent hygiene'
     Assert-True (($executorRaw -match 'concise-output') -and ($executorRaw -match 'systematic-debugging') -and ($executorRaw -match 'arabic-web-design-media') -and ($executorRaw -match 'browser-automation') -and ($executorRaw -match 'prune')) 'agents/executor.md enforces skills, browser QA, batched verification, and mandatory prune'
     Assert-True (($auditorRaw -match 'strict-verification') -and ($auditorRaw -match 'concise-output') -and ($auditorRaw -match 'browser-automation')) 'agents/auditor.md enforces strict-verification, concise-output, browser QA, and semantic checks'
-    Assert-True (($agentsMdRaw -match 'D:\\Projects') -and ($agentsMdRaw -match 'concise-output') -and ($agentsMdRaw -match 'arabic-web-design-media') -and ($agentsMdRaw -match 'browser-automation') -and ($agentsMdRaw -match 'systematic-debugging') -and ($agentsMdRaw -match 'strict-verification') -and ($agentsMdRaw -match 'bdk-\*')) 'AGENTS.md defines D:\Projects workspace rule, auto-skill routing table, and dormant skill guardrails'
+    Assert-True (($agentsMdRaw -match 'concise-output') -and ($agentsMdRaw -match 'arabic-web-design-media') -and ($agentsMdRaw -match 'systematic-debugging') -and ($agentsMdRaw -match 'strict-verification') -and ($agentsMdRaw -notmatch 'D:\\Projects') -and ($agentsMdRaw -notmatch 'C:\\Users\\Administrator') -and ($agentsMdRaw -notmatch 'bdk-\*') -and ($agentsMdRaw -notmatch '\bgame-development\b') -and ($agentsMdRaw -notmatch '<!--\s*AUTO-DISCOVERED LOCAL SKILLS\s*-->')) 'Repo AGENTS.md defines portable Tier-S auto-skill routing and generic workspace rule without personal paths or host-specific skill dumps'
+    Assert-True ($maestroRaw -notmatch 'D:\\Projects') 'agents/maestro.md uses OS-agnostic workspace guard without hardcoded D:\Projects'
     Assert-True (($repoPatterns -contains 'quota exceeded') -and ($repoPatterns -contains 'tenant')) 'opencode-fallback.jsonc includes tenant and quota exceeded retryable_error_patterns'
 
+    # 21. Dynamic Skill Auto-Discovery, Public Portability Leak Rejection, Community Installer & ASCII-Only Guard
+    $discHome = Join-Path $tempRoot 'disc-home'
+    $discTarget = Join-Path $discHome '.config\opencode'
+    $discBk = Join-Path $tempRoot 'disc-bk'
+    $cavemanContent = "---`nname: caveman`ndescription: >`n  Terse caveman voice: answer first, fluff gone.`n  Keeps technical facts | zero filler.`n---`n# caveman`n"
+    Write-Utf8NoBom -Path (Join-Path $discTarget 'skills\caveman\SKILL.md') -Content $cavemanContent
+    Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\split-to-prs\SKILL.md') -Content "---`nname: split-to-prs`ndescription:`n  Split current work into`n  small reviewable PRs.`n---`n# split-to-prs`n"
+    Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\bdk-deploy\SKILL.md') -Content "---`nname: bdk-deploy`ndescription: Dormant BDK skill`n---`n"
+    Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\origin\SKILL.md') -Content "---`nname: origin`ndescription: Dormant origin skill`n---`n"
+    Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\update-cursor-settings\SKILL.md') -Content "---`nname: update-cursor-settings`ndescription: Dormant cursor skill`n---`n"
+    Write-Utf8NoBom -Path (Join-Path $discHome '.claude\skills\browser-automation\SKILL.md') -Content "---`nname: browser-automation`ndescription: `"Inspect live web UI console and network errors headless.`"`n---`n"
+    Write-Utf8NoBom -Path (Join-Path $discHome '.claude\skills\split-to-prs\SKILL.md') -Content "---`nname: split-to-prs`ndescription: Duplicate claude copy that must lose to agents root`n---`n"
+
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $discTarget -BackupRoot $discBk -OfflineCatalogOnly
+    Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 with Dynamic Skill Auto-Discovery exited 0'
+
+    $deployedAgentsPath = Join-Path $discTarget 'AGENTS.md'
+    $deployedAgentsRaw = [System.IO.File]::ReadAllText($deployedAgentsPath, [System.Text.Encoding]::UTF8)
+    $startMarkerCount = ([regex]::Matches($deployedAgentsRaw, '<!-- AUTO-DISCOVERED LOCAL SKILLS -->')).Count
+    $endMarkerCount = ([regex]::Matches($deployedAgentsRaw, '<!-- END AUTO-DISCOVERED LOCAL SKILLS -->')).Count
+    Assert-True (($startMarkerCount -eq 1) -and ($endMarkerCount -eq 1)) 'Deployed AGENTS.md contains exactly 1 AUTO-DISCOVERED LOCAL SKILLS block'
+
+    $autoBlock = [regex]::Match($deployedAgentsRaw, '<!-- AUTO-DISCOVERED LOCAL SKILLS -->([\s\S]*?)<!-- END AUTO-DISCOVERED LOCAL SKILLS -->').Groups[1].Value
+    $splitMatches = ([regex]::Matches($autoBlock, '\|\s*`split-to-prs`\s*\|')).Count
+    Assert-True (($autoBlock -match '\|\s*`caveman`\s*\|\s*`opencode`\s*\|.*Terse caveman voice') -and ($autoBlock -notmatch 'Terse caveman voice.*\|.*zero filler')) 'Folded YAML description parsed cleanly with pipe escaped'
+    Assert-True (($splitMatches -eq 1) -and ($autoBlock -match '\|\s*`split-to-prs`\s*\|\s*`agents`\s*\|\s*Split current work into small reviewable PRs\.')) 'Multiline plain YAML parsed and deduplicated across .agents and .claude'
+    Assert-True ($autoBlock -match '\|\s*`browser-automation`\s*\|\s*`claude`\s*\|\s*Inspect live web UI console and network errors headless\.') 'Quoted YAML description discovered from .claude root'
+    Assert-True (($autoBlock -notmatch '\|\s*`bdk-deploy`\s*\|') -and ($autoBlock -notmatch '\|\s*`origin`\s*\|') -and ($autoBlock -notmatch '\|\s*`update-cursor-settings`\s*\|') -and ($autoBlock -notmatch '\|\s*`concise-output`\s*\|')) 'Dormant IDE skills and bundled Tier-S skills excluded from auto-discovered table'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $discTarget 'skills\caveman\SKILL.md'), [System.Text.Encoding]::UTF8)) -eq $cavemanContent) 'Pre-existing community skill survived deploy intact'
+
+    $repoAgentsAfter = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'AGENTS.md'), [System.Text.Encoding]::UTF8)
+    Assert-True ($repoAgentsAfter -notmatch '<!-- AUTO-DISCOVERED LOCAL SKILLS -->') 'Repo AGENTS.md remained untouched by deploy auto-discovery'
+
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+        -SourceRoot $SourceRoot -TargetRoot $discTarget -BackupRoot $discBk -OfflineCatalogOnly
+    $deployedAgentsAgain = [System.IO.File]::ReadAllText($deployedAgentsPath, [System.Text.Encoding]::UTF8)
+    $startMarkerCount2 = ([regex]::Matches($deployedAgentsAgain, '<!-- AUTO-DISCOVERED LOCAL SKILLS -->')).Count
+    Assert-True ($LASTEXITCODE -eq 0 -and $startMarkerCount2 -eq 1) 'Re-running deploy.ps1 is idempotent for AUTO-DISCOVERED LOCAL SKILLS block'
+
+    $leakRepo = Join-Path $tempRoot 'leak-repo'
+    Copy-Item -Path $SourceRoot -Destination $leakRepo -Recurse -Force
+    Write-Utf8NoBom -Path (Join-Path $leakRepo 'AGENTS.md') -Content ($repoAgentsAfter + "`nPersonal path: D:\Projects\secret-proj`n")
+    $leakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($leakOut -match 'Portability leaks:')) 'health-check.ps1 Check 10 rejects personal local path leak in public AGENTS.md'
+
+    $commScript = Join-Path $SourceRoot 'workflow\install-community-skills.ps1'
+    $listOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -List 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($listOut -match 'ui-ux-pro-max') -and ($listOut -match 'impeccable') -and ($listOut -match 'frontend-design') -and ($listOut -match 'taste-skill') -and ($listOut -match 'composition-patterns') -and ($listOut -match 'test-driven-development') -and ($listOut -match 'caveman')) 'install-community-skills.ps1 -List outputs all 10 curated community skills'
+
+    $whatIfCommTarget = Join-Path $tempRoot 'comm-whatif'
+    $whatIfCommOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $whatIfCommTarget -WhatIf 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and (-not (Test-Path $whatIfCommTarget)) -and ($whatIfCommOut -match 'WHATIF')) 'install-community-skills.ps1 -WhatIf exits 0 without writing files'
+
+    $nonAsciiScripts = [System.Collections.Generic.List[string]]::new()
+    foreach ($psFile in @(Get-ChildItem -Path (Join-Path $SourceRoot 'workflow') -Filter '*.ps1' -File)) {
+        $bytes = [System.IO.File]::ReadAllBytes($psFile.FullName)
+        if (@($bytes | Where-Object { $_ -gt 127 }).Count -gt 0) {
+            $nonAsciiScripts.Add($psFile.Name)
+        }
+    }
+    Assert-True ($nonAsciiScripts.Count -eq 0) ('All workflow/*.ps1 scripts are pure ASCII for PS 5.1 safety' + $(if ($nonAsciiScripts.Count -gt 0) { ' (' + ($nonAsciiScripts -join ', ') + ')' } else { '' }))
+
     Write-Host ''
-    Write-Host '[PASS] All 20 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, and guardrail assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 21 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, and ASCII assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

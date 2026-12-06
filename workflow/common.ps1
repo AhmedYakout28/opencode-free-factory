@@ -983,3 +983,244 @@ function Test-ZeroCostMetadata {
 
     return (Test-ZeroCostNode -Node $CostObj -InTierEntry $false -ParentKey '')
 }
+
+function Get-SkillFrontmatterMetadata {
+    param(
+        [Parameter(Mandatory = $true)][string]$SkillFilePath
+    )
+
+    $folderName = Split-Path -Leaf (Split-Path -Parent $SkillFilePath)
+    if (-not (Test-Path $SkillFilePath)) {
+        return [pscustomobject]@{ Valid = $false; Name = $folderName; Description = '' }
+    }
+
+    $raw = [System.IO.File]::ReadAllText($SkillFilePath, [System.Text.Encoding]::UTF8)
+    $fmMatch = [regex]::Match($raw, '\A---\r?\n([\s\S]*?)\r?\n---')
+    if (-not $fmMatch.Success) {
+        return [pscustomobject]@{ Valid = $false; Name = $folderName; Description = '' }
+    }
+
+    $fm = $fmMatch.Groups[1].Value
+    $name = $folderName
+    $nameMatch = [regex]::Match($fm, '(?m)^name:\s*(.+?)\s*$')
+    if ($nameMatch.Success) {
+        $candName = $nameMatch.Groups[1].Value.Trim().Trim('"', "'")
+        if (-not [string]::IsNullOrWhiteSpace($candName)) {
+            $name = $candName
+        }
+    }
+
+    $desc = ''
+    $lines = $fm -split "\r?\n"
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^description:\s*(.*)$') {
+            $firstRest = $matches[1].Trim()
+            $parts = [System.Collections.Generic.List[string]]::new()
+            $collectMultiline = $false
+            if ($firstRest -match '^[>|][+-]?$' -or [string]::IsNullOrWhiteSpace($firstRest)) {
+                $collectMultiline = $true
+            } else {
+                $parts.Add($firstRest)
+                if (($firstRest.StartsWith('"') -and -not ($firstRest.Length -ge 2 -and $firstRest.EndsWith('"'))) -or
+                    ($firstRest.StartsWith("'") -and -not ($firstRest.Length -ge 2 -and $firstRest.EndsWith("'")))) {
+                    $collectMultiline = $true
+                }
+            }
+
+            if ($collectMultiline) {
+                for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                    $sub = $lines[$j]
+                    if ($sub -match '^\s+(.*)$') {
+                        $trimmedSub = $matches[1].Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($trimmedSub)) {
+                            $parts.Add($trimmedSub)
+                        }
+                    } elseif ([string]::IsNullOrWhiteSpace($sub)) {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            $joined = ($parts -join ' ').Trim()
+            $joined = [regex]::Replace($joined, '\s+', ' ')
+            if ($joined.Length -ge 2) {
+                if (($joined.StartsWith('"') -and $joined.EndsWith('"')) -or ($joined.StartsWith("'") -and $joined.EndsWith("'"))) {
+                    $joined = $joined.Substring(1, $joined.Length - 2).Trim()
+                }
+            }
+            $joined = $joined.Replace('|', '/')
+            if ($joined.Length -gt 140) {
+                $joined = $joined.Substring(0, 137).TrimEnd() + '...'
+            }
+            $desc = $joined
+            break
+        }
+    }
+
+    $isValid = (-not [string]::IsNullOrWhiteSpace($name)) -and (-not [string]::IsNullOrWhiteSpace($desc))
+    return [pscustomobject]@{
+        Valid       = $isValid
+        Name        = $name
+        Description = $desc
+    }
+}
+
+function Test-DormantLocalSkill {
+    param(
+        [string]$SkillName = '',
+        [string]$FolderName = ''
+    )
+
+    $exactSet = @(
+        'origin', 'new-repo', 'share', 'canvas', 'env-setup', 'subscribe', 'sdk',
+        'statusline', 'create-hook', 'create-rule', 'create-skill', 'create-subagent',
+        'walkthrough-artifacts', 'rename-chat', 'shell'
+    )
+    $prefixes = @('bdk-', 'cursor-', 'migrate-', 'update-cursor-', 'update-cli-')
+
+    foreach ($cand in @($SkillName, $FolderName)) {
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+        $low = $cand.Trim().ToLowerInvariant()
+        if ($exactSet -contains $low) { return $true }
+        if ($low.Contains('cursor')) { return $true }
+        foreach ($pfx in $prefixes) {
+            if ($low.StartsWith($pfx, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
+function Get-DiscoveredLocalSkills {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetRoot,
+        [string[]]$SkillScanRoots,
+        [string[]]$BundledSkillNames = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media')
+    )
+
+    $rootsWithTags = [System.Collections.Generic.List[object]]::new()
+    if ($SkillScanRoots -and $SkillScanRoots.Count -gt 0) {
+        foreach ($r in $SkillScanRoots) {
+            if ([string]::IsNullOrWhiteSpace($r)) { continue }
+            $normR = [System.IO.Path]::GetFullPath($r).TrimEnd('\', '/')
+            $tag = 'opencode'
+            if ($normR -match '(?i)[\\/]\.agents[\\/]skills$') { $tag = 'agents' }
+            elseif ($normR -match '(?i)[\\/]\.claude[\\/]skills$') { $tag = 'claude' }
+            $rootsWithTags.Add([pscustomobject]@{ Path = $normR; Source = $tag })
+        }
+    } else {
+        $effectiveHome = Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot
+        $rootsWithTags.Add([pscustomobject]@{ Path = [System.IO.Path]::GetFullPath((Join-Path $TargetRoot 'skills')).TrimEnd('\', '/'); Source = 'opencode' })
+        $rootsWithTags.Add([pscustomobject]@{ Path = [System.IO.Path]::GetFullPath((Join-Path $effectiveHome '.agents\skills')).TrimEnd('\', '/'); Source = 'agents' })
+        $rootsWithTags.Add([pscustomobject]@{ Path = [System.IO.Path]::GetFullPath((Join-Path $effectiveHome '.claude\skills')).TrimEnd('\', '/'); Source = 'claude' })
+    }
+
+    $bundledSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($bn in $BundledSkillNames) {
+        if (-not [string]::IsNullOrWhiteSpace($bn)) { [void]$bundledSet.Add($bn.Trim()) }
+    }
+
+    $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $activeList = [System.Collections.Generic.List[object]]::new()
+    $dormantSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($rt in $rootsWithTags) {
+        if (-not $seenRoots.Add($rt.Path)) { continue }
+        if (-not (Test-Path $rt.Path)) { continue }
+
+        $dirs = @(Get-ChildItem -Path $rt.Path -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+        foreach ($d in $dirs) {
+            $skillMd = Join-Path $d.FullName 'SKILL.md'
+            if (-not (Test-Path $skillMd)) { continue }
+
+            $meta = Get-SkillFrontmatterMetadata -SkillFilePath $skillMd
+            if (-not $meta.Valid) { continue }
+
+            $canonName = $meta.Name.Trim()
+            if ($bundledSet.Contains($canonName) -or $bundledSet.Contains($d.Name)) {
+                continue
+            }
+
+            if (Test-DormantLocalSkill -SkillName $canonName -FolderName $d.Name) {
+                [void]$dormantSet.Add($canonName)
+                continue
+            }
+
+            if (-not $seenNames.Add($canonName)) {
+                continue
+            }
+
+            $activeList.Add([pscustomobject]@{
+                Name        = $canonName
+                Folder      = $d.Name
+                Source      = $rt.Source
+                Description = $meta.Description
+            })
+        }
+    }
+
+    $sortedActive = @($activeList | Sort-Object -Property @{ Expression = 'Name'; Descending = $false })
+    $sortedDormant = @($dormantSet | Sort-Object)
+    return [pscustomobject]@{
+        ActiveSkills = $sortedActive
+        DormantNames = $sortedDormant
+    }
+}
+
+function Update-DeployedAgentsMdWithLocalSkills {
+    param(
+        [Parameter(Mandatory = $true)][string]$AgentsMdPath,
+        [Parameter(Mandatory = $true)]$Discovery
+    )
+
+    if (-not (Test-Path $AgentsMdPath)) {
+        throw "Deployed AGENTS.md not found: $AgentsMdPath"
+    }
+
+    $raw = [System.IO.File]::ReadAllText($AgentsMdPath, [System.Text.Encoding]::UTF8)
+    $cleaned = [regex]::Replace($raw, '\r?\n*<!-- AUTO-DISCOVERED LOCAL SKILLS -->[\s\S]*?<!-- END AUTO-DISCOVERED LOCAL SKILLS -->\r?\n*', "`n")
+    $cleaned = $cleaned.TrimEnd()
+
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine($cleaned)
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('<!-- AUTO-DISCOVERED LOCAL SKILLS -->')
+    [void]$sb.AppendLine('## Auto-Discovered Local Skills (Generated by deploy.ps1)')
+    [void]$sb.AppendLine('')
+
+    $active = @($Discovery.ActiveSkills)
+    $dormant = @($Discovery.DormantNames)
+
+    if ($active.Count -gt 0) {
+        [void]$sb.AppendLine('| Skill | Source | Purpose / Trigger |')
+        [void]$sb.AppendLine('|---|---|---|')
+        foreach ($s in $active) {
+            $safeDesc = ([string]$s.Description).Replace('|', '/').Trim()
+            [void]$sb.AppendLine(('| `{0}` | `{1}` | {2} |' -f $s.Name, $s.Source, $safeDesc))
+        }
+    } else {
+        [void]$sb.AppendLine('No additional local/community skills were detected during deploy. Run `.\workflow\install-community-skills.ps1` to install the curated community skill pack, then re-run `.\workflow\deploy.ps1`.')
+    }
+
+    if ($dormant.Count -gt 0) {
+        $bdkItems = @($dormant | Where-Object { $_ -like 'bdk-*' })
+        $otherDormant = @($dormant | Where-Object { $_ -notlike 'bdk-*' })
+        $summaryTokens = [System.Collections.Generic.List[string]]::new()
+        if ($bdkItems.Count -gt 0) {
+            $summaryTokens.Add(('`bdk-*` ({0})' -f $bdkItems.Count))
+        }
+        foreach ($od in $otherDormant) {
+            $summaryTokens.Add(('`{0}`' -f $od))
+        }
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine(('_Dormant IDE/platform skills ignored unless explicitly requested ({0}): {1}._' -f $dormant.Count, ($summaryTokens -join ', ')))
+    }
+
+    [void]$sb.AppendLine('<!-- END AUTO-DISCOVERED LOCAL SKILLS -->')
+    Write-Utf8NoBom -Path $AgentsMdPath -Content $sb.ToString()
+}

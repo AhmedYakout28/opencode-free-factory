@@ -49,6 +49,7 @@ $requiredFiles = @(
     'workflow\start-factory.ps1',
     'workflow\sync-providers.ps1',
     'workflow\connect-free-providers.ps1',
+    'workflow\install-community-skills.ps1',
     'workflow\PROVIDERS-CATALOG.md',
     'workflow\MODEL-BENCHMARKS-GUIDE.md',
     'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
@@ -65,7 +66,7 @@ $requiredFiles = @(
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {
-    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.1 files present."
+    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.2 files present."
 } else {
     Report-Check -Status 'FAIL' -Label '01-RequiredFiles' -Detail ("Missing: " + ($missingReq -join ', '))
 }
@@ -334,7 +335,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
@@ -380,6 +381,7 @@ if ($isGitRepo) {
 
     $trackedForbidden = @()
     $secretHits = [System.Collections.Generic.List[string]]::new()
+    $portabilityHits = [System.Collections.Generic.List[string]]::new()
     $gitScanCompleted = $false
     $gitScanError = $null
     $gitCmd = Get-Command git -ErrorAction SilentlyContinue
@@ -413,6 +415,39 @@ if ($isGitRepo) {
                             }
                         }
                     }
+
+                    $publicDocRels = @(
+                        'AGENTS.md',
+                        'README.md',
+                        'agents\maestro.md',
+                        'agents\executor.md',
+                        'agents\auditor.md',
+                        'commands\build.md',
+                        'commands\resume.md',
+                        'workflow\README.md',
+                        'workflow\SKILLS-AND-PLUGINS-GUIDE.md'
+                    )
+                    $personalLeakRegex = '(?i)(?:D:\\Projects|C:\\Users\\Administrator|C:/Users/Administrator)'
+                    foreach ($pRel in $publicDocRels) {
+                        $pFull = Join-Path $ConfigRoot $pRel
+                        if (Test-Path $pFull) {
+                            $pHits = Select-String -Path $pFull -Pattern $personalLeakRegex -ErrorAction SilentlyContinue
+                            foreach ($ph in $pHits) {
+                                $portabilityHits.Add("${pRel}:$($ph.LineNumber)")
+                            }
+                        }
+                    }
+
+                    $repoAgentsPath = Join-Path $ConfigRoot 'AGENTS.md'
+                    if (Test-Path $repoAgentsPath) {
+                        $repoAgentsText = [System.IO.File]::ReadAllText($repoAgentsPath, [System.Text.Encoding]::UTF8)
+                        if ($repoAgentsText -match '<!--\s*AUTO-DISCOVERED LOCAL SKILLS\s*-->') {
+                            $portabilityHits.Add('AGENTS.md:AUTO_DISCOVERED_MARKER')
+                        }
+                        if ($repoAgentsText -match 'bdk-\*' -or $repoAgentsText -match '\bgame-development\b') {
+                            $portabilityHits.Add('AGENTS.md:HOST_SPECIFIC_SKILLS')
+                        }
+                    }
                 }
             }
         } finally {
@@ -420,8 +455,8 @@ if ($isGitRepo) {
         }
     }
 
-    if ($gitScanCompleted -and $missingGi.Count -eq 0 -and @($wtForbidden).Count -eq 0 -and $trackedForbidden.Count -eq 0 -and $secretHits.Count -eq 0) {
-        Report-Check -Status 'PASS' -Label '10-SecretAndGitHygiene' -Detail 'Git index and worktree clean: zero service.json, logs, state files, or token patterns.'
+    if ($gitScanCompleted -and $missingGi.Count -eq 0 -and @($wtForbidden).Count -eq 0 -and $trackedForbidden.Count -eq 0 -and $secretHits.Count -eq 0 -and $portabilityHits.Count -eq 0) {
+        Report-Check -Status 'PASS' -Label '10-SecretAndGitHygiene' -Detail 'Git index and worktree clean: zero service.json, logs, state files, token patterns, or personal portability leaks.'
     } else {
         $parts = @()
         if ($gitScanError) { $parts += $gitScanError }
@@ -429,6 +464,7 @@ if ($isGitRepo) {
         if (@($wtForbidden).Count -gt 0) { $parts += "Worktree forbidden: $((@($wtForbidden) | ForEach-Object { $_.Name }) -join ',')" }
         if ($trackedForbidden.Count -gt 0) { $parts += "Tracked forbidden: $($trackedForbidden -join ',')" }
         if ($secretHits.Count -gt 0) { $parts += "Secret matches: $($secretHits -join ',')" }
+        if ($portabilityHits.Count -gt 0) { $parts += "Portability leaks: $($portabilityHits -join ',')" }
         Report-Check -Status 'FAIL' -Label '10-SecretAndGitHygiene' -Detail ($parts -join ' | ')
     }
 } else {
