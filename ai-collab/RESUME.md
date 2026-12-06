@@ -4,37 +4,30 @@
 > Read files in this exact order before taking action:
 > 1. `ai-collab/RESUME.md` (this file)
 > 2. `ai-collab/STATE.md`
-> 3. `ai-collab/rounds/003/codex-review-brief.md` (Round 003 live stress-test telemetry, 6 bottlenecks fixed, & Codex review brief)
-> 4. `ai-collab/rounds/002/decision.md` (prior rounds, CI & test history)
+> 3. `ai-collab/rounds/004/codex-review-brief.md` (Round 004 Seera Coffee forensic telemetry & `v2.3` co-design brief)
 >
-> **Do not** re-run or re-plan completed steps below, **do not** push directly to `main`, and **do not** tag `@codex review` unless the user explicitly asks.
+> **Do not** re-run or re-plan completed `v2.2` steps on `main`, and **do not** implement `v2.3` runtime changes on `ai/round-004` until Codex Gate-1 feedback is reviewed.
 
 ---
 
 ## 1. Active Workspace & Git Coordinates
 
-- **Active Repository**: `https://github.com/AhmedYakout28/opencode-free-factory` (Public)
+- **Active Repository**: `https://github.com/AhmedYakout28/opencode-free-factory` (Public, MIT)
 - **Local Repo Path**: `<workspace-root>/opencode-free-factory`
-- **Active Branch**: `ai/round-001` (base: `main` @ `79208d4`)
-- **Open PR**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1
+- **Active Branch**: `ai/round-004` (base: `main` @ `a7e03ef`)
 - **Live OpenCode Config Target**: `<user-home>/.config/opencode`
-- **Latest Backup Snapshot**: `<user-home>/.config/opencode-backups/backup-20261206-111603-905`
 
 ---
 
-## 2. Where We Are Right Now (v2.1 + Post-Stress-Test Hardening + Round 003 Codex Brief)
+## 2. Where We Are Right Now (`v2.2` Shipped -> `v2.3` Co-Design Gate 1)
 
-- **Codex Review Brief**: [`ai-collab/rounds/003/codex-review-brief.md`](./rounds/003/codex-review-brief.md) — summarizes live `$0.00` stress test ("مداد" / `midad-agency`: `31` sessions, `~109.3M` tokens, `76` files), all **8** forensic bottlenecks fixed (including upstream `opencode-runtime-fallback@0.3.1` provider-wide gap & compaction 429 loop), and **5** review questions for Codex.
-- **Default Preset**: `strict-free-no-copilot` (strictly `$0/0` zero-billing cloud routes). `free-plus-copilot` is fail-closed behind `OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true` (`$0` additional-usage stop-usage budget), and `google/*` is fail-closed behind `OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`.
-- **Lean 3-Role Crew + `opencode/auto` + 4 Bundled Tier-S Skills**: `maestro` (`deepseek-v4.1-flash-free#high`), `executor` (`flint-40b-free#high`), `auditor` (`iceman-free`) + `opencode-runtime-fallback@0.3.1` (`tenant` / `quota exceeded` patterns added) + `opencode-dcp@2.0.6` + `plugins/factory-auto-router.js` (`opencode/auto`, `retryAfterMs` persisted provider cooldowns `3m..12h`, subagent cooldown pre-emption) + **4** Tier-S skills (`concise-output`, `systematic-debugging`, `strict-verification`, `arabic-web-design-media`).
-- **Verification**:
-  - `.\workflow\health-check.ps1`: `PASS=13 WARN=0 FAIL=0` (full-chain round-robin validation, strict primary `family` diversity + opaque `is_auto_router` ban, fail-closed `git` secret check, `27` required files, `retry_on_errors`).
-  - `.\workflow\test-deploy.ps1`: `exit 0` across all **20** regression groups (Tests 1–18 + Test 19 `retryAfterMs` persisted cooldown & subagent pre-emption + Test 20 4th Tier-S skill & agent guardrails).
-- **Windows CI**: `.github/workflows/ci.yml` runs `health-check.ps1 -OfflineCatalogOnly` and `test-deploy.ps1` (all 20 groups including Node unit tests) on `windows-latest` using Windows PowerShell 5.1.
-- **Dynamic Provider Expansion**: **14** free providers & gateways in `workflow/connect-free-providers.ps1` (`All` / `ExtraGateways`); `kilo/recursive/flint-v1.1:free` (`93`) & `tokenharbor/deepseek-v4.1-flash:free` (`92`) ranked above tight-quota `inferx/Qwen3-Coder-Next-FP8` (`89`); `workflow/sync-providers.ps1` requires `-ProbeLive` for active admission, isolates unprobed discovery in `pending_unverified_candidates`, validates all nested cost fields (`Test-ZeroCostMetadata`), and rolls back atomically on failure.
+- **Shipped on `main` (`a7e03ef`)**:
+  - Lean 3-role cross-family crew (`maestro`, `executor`, `auditor`), `opencode-runtime-fallback@0.3.1`, `opencode-dcp@2.0.6`, `plugins/factory-auto-router.js` (`opencode/auto`, persisted `retryAfterMs` cooldowns, Turn-0 `cooldown_preempt`, fail-closed `NoHealthyRouteError`).
+  - Dynamic Skill Auto-Discovery in `workflow/deploy.ps1` + optional 10-skill community installer (`workflow/install-community-skills.ps1`) + cross-edition Windows PowerShell 5.1 & PowerShell 7 CI (`PASS=13 WARN=0 FAIL=0`, `23/23` regression groups).
+- **Round 004 Brief**: [`ai-collab/rounds/004/codex-review-brief.md`](./rounds/004/codex-review-brief.md) — documents live `seera-coffee` telemetry (`11` sessions, `34.73M` tokens, `$0.0000`, `2` quota errors in `619` msgs, `32` skill loads, `199.2m` runtime breakdown) and proposes 6 `v2.3` levers (`executor` adaptive effort, phase pre-audit contract checks, unified browser QA harness, tighter DCP pruning, `/brainstorm` command, selective community skill routing).
 
 ---
 
 ## 3. Quick Handoff Prompt (Copy-Paste When Switching Models)
 
-> Read `ai-collab/RESUME.md`, `ai-collab/STATE.md`, and `ai-collab/rounds/002/decision.md` in `AhmedYakout28/opencode-free-factory` (branch `ai/round-001`, PR #1). Continue strictly from the current state without redoing verified steps, reply in Arabic, and do not trigger `@codex review`.
+> Read `ai-collab/RESUME.md`, `ai-collab/STATE.md`, and `ai-collab/rounds/004/codex-review-brief.md` in `AhmedYakout28/opencode-free-factory` (branch `ai/round-004`). Continue strictly from the Gate-1 Codex review state without redoing shipped `v2.2` work, and reply concisely in Arabic.

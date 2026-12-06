@@ -1,16 +1,13 @@
 # Workflow State
 
-- **Current Round**: `003` (Post-stress-test hardening + Codex brief on `ai/round-001` / PR #1)
-- **Current Feature**: `opencode-free-factory-v2.1` (Lean 3-Role Orch + `opencode-dcp` + Fail-Closed Billing Gates + `opencode/auto` + 4 Tier-S Skills)
-- **Active Branch**: `ai/round-001` (branched from `main` @ `79208d4`)
+- **Current Round**: `004` (`v2.3` Speed x Quality Optimization Co-Design on `ai/round-004` / PR #2)
+- **Shipped Baseline on `main`**: `v2.2` @ `a7e03ef` (Dynamic Skill Auto-Discovery, 10-skill Community Installer, Public README + MIT License, Cross-Edition PS 5.1 & PS 7 CI green)
+- **Active Branch**: `ai/round-004` (branched from `main` @ `a7e03ef`)
 - **Base Branch**: `main`
-- **Remote / PR Status**: `OPEN` — `https://github.com/AhmedYakout28/opencode-free-factory`, PR #1: `https://github.com/AhmedYakout28/opencode-free-factory/pull/1`
-- **Status**: `ROUND_003_STRESS_TEST_HARDENING_AND_CODEX_BRIEF_READY`
-- **Last Completed Action (Round 003, 2026-12-06)**:
-  - Conducted forensic audit of real `$0.00` stress test ("مداد" / `midad-agency`: `31` sessions, `~109.3M` tokens, `76` files, `132` model switches, `0` exhaustions, plus `opencode.log` & `opencode-runtime-fallback@0.3.1`) and fixed all **8** discovered bottlenecks:
-    1. Added `parseCooldownFromError` (extracts real `retryAfterMs` clamped `3m..12h`, bridging upstream `isProviderWideRateLimitError()` for `provider.free-limit`, `free-models-per-day`, and `tenant quota exceeded`), disk cooldown persistence (`factory-auto-cooldown.state.json`), and subagent + compaction child cooldown pre-emption (`isCooledPreempt` skipping `enabled: false` probes) in `plugins/factory-auto-router.js`.
-    2. Added `'quota exceeded'` and `'tenant'` patterns to `workflow/common.ps1`; adjusted `inferx/Qwen3-Coder-Next-FP8` executor weight (`94 -> 89`) in `allowlist.json` & `sync-providers.ps1` so `kilo/recursive/flint-v1.1:free` (`93`) & `tokenharbor/deepseek-v4.1-flash:free` (`92`) lead executor fallback.
-    3. Added `skills/arabic-web-design-media/SKILL.md` (4th Tier-S bundled skill, `27` managed files), mandatory skill loading & `prune`/shell-batching in `agents/*.md`, `Step 0.5` Workspace & Ambiguity Guard + subagent/manual-override/duplicate-executor bans in `agents/maestro.md`, and Semantic Accuracy rules in `agents/auditor.md`.
-    4. Extended `workflow/test-deploy.ps1` to **20** regression groups (Tests 19 & 20) and wrote [`ai-collab/rounds/003/codex-review-brief.md`](./rounds/003/codex-review-brief.md).
+- **Status**: `ROUND_004_GATE_1_FORENSIC_BRIEF_READY_FOR_CODEX`
+- **Last Completed Action (2026-12-06)**:
+  - Shipped `v2.2` to `main` (`a7e03ef`), verified clean `PASS=13 WARN=0 FAIL=0` in `health-check.ps1`, `23/23` regression groups passing on both Windows PowerShell 5.1 and PowerShell 7.7.0, and green GitHub Actions CI (`47646718498`).
+  - Conducted live forensic audit of Stress Test #2 (`seera-coffee`, Phases 1–3 complete / Phase 3 re-audit active: `11` sessions, `34.73M` tokens, `$0.0000` cost, `99%` reduction in quota errors vs Round 003, live `54ms` `kilo` failover, live Turn-0 `cooldown_preempt`, `32` auto-loaded skills, `199.2m` wall time driven primarily by `executor` `#high` latency + `38` fragmented CLI browser calls + `100%` Audit-1 `FIX` loops).
+  - Authored [`ai-collab/rounds/004/codex-review-brief.md`](./rounds/004/codex-review-brief.md) with telemetry, our 6-lever `v2.3` proposal (including `/brainstorm`), and 6 co-design questions for Codex.
 - **Next Action**:
-  1. Hand [`ai-collab/rounds/003/codex-review-brief.md`](./rounds/003/codex-review-brief.md) on PR #1 (`ai/round-001`) to Codex for final architectural review & merge approval into `main`.
+  1. Open PR #2 from `ai/round-004` -> `main` and invite `@codex review` on the Round 004 brief before implementing any `v2.3` runtime changes.
