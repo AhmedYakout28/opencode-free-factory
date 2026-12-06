@@ -1,98 +1,84 @@
-# Round 004 — Architecture Decision Document & A/B Plan (`v2.3` Co-Design)
+# Round 004 — Architecture Decision Document (`v2.3` Narrowed Gate-1 Resolution)
 
-- **Round**: `004` (`v2.3` Speed × Quality Optimization)
+- **Round**: `004` (`v2.3` Stability, Reliability & Measurable Performance)
 - **Branch / PR**: `ai/round-004` / PR `#2` -> `main` (`a7e03ef`)
-- **Gate**: **Gate 1 (Design & Review Only — awaiting Codex sign-off before any Gate 2 runtime PRs)**
+- **Gate**: **Gate 1 Finalized — Implementation Starts in Isolated PR-A (`ai/v2.3-pr-a-p0-runtime`)**
 - **Companion Evidence**: [`codex-review.md`](./codex-review.md) & [`codex-review-brief.md`](./codex-review-brief.md)
 
 ---
 
-## 1. Point-by-Point Disposition of Codex Gate-1 Review
+## 1. Narrowed `v2.3` Scope & Exclusions
 
-| Review Item | Status | How Resolved in Round 004 |
+Per Codex's Gate-1 approval, **`v2.3` = Stability, Reliability, and Measurable Performance** only:
+
+- **Included in PR-A (P0 Runtime Fixes — Immediate)**:
+  1. **P0-A**: Single-authority fallback & persisted cooldown engine (Option C).
+  2. **P0-B**: Runtime workspace containment via `ctx.tool.transform`.
+  3. **P0-C**: Single write-capable `executor` concurrency lock + deterministic temp QA & preview server cleanup across success, failure, cancellation, and interruption.
+- **Deferred to P1 (ONLY after PR-A is verified and merged/green)**:
+  1. Audit actual agent/model/variant resolution (`#low` trace in Phase 4).
+  2. Controlled A/B experiment on `executor` effort (`#medium` vs `#high`) — do not alter default before A/B evidence.
+  3. Reduce fragmented Browser QA CLI calls using existing tooling (zero unnecessary dependencies), keeping independent `auditor` verification intact.
+- **Explicitly Excluded from `v2.3` (Out of Scope)**:
+  - No Checkpoint/Resume expansion
+  - No Watchdog feature
+  - No advanced tracing/dashboard
+  - No Parallel Execution feature
+  - No `/brainstorm` command
+  - No selective community skill expansion
+  - No DCP `maxContextLimit` threshold change without A/B evidence (`65%` unchanged in `opencode.json`)
+  - No unrelated refactoring
+
+---
+
+## 2. Gate-1 Architectural Resolution: Why Option B Fails and Option C Solves P0-A
+
+### 2.1 Installed External Fallback Plugin Analysis (`opencode-runtime-fallback@0.3.1`)
+
+Direct inspection of `<user-home>/.cache/opencode/npm/opencode-runtime-fallback@latest/.../dist/` (`package.json` `0.3.1`, `chunk-xxy9y228.js`, `chunk-7t89ck77.js`) confirms four structural reasons **`factory-auto-router` cannot control `opencode-runtime-fallback@0.3.1` via Option B**:
+
+1. **`configuredChain()` unconditionally prepends cooled primary models**: `configuredChain(agent)` (`chunk-xxy9y228.js#L1001-L1010`) merges resolved agent config + static `opencode-fallback.jsonc` once and executes `if (primary && !models.includes(primary)) models.unshift(primary);`. `factory-auto-router` only hooks `provider.transform`, `session.hook("retry")`, and `session.hook("prompt")` — none of these APIs can mutate `opencode-runtime-fallback`'s private in-memory `resolvedAgents` or `chain(agent)` list after startup (`loadPluginConfig()` runs once in `setupV22`).
+2. **Silently resetting in-memory cooldowns on `180s` boundary**: `opencode-runtime-fallback` stores `failedModels` per session purely in memory (`chunk-7t89ck77.js#L929-L940`) using static `cooldown_seconds` (`180s`), completely unaware of `<user-home>/.config/opencode/factory-auto-cooldown.state.json`'s persisted `retryAfterMs` lockouts (up to `12h` / `10.2h` observed live).
+3. **`track()` erases fallback history whenever `factory-auto-router` switches models**: In `chunk-xxy9y228.js#L1020-L1028`, `track()` checks `if (!state || !state.pending && state.fallback.currentModel !== name)` and re-initializes `createFallbackState(name)` with an empty `failedModels` Map. Every router `cooldown_preempt` wiped the fallback plugin's local memory of failed `opencode/*` primaries, letting index `0` re-fire continuously (`30/37` dispatches ping-ponged back to cooled primaries).
+4. **Unchecked `prompt()` recovery + narrow `isProviderWideRateLimitError()`**: `prompt()` (`chunk-xxy9y228.js#L1183`) automatically reverts to `originalModel` after `180s` without re-validating persisted cooldowns, and `chunk-7t89ck77.js#L1198-L1203` treats only `/workspace\s+input\s+tokens?\s+per\s+minute/i` as provider-wide (missing `FreeUsageLimitError`, `free-models-per-day`, `tenant quota exceeded`).
+
+### 2.2 Selected Architecture — Option C: Single-Authority Router + Fallback Engine in Repo-Controlled Code
+
+| Decision Option | Trade-Offs | Verdict |
 |---|---|---|
-| Telemetry correction #1 (denominators) | `ACCEPTED` | [`codex-review-brief.md`](./codex-review-brief.md) distinguishes combined subagent session-minutes (`841.9m`: `executor 90.8%`, `auditor 9.2%`) from `maestro` wall-clock (`588.8m`). |
-| Telemetry correction #2 (session IDs & roles) | `ACCEPTED` | All `19` sessions (`1 maestro + 8 auditor + 10 executor`) enumerated with exact `ses_*` IDs and consistent role classifications. |
-| Telemetry correction #3 (DB vs provider billing) | `ACCEPTED` | `db_cost = $0.0000` reported strictly as DB-recorded cost; external provider billing statements explicitly marked `UNVERIFIED`. |
-| Telemetry correction #4 (causal vs observed) | `ACCEPTED` | Round 003 vs Round 004 framed strictly as an observed cross-project comparison, never a controlled causal benchmark. |
-| Telemetry correction #5 (reproducible evidence) | `ACCEPTED` | Sanitized `node:sqlite` queries and PowerShell log extraction commands documented; offline Lighthouse/axe scores marked `UNVERIFIED`. |
-| P1 Adaptive Executor Effort (`#medium` vs `#high`) | `ACCEPTED` | Prioritized at P1 with mandatory variant/router behavior audit + A/B experiment before altering defaults. |
-| P1 Contract-First Verification | `ACCEPTED` | Prioritized at P1; explicit executable checks in `01-plan.md`, keeping independent `auditor` sign-off intact. |
-| P1 Reusable Browser QA Harness | `ACCEPTED` | Prioritized at P1; expands checks to catch visual regressions exposed in `seera-coffee` PNGs (skip-link visibility, sticky header overlap). |
-| P2 DCP Threshold (`65%` vs `50%`) | `ACCEPTED` | Default remains `65%`; gated behind controlled A/B experiment (Section 3.2). |
-| P2 Selective Skill Routing + Telemetry | `ACCEPTED` | Task-scoped primary craft skill selection + bundled vs host vs community-installed counters. |
-| P2 Progress & Inactivity Monitor | `ACCEPTED` | Non-destructive activity/gap telemetry with inactivity warnings instead of fixed wall-clock kills. |
-| P3 `/brainstorm` Optional Workflow | `ACCEPTED` | Scoped as optional interactive pre-plan command while keeping `/build` autonomous and untouched. |
+| Option A: Patch npm cache (`opencode-runtime-fallback@0.3.1`) | Violates Gate-1 guardrail (fragile across OpenCode cache reinstalls/upgrades) | Rejected |
+| Option B: Keep `opencode-runtime-fallback` alongside router cooldown state | Cannot control private `configuredChain()`, `track()`, or `180s` memory reset (`Codex P1`) | Rejected |
+| **Option C (Selected): Consolidate fallback dispatch + persisted cooldowns into repo-owned `plugins/factory-auto-router.js` + `lib/*.js` and remove `"opencode-runtime-fallback"` from `opencode.json`** | Clean single ownership, zero npm cache hacks, full atomic persistence + `retryAfterMs` awareness, 100% testable under repo regressions, reversible via 1 config diff | **ACCEPTED** |
+
+**Exact Mechanism in Option C**:
+- `opencode.json` removes `"opencode-runtime-fallback"` from `plugins[]` (retaining `"opencode-dcp"` untouched at `65%`).
+- `workflow/health-check.ps1` Check 03 enforces single ownership by failing closed if `"opencode-runtime-fallback"` is present alongside `factory-auto-router.js`.
+- `lib/cooldown-fallback.js` + `plugins/factory-auto-router.js` own the complete lifecycle using verified OpenCode v2 plugin APIs (`ctx.provider.transform`, `ctx.model.list`, `ctx.agent.get`, `ctx.session.hook("retry"|"prompt"|"context"|"model.request"|"compaction")`, `ctx.session.wait`/`switchModel`/`prompt`/`interrupt`, `ctx.event.subscribe`, `ctx.tool.transform`):
+  - **Never prepends primary at index 0**; always consults merged disk + memory `cooldownMap` (both `<baseId>` and `provider:<providerID>`).
+  - **Never resets cooldowns** when switching models or restarting processes (atomic temp-file + rename merge-save to `factory-auto-cooldown.state.json`).
+  - **Deterministic All-Cooled Last Resort**: returns structured `reason: "all_candidates_cooled"` (`cooledCount`, `earliestRetryAtMs`, `retryAfterMs`, `earliestCandidate`), emits a single `all_candidates_cooled` log event, sets `event.decision = { retry: false }`, and performs `0` blind/paid `switchModel` dispatches.
 
 ---
 
-## 2. Prioritized `v2.3` Architecture Decision Matrix
+## 3. Concrete PR-A Enforcement Designs (`P0-B` & `P0-C`)
 
-### P0 — Newly Discovered Runtime & Orchestration Blockers (Elevated Above Speed Tuning)
+### 3.1 P0-B: Runtime Workspace Containment (`lib/workspace-guard.js`)
+- Hooks `grep`, `glob`, `read`, `write`, `edit` via `ctx.tool.transform`.
+- Detects multi-repo parent directories (`isMultiRepoParentDir`: zero repo markers in launch dir + `>=2` immediate child repo dirs, or user home root) and resolves active deliverable root (`OPENCODE_ACTIVE_PROJECT_ROOT` -> `<launchDir>/.opencode/workspace-scope.json` -> `<launchDir>/.opencode/work/*/STATE.md` `Deliverable Root:` -> single-repo `launchDir`).
+- Blocks parent-root recursive searches and sibling-repo escapes (`../sibling`) with `WorkspaceContainmentError`, while always permitting `.opencode/work/**` inside `<launchDir>` and explicit narrow overrides in `.opencode/workspace-allowlist.json` (`readOnly: true` enforced against `write`/`edit`).
 
-| Proposal | Options & Trade-Offs | Risks & Mitigations | Measurable Acceptance Criteria |
-|---|---|---|---|
-| **P0.1 Eliminate Fallback ↔ Router Ping-Pong Loop** | **Option A**: Patch `opencode-runtime-fallback` in npm cache to read `factory-auto-cooldown.state.json`. *Con*: fragile across cache updates.<br>**Option B (Recommended)**: Make repo-owned `factory-auto-router` the unified cooldown authority — normalize cooldown state reads, track `configuredChain()` index-0 primary skip logic cleanly, and strip cooled models from effective dispatch/fallback selection without brittle npm cache edits. | *Risk*: Silent fallback chain starvation if all free models cool simultaneously.<br>*Mitigation*: Explicit last-resort fallback warning + deterministic cooldown expiry sort (`earliest-expiry` next). | `0` ping-pong round-trips (`kilo/openrouter -> cooled opencode primary -> kilo`) in simulation/replay tests; `cooldown_preempt` prevents repeat calls to cooled primaries for full cooldown duration (`10.2h` / actual expiry). |
-| **P0.2 Workspace Containment & Single-Executor Lock** | **Option A**: Prompt guidance only (status quo — failed in Phase 4, costing `333.8m` & `8.07M` tokens on sibling repo grep).<br>**Option B (Recommended)**: Enforce deliverable-root scoping on `grep`/`glob`/file tools inside `/build` phases, enforce **at most 1 active `executor`** per phase/fix sequence, and mandate end-of-run cleanup of temp QA files and preview HTTP processes. | *Risk*: Blocking cross-repo template lookup when genuinely needed.<br>*Mitigation*: Explicit allowlist parameter or `maestro`-only pre-plan read before Phase 1 starts. | `0` sibling-repo grep calls during `/build`; max `1` active `executor` per phase unless a disjoint sharded read-only check is specified; `0` stray `.md`/`.mjs` QA scripts or orphaned HTTP servers left in deliverable directory. |
-
-### P1 — Quality-Per-Minute Core Improvements
-
-| Proposal | Options & Trade-Offs | Risks & Mitigations | Measurable Acceptance Criteria |
-|---|---|---|---|
-| **P1.1 Verify Router Variant Handling & Adaptive Effort** | **First Audit Step (Required)**: Verify why Phase 4 ran `tokenharbor/deepseek-v4-flash:free#low` — map exact interaction between `opencode-fallback.jsonc` per-agent variants, `factory-auto-router`, and `opencode` runtime.<br>**Target Design**: Test `#medium` default on Phase 1–N implementation while escalating automatically to `#high` for complex state/pricing/security logic or any `FIX` re-audit loop, keeping cross-family primary diversity (`maestro`, `executor`, `auditor` on distinct families). | *Risk*: Lowering effort blindly increases first-pass audit rejections and wipes out wall-clock savings.<br>*Mitigation*: Keep `#high` baseline untouched until A/B Experiment 1 clears all quality gates. | Verified variant trace across agent config -> plugin -> DB `message.data`; Experiment 1 achieves higher quality-per-minute without lowering first-pass audit acceptance rate. |
-| **P1.2 Contract-First Verification in `01-plan.md`** | Require each phase in `01-plan.md` to declare concrete executable checks (CLI command + DOM/logic invariant + negative/empty-content assertions). `executor` runs and logs command output before handoff; `auditor` independently re-executes and reviews source + visuals. | *Risk*: Brittle string-matching checks or self-audit rubber-stamping.<br>*Mitigation*: Assert structural invariants (e.g., every `<h3>`/`<h2>` card/step has non-empty sibling text, zero placeholder bytes) and forbid `auditor` from skipping independent checks. | `100%` of phases contain runnable contract checks; catches defects like `about.html` L122/L152 empty sections prior to Phase 5 polish. |
-| **P1.3 Unified Deterministic Browser + Layout QA Harness** | Replace `16+` ad-hoc `qa-*.mjs` scripts and `121`-call fragmented shell loops with **one** repo-managed Playwright script reusing existing local browser tooling (zero new runtime npm dependencies). Checks: console/page errors, HTTP `>=400` failures, `naturalWidth === 0` images, RTL `scrollWidth <= innerWidth`, **sticky header / `<h1>` collision & non-`:focus` visible skip-link bounding-box checks**, critical user flows (filters + cart totals), plus full-page screenshots. | *Risk*: Environment lacking local Chromium/Playwright binary.<br>*Mitigation*: Preflight browser availability check with structured `UNVERIFIED` status if binary unavailable rather than noisy partial scripts. | Reduces browser QA tool calls per audit from `40–121` to `<= 3` deterministic runs while detecting visual geometry bugs missed by text-only DOM checks. |
-
-### P2 — Context, Skill & Observability Tuning
-
-| Proposal | Options & Trade-Offs | Risks & Mitigations | Measurable Acceptance Criteria |
-|---|---|---|---|
-| **P2.1 DCP Prune Threshold (`65%` vs `50%`)** | Keep `65%` production default during Gate 2 initial PRs; evaluate `50%` solely via Experiment 2. | *Risk*: Over-aggressive pruning at `50%` drops earlier schema/CSS decisions, causing subtle regressions (`about.html`-style omissions). | Promote `50%` only if Experiment 2 shows lower latency/compaction interrupts with zero regression in context retention or rework rate. |
-| **P2.2 Selective Skill Routing & Telemetry** | Classify skills into **core** (`concise-output`, `strict-verification`, `systematic-debugging`), **task-scoped craft** (max `1` primary domain skill by task match unless multi-domain justified), and **community-installed** (lazy-matched by task tags rather than prompt bloat). Add counter logs distinguishing `bundled` vs `host` vs `community` skill loads. | *Risk*: Missing a helpful community skill.<br>*Mitigation*: Clear index table with 1-line triggers in `AGENTS.md` (already discovered dynamically via `deploy.ps1`). | Skill-load logs classify `bundled` / `host` / `community` (`100%` attribution); `>=1` task-matched community skill activates on relevant workloads without prompt bloat. |
-| **P2.3 Non-Destructive Subagent Progress & Inactivity Monitor** | Track `started_at`, `last_event_at`, `elapsed_min`, `idle_gap_sec`, and `tool_count` per active subagent session in heartbeat/logs. Emit warning events when `idle_gap_sec` exceeds threshold (e.g., `180s` stalled grep/transport) and log phase checkpoints — **never** terminate a healthy subagent purely on total wall-clock elapsed. | *Risk*: False-positive warnings during slow large file writes or reasoning pauses.<br>*Mitigation*: Warning-only telemetry on long quiet gaps + diagnostic dump of last active tool call so `maestro` or human sees *where* time goes. | Captures exact gap root cause (e.g., distinguishing `1,331s` transport stall vs active multi-file editing) with `0` forced terminations of healthy sessions. |
-
-### P3 — Workflow Ergonomics & Backlog Hardening
-
-| Proposal | Summary & Scope | Acceptance Criteria |
-|---|---|---|
-| **P3.1 Optional `/brainstorm` Command** | Interactive pre-planning discovery command (asks target audience, branch details, visual direction, optional features, then writes seed brief for `/build`). Keeps `/build` `100%` autonomous with zero prompt interrupts. | Passing `/brainstorm` smoke test; `/build` behavior completely unchanged when invoked directly. |
-| **P3.2 PowerShell Diagnostics Determinism** | Use explicit `[StringComparer]::Ordinal` sorting in repo diagnostics/manifest scripts and add atomic file reload retry if transient write locks occur. | Passes `health-check.ps1` and cross-edition CI (`PS 5.1` + `PS 7.7+`) cleanly. |
+### 3.2 P0-C: Executor Concurrency Lock & Cleanup (`lib/executor-guard.js`)
+- Hooks `subagent`, `write`, `shell` via `ctx.tool.transform` plus session terminal events (`session.idle`, `session.execution.succeeded`, `session.execution.failed`, `session.execution.interrupted`, `session.deleted`) and `AbortSignal` + plugin `dispose()`.
+- Enforces **at most 1 active write-capable agent** (`executor` / `build`; `auditor` unaffected) via in-memory lease + PID-verified disk lockfile; concurrent duplicates fail fast with `ExecutorConcurrencyError`.
+- Tracks spawned preview server PIDs and newly written temp QA files (`qa-*.mjs`, `test_qv.mjs`, `apply-fixes.mjs`, `phase-*-audit.md`, etc. outside `.opencode/work/` and `tools/`), running deterministic cleanup on **success, failure, cancellation, and interruption**.
 
 ---
 
-## 3. Controlled A/B Experiment Plans (Before Changing Defaults)
+## 4. Measurable Acceptance Criteria for PR-A
 
-Both experiments run **after** P0 fixes (`Ping-Pong` + `Workspace Containment`) land, so measurement reflects real model/plugin tradeoffs rather than retry noise or sibling-repo grep stalls.
-
-### 3.1 Experiment 1 — Adaptive Executor Effort (`#medium` vs `#high`)
-- **Hypothesis**: `#medium` default on clean Phase implementation + automatic `#high` escalation on `FIX` rounds or flagged complexity reduces wall-clock latency without degrading first-pass audit acceptance.
-- **Control (`A`)**: Current `executor` primary `#high` across all phases (after P0 fixes).
-- **Treatment (`B`)**: `executor` `#medium` default for initial phase execution; auto-escalate to `#high` when contract complexity flag is set (auth, pricing math, RTL state engine) or on any `FIX` round.
-- **Comparable Workload**: Fixed 2-phase web + interactive state benchmark fixture (run `>= 2` repetitions per arm in the same provider quota window).
-- **Tracked Metrics**:
-  1. `maestro` wall-clock minutes and `executor` active session-minutes.
-  2. First-pass audit `PASS` rate (`%` of phases approved without `FIX` loop).
-  3. Total defects found by independent `auditor` + deterministic browser/layout QA harness.
-  4. Total rework minutes + tokens (`input`, `output`, `reasoning`, `cache_read`).
-- **Promotion Gate**: Promote `#medium` default **only if** quality-per-minute improves AND first-pass acceptance + final defect count are non-inferior (`<=` defects, zero regressions in pricing/RTL logic).
-
-### 3.2 Experiment 2 — DCP Context Prune Threshold (`65%` vs `50%`)
-- **Hypothesis**: Lowering DCP threshold from `65%` to `50%` cuts peak prompt bloat and `compaction.interrupted` risk on multi-page tasks, OR triggers premature forgetting and rework.
-- **Control (`A`)**: `65%` threshold (current baseline).
-- **Treatment (`B`)**: `50%` threshold (same model/effort config locked across A and B).
-- **Comparable Workload**: Representative multi-file, `>100`-tool-call build task mirroring `Phase 3`/`Phase 4` depth.
-- **Tracked Metrics**:
-  1. Context retention errors (dropped earlier spec constraints, duplicate file reads, missing sections).
-  2. `compaction.interrupted` count and prune invocation count.
-  3. Turn latency (`p50` / `p95`) and total wall-clock time.
-  4. Audit `FIX` rounds attributable to forgotten context.
-- **Promotion Gate**: Adopt `50%` **only if** context retention errors and context-loss rework do not increase relative to `65%` while improving latency/stability.
-
----
-
-## 4. Proposed Gate-2 PR Split (Blocked Pending Codex Sign-Off)
-
-No runtime edits will begin until Codex signs off on Gate 1 (`PR #2`):
-1. **PR-A (P0 Stability & Containment)**: Ping-pong loop elimination (`opencode-runtime-fallback` / `factory-auto-router` cooldown authority sync), workspace containment guard, single-executor phase lock, clean artifact/server teardown.
-2. **PR-B (P1 Verification & QA Harness)**: Contract-first `01-plan.md` template/auditor check + unified Playwright browser & RTL visual-geometry QA command.
-3. **PR-C (P2/P3 Observability, Skills & Ergonomics)**: Subagent progress/inactivity telemetry, selective community skill routing telemetry, `/brainstorm` command, PS ordinal hardening — followed by controlled A/B Experiments 1 & 2 and data-backed default decisions.
+1. **Zero Ping-Pong Replay Proof**: Replaying Seera Coffee's failure cadence (`opencode/flint-40b-free` 10.2h cooldown + `kilo`/`openrouter` errors across `180s`, `2h`, `8h`) produces **`0` fallback/router transitions back to cooled `opencode/*` primaries** until expiry (`+10.2h`).
+2. **All P0 Regression Groups Passing (`Groups 1–26`)**:
+   - `P0-A`: model-level cooldown, provider-wide cooldown, restart persistence, boundary/post-expiry recovery, all-candidates-cooled determinism, dual-plugin rejection in `health-check.ps1`.
+   - `P0-B`: multi-repo parent containment, sibling traversal block, narrow read-only cross-repo allowlist, single-repo escape rejection.
+   - `P0-C`: duplicate `executor` block, sequential reuse, dead-PID lock recovery, real HTTP child process teardown + stray QA cleanup across all `4` exit modes (`success`, `failure`, `cancellation`, `interruption`).
+3. **Cross-Edition Parity**: Clean exit `0` on both Windows PowerShell 5.1 (`PASS=13 WARN=0 FAIL=0` + `26/26`) and PowerShell 7 (`PASS=13 WARN=0 FAIL=0` + `26/26`).

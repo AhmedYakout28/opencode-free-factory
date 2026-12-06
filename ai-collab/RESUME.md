@@ -13,13 +13,14 @@ Any new agent session (Claude, GPT/Codex, Gemini, OpenCode) taking over this rep
 
 - **Active Repository**: `https://github.com/AhmedYakout28/opencode-free-factory` (Public, MIT)
 - **Local Repo Path**: `<workspace-root>/opencode-free-factory`
-- **Active Branch**: `ai/round-004` / PR `#2` (base: `main` @ `a7e03ef`)
+- **Gate-1 Co-Design Branch / PR**: `ai/round-004` / PR `#2` (`OPEN`, base: `main` @ `a7e03ef`)
+- **PR-A Implementation Branch**: `ai/v2.3-pr-a-p0-runtime` (P0 Runtime Fixes: Cooldown/Fallback Consolidation, Workspace Containment, Single-Executor Concurrency & Cleanup)
 - **Live OpenCode Config Target**: `<user-home>/.config/opencode`
-- **Core Regression Gate**: `.\workflow\health-check.ps1` (must show `FAIL=0 WARN=0` across `23` check groups)
-- **Rules**: Never push directly to `main`, never merge PR `#2`, never fabricate telemetry (`UNVERIFIED` when absent), and keep Gate 2 runtime edits locked until Codex signs off on `v2.3` Gate 1 (`ai/round-004`).
+- **Core Regression Gate**: `.\workflow\health-check.ps1` + `.\workflow\test-deploy.ps1` on both Windows PowerShell 5.1 and PowerShell 7
+- **Rules**: Never push directly to `main`, never merge PR `#2`, keep `v2.3` strictly scoped to **Stability, Reliability, and Measurable Performance** (no feature creep), never edit external npm caches, and qualify `db_cost = $0.0000` vs `UNVERIFIED` external billing.
 
 ## Current Checkpoint
 
-- **Gate 1 Package Updated (Awaiting Final Codex Sign-Off on PR `#2`)**:
-  - Forensic baseline (`ses_db4c9be06ffe35x7xK2xkHNU6i`, `588.8m`, `19` sessions, `2,086` msgs, `134.76M` tokens, `db_cost = $0.0000`, `41` `cooldown_preempt`, `37` `V2 fallback dispatched`), deliverable audit, P0 ping-pong + workspace containment root-causes, and controlled A/B plans are recorded under [`ai-collab/rounds/004/`](./rounds/004/).
-  - Gate 2 runtime PRs (`PR-A` P0 fixes, `PR-B` contract checks + browser/layout QA harness, `PR-C` telemetry + `/brainstorm`) remain **unstarted** per Gate-1 review discipline.
+- **Gate 1 Corrections Finalized**:
+  - Updated [`codex-review.md`](./rounds/004/codex-review.md), [`codex-review-brief.md`](./rounds/004/codex-review-brief.md), and [`decision.md`](./rounds/004/decision.md) with v2 SQLite queries, JSON-parsed time-window log extraction, DB-cost qualification, and **Option C** resolution for `opencode-runtime-fallback@0.3.1` ping-pong.
+- **Next**: Implement PR-A on `ai/v2.3-pr-a-p0-runtime`, verify PS 5.1 & PS 7 suites pass, and open PR-A for `@codex review`.

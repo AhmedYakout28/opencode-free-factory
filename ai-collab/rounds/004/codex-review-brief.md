@@ -3,7 +3,7 @@
 - **Round**: `004` (`v2.2` Stress Test #2 End-to-End Post-Mortem + `v2.3` Co-Design Gate 1)
 - **Branch / PR**: `ai/round-004` / PR `#2` -> `main` (`a7e03ef`)
 - **Gate**: **Gate 1 (Design & Review Only — zero runtime changes implemented)**
-- **Root Session**: `ses_db4c9be06ffe35x7xK2xkHNU6i` (`maestro`, `/build` autonomous workflow for Seera Coffee)
+- **Window & Scope**: `2026-12-06 1:56:16 PM -> 11:45:05 PM` local (`2026-12-06T11:56:16.801Z -> 2026-12-06T21:45:05.904Z`, `588.8m` / `~9h 49m` `maestro` wall-clock). Every `$0.0000` figure in this report denotes **database-recorded cost (`db_cost`) only**; external provider billing statements remain **`UNVERIFIED`**.
 - **Window**: `2026-12-06 1:56:16 PM -> 11:45:05 PM` local (`588.8m` / `~9h 49m` `maestro` wall-clock)
 - **Deliverable Target**: `<deliverable-root>/seera-coffee` (working artifacts at `<workspace-root>/.opencode/work/seera-coffee-brand-site`)
 
@@ -40,8 +40,8 @@
 | External provider billing | **`UNVERIFIED`** | Provider billing dashboards/invoices not inspected |
 | Total tool invocations | `1,845` | `shell: 863`, `read: 283`, `edit: 217`, `grep: 150`, `write: 119`, `skill: 55`, `execute: 48`, `glob: 39`, `prune: 38`, `subagent: 27`, `webfetch: 7` |
 | Skill loads (`55` total) | `43` bundled + `12` host `.claude` + `0` community (`0/10`) | Bundled: `concise-output (24)`, `strict-verification (12)`, `arabic-web-design-media (6)`, `systematic-debugging (1)`. Host: `browser-automation (12)`. Community-installed: `0` |
-| Auto-router log (since `2026-12-06T11:55Z`) | `cooldown_preempt: 41`, `cooldown_recorded: 17` | From `<user-home>/.local/state/opencode/factory-auto-router.log` |
-| Fallback log (since `2026-12-06T11:55Z`) | `37` `V2 fallback dispatched` events | `kilo/recursive/flint-v1.1:free -> opencode/flint-40b-free#high` (`17`), `kilo/...#high -> opencode/...#high` (`6`), `openrouter/recursive/flint-v1.1:free -> opencode/...#high` (`5`) |
+| Auto-router log (exact UTC window `11:56:16.801Z..21:45:05.904Z`) | `58` JSON records: `cooldown_preempt: 41`, `cooldown_recorded: 17` | From `<user-home>/.config/opencode/factory-auto-router.log` (parsed as JSONL and filtered by `ts`) |
+| Fallback log (exact UTC window `11:56:16.801Z..21:45:05.904Z`) | `37` `V2 fallback dispatched` events (`30` bouncing back into cooled `opencode/*` primaries) | `kilo/recursive/flint-v1.1:free -> opencode/flint-40b-free#high` (`17`), `kilo/...#high -> opencode/...#high` (`6`), `openrouter/recursive/flint-v1.1:free -> opencode/...#high` (`5`), `tokenharbor/deepseek-v4-flash:free#high -> opencode/deepseek-v4.1-flash-free#high` (`2`), plus `7` forward chain hops |
 | Lighthouse / axe-core runtime scores | **`UNVERIFIED`** | Unavailable in offline QA environment per Phase 4/5 notes |
 
 ### 2.2 Complete Session Classification Table (`19/19`)
@@ -71,7 +71,7 @@
 ### 2.3 Cross-Round Observed Comparison (Not Controlled Causal Benchmark)
 
 Round 003 (different project/workload and earlier session window) vs Round 004 (`seera-coffee`, `588.8m` full site + Playwright QA) cannot be treated as a controlled A/B benchmark due to distinct workloads, model availability, and free-tier daily quota windows. What is directly observed in Round 004:
-- Despite `16` `provider.quota` and `2` `provider.free-limit` events over `~9h 49m`, zero-cost autonomous completion succeeded without manual intervention.
+- Despite `16` `provider.quota` and `2` `provider.free-limit` events over `~9h 49m`, the run completed autonomously with **`db_cost = $0.0000` recorded in the database** and without manual intervention (**external provider billing remains `UNVERIFIED`**).
 - `opencode-runtime-fallback` and `factory-auto-router` survived daily quota exhaustion on upstream providers, **at the cost of severe ping-pong latency** once primaries entered long cooldowns.
 
 ---
@@ -83,7 +83,7 @@ Four concrete bottlenecks dominated the `588.8m` elapsed runtime:
 ### 3.1 [P0] Fallback ↔ Auto-Router Ping-Pong Loop
 - **Verified Mechanism**: In `opencode-runtime-fallback@0.3.1` (`dist/chunk-xxy9y228.js`), `configuredChain()` prepends the agent's configured `primary` at index `0` and tracks an **in-memory `180s` cooldown**, unaware of `factory-auto-cooldown.state.json`'s long provider cooldown (`10.2h` / `36,875,000ms` on quota exhaustion).
 - **Observed Impact**:
-  - Once `opencode/flint-40b-free#high` exceeded its quota window, every `180s` expiry caused `kilo` / `openrouter` failures to bounce `28` times *back* into the still-cooldown `opencode/flint-40b-free#high` primary (`17` `kilo -> opencode`, `6` `kilo#high -> opencode`, `5` `openrouter -> opencode`), only to trigger another cooldown error and bounce back via `factory-auto-router` (`41` `cooldown_preempt` events) on the next turn.
+  - Once `opencode/flint-40b-free#high` exceeded its quota window, every `180s` expiry caused `kilo` / `openrouter` failures to bounce `28` times *back* into the still-cooldown `opencode/flint-40b-free#high` primary (`17` `kilo -> opencode`, `6` `kilo#high -> opencode`, `5` `openrouter -> opencode`), plus `2` bounces from `tokenharbor/deepseek-v4-flash:free#high -> opencode/deepseek-v4.1-flash-free#high` (`30/37` total dispatches were ping-pong bounce-backs), only to trigger another cooldown error and bounce back via `factory-auto-router` (`41` `cooldown_preempt` events) on the next turn.
   - Once `openrouter` hit `free-models-per-day`, the bouncing triggered `28` `provider.transport` errors and `31` `compaction.interrupted` cycles, driving `1,201s` (`Phase 3`) and `1,331s` (`Phase 4`) single-turn stalls.
   - Note also that when Phase 4 landed on `tokenharbor/deepseek-v4-flash:free#low`, `factory-auto-router` appears to have capped/selected `#low` or followed fallback priority, highlighting the need to audit router variant normalization before mutating effort defaults.
 
@@ -136,79 +136,108 @@ Our companion [`decision.md`](./decision.md) proposes concrete trade-offs and A/
 
 ## 6. Reproducible Extraction Queries & Sanitized Raw Evidence
 
-All database telemetry in Sections 1–3 can be reproduced against `<user-home>/.local/share/opencode/opencode.db` using built-in Node `node:sqlite` (zero external dependencies):
+All database telemetry in Sections 1–3 can be reproduced against `<user-home>/.local/share/opencode/opencode.db` using built-in Node `node:sqlite` on OpenCode v2 tables (`session_v2`, `session_message`, `session_part`) — zero external dependencies:
 
 ```js
-// 1. Recursive session tree from root session ID
+// 1. Recursive session tree from root session ID (OpenCode v2 session_v2 table)
 const { DatabaseSync } = require('node:sqlite');
 const db = new DatabaseSync('<user-home>/.local/share/opencode/opencode.db', { readOnly: true });
 const rootId = 'ses_db4c9be06ffe35x7xK2xkHNU6i';
 
 const treeSql = `
 WITH RECURSIVE tree AS (
-  SELECT id, parent_id, title, time_created, time_updated, 0 AS depth
-  FROM session WHERE id = ?
+  SELECT id, parent_id, title, agent, model, cost,
+         tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,
+         time_created, time_updated, 0 AS depth
+  FROM session_v2 WHERE id = ?
   UNION ALL
-  SELECT s.id, s.parent_id, s.title, s.time_created, s.time_updated, t.depth + 1
-  FROM session s JOIN tree t ON s.parent_id = t.id
+  SELECT s.id, s.parent_id, s.title, s.agent, s.model, s.cost,
+         s.tokens_input, s.tokens_output, s.tokens_reasoning, s.tokens_cache_read,
+         s.time_created, s.time_updated, t.depth + 1
+  FROM session_v2 s JOIN tree t ON s.parent_id = t.id
 )
-SELECT id, parent_id, depth, title,
+SELECT id, parent_id, depth, title, agent, model,
        ROUND((time_updated - time_created) / 60000.0, 1) AS dur_min,
-       time_created, time_updated
+       ROUND(cost, 4) AS db_cost,
+       tokens_input, tokens_output, tokens_reasoning, tokens_cache_read
 FROM tree ORDER BY time_created;
 `;
 console.table(db.prepare(treeSql).all(rootId));
 
-// 2. Per-session messages, errors, tokens, and db_cost (no external billing inferred)
+// 2. Per-session message and error totals across the 19-session tree
 const msgSql = `
 WITH RECURSIVE tree(id) AS (
-  SELECT ? UNION ALL SELECT s.id FROM session s JOIN tree t ON s.parent_id = t.id
+  SELECT ? UNION ALL SELECT s.id FROM session_v2 s JOIN tree t ON s.parent_id = t.id
 )
 SELECT
   m.session_id,
-  json_extract(m.data, '$.agent') AS agent,
-  json_extract(m.data, '$.modelID') AS model_id,
-  json_extract(m.data, '$.providerID') AS provider_id,
   COUNT(*) AS msg_count,
-  SUM(CASE WHEN json_extract(m.data, '$.error') IS NOT NULL THEN 1 ELSE 0 END) AS error_count,
-  SUM(COALESCE(json_extract(m.data, '$.tokens.input'), 0)) AS tok_in,
-  SUM(COALESCE(json_extract(m.data, '$.tokens.output'), 0)) AS tok_out,
-  SUM(COALESCE(json_extract(m.data, '$.tokens.reasoning'), 0)) AS tok_reas,
-  SUM(COALESCE(json_extract(m.data, '$.tokens.cache.read'), 0)) AS tok_cache_read,
-  SUM(COALESCE(json_extract(m.data, '$.cost'), 0)) AS db_cost
-FROM message m
+  SUM(CASE WHEN json_extract(m.data, '$.error') IS NOT NULL THEN 1 ELSE 0 END) AS error_count
+FROM session_message m
 WHERE m.session_id IN (SELECT id FROM tree)
-GROUP BY m.session_id, agent, model_id, provider_id;
+GROUP BY m.session_id;
 `;
 console.table(db.prepare(msgSql).all(rootId));
 
-// 3. Tool & skill invocation breakdown across the tree
+// 3. Tool invocation breakdown across the 19-session tree
 const partSql = `
 WITH RECURSIVE tree(id) AS (
-  SELECT ? UNION ALL SELECT s.id FROM session s JOIN tree t ON s.parent_id = t.id
+  SELECT ? UNION ALL SELECT s.id FROM session_v2 s JOIN tree t ON s.parent_id = t.id
 )
 SELECT
-  json_extract(p.data, '$.tool') AS tool_name,
+  json_extract(p.data, '$.name') AS tool_name,
   COUNT(*) AS calls
-FROM part p
+FROM session_part p
 WHERE p.session_id IN (SELECT id FROM tree)
-  AND json_extract(p.data, '$.type') = 'tool'
+  AND p.type = 'tool'
 GROUP BY tool_name ORDER BY calls DESC;
 `;
 console.table(db.prepare(partSql).all(rootId));
 ```
 
-Log extraction commands (PowerShell, sanitized paths):
+Reproducible JSON event-log extraction script filtered to the exact root-session UTC window (`time_created`..`time_updated` = `2026-12-06T11:56:16.801Z`..`2026-12-06T21:45:05.904Z`):
 
-```powershell
-# Auto-router events during run window (>= 2026-12-06T11:55Z)
-Select-String -Path "<user-home>\.local\state\opencode\factory-auto-router.log" -Pattern "cooldown_recorded|cooldown_preempt" | Group-Object { ($_.Line -split '\s+')[2] }
+```js
+// Run with Node.js against <user-home>/.config/opencode/ logs (all records parsed as JSON and filtered by ts)
+const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
 
-# Fallback dispatches during run window
-Select-String -Path "<user-home>\.local\state\opencode\opencode-fallback.log" -Pattern "V2 fallback dispatched" | Measure-Object
+const db = new DatabaseSync('<user-home>/.local/share/opencode/opencode.db', { readOnly: true });
+const win = db.prepare('SELECT time_created, time_updated FROM session_v2 WHERE id = ?').get('ses_db4c9be06ffe35x7xK2xkHNU6i');
+const wStart = win.time_created;
+const wEnd = win.time_updated;
+
+// A) Auto-router compact JSONL log: parse every line as JSON, filter on rec.ts, group by rec.event
+const routerCounts = {};
+for (const line of fs.readFileSync('<user-home>/.config/opencode/factory-auto-router.log', 'utf8').split(/\r?\n/)) {
+  if (!line.trim()) continue;
+  const rec = JSON.parse(line);
+  const t = Date.parse(rec.ts);
+  if (t >= wStart && t <= wEnd) {
+    routerCounts[rec.event] = (routerCounts[rec.event] || 0) + 1;
+  }
+}
+console.log('ROUTER_COUNTS_IN_WINDOW:', routerCounts);
+
+// B) Fallback log: parse leading ISO timestamp and trailing JSON payload, filter on ts, group V2 fallback dispatched pairs
+const dispatchPairs = {};
+let dispatched = 0;
+for (const line of fs.readFileSync('<user-home>/.config/opencode/opencode-fallback.log', 'utf8').split(/\r?\n/)) {
+  const m = line.match(/^\[([^\]]+)\]\s+\[([^\]]+)\]\s+\[([^\]]+)\]\s+\[pid=(\d+)\]\s+([^{]+?)(?:\s+(\{.*\}))?$/);
+  if (!m) continue;
+  const t = Date.parse(m[1]);
+  if (t < wStart || t > wEnd) continue;
+  if (m[5].trim() === 'V2 fallback dispatched' && m[6]) {
+    dispatched++;
+    const payload = JSON.parse(m[6]);
+    const pair = `${payload.from} -> ${payload.model}`;
+    dispatchPairs[pair] = (dispatchPairs[pair] || 0) + 1;
+  }
+}
+console.log('FALLBACK_DISPATCHED_IN_WINDOW:', dispatched, dispatchPairs);
 ```
 
-Sanitized excerpt summary verified from logs:
-- `factory-auto-router.log` (window `>= 2026-12-06T11:55Z`): `cooldown_preempt: 41`, `cooldown_recorded: 17`.
-- `opencode-fallback.log` (window `>= 2026-12-06T11:55Z`): `V2 fallback dispatched: 37` (`17` from `kilo/recursive/flint-v1.1:free -> opencode/flint-40b-free#high`, `6` from `kilo/...#high -> opencode/flint-40b-free#high`, `5` from `openrouter/recursive/flint-v1.1:free -> opencode/flint-40b-free#high`).
-- External items marked `UNVERIFIED`: provider web billing statements; Lighthouse & axe-core numeric scores (blocked offline).
+Exact output verified against the local logs in the `1796558176801..1796593505904` ms (`2026-12-06T11:56:16.801Z..2026-12-06T21:45:05.904Z`) window:
+- `factory-auto-router.log`: `58` JSON records in window -> `{ cooldown_recorded: 17, cooldown_preempt: 41 }`.
+- `opencode-fallback.log`: `V2 fallback dispatched: 37` (`17` from `kilo/recursive/flint-v1.1:free -> opencode/flint-40b-free#high`, `6` from `kilo/recursive/flint-v1.1:free#high -> opencode/flint-40b-free#high`, `5` from `openrouter/recursive/flint-v1.1:free -> opencode/flint-40b-free#high`, `2` from `tokenharbor/deepseek-v4-flash:free#high -> opencode/deepseek-v4.1-flash-free#high`, plus `7` forward fallback hops).
+- External items marked `UNVERIFIED`: provider web billing statements (`db_cost = $0.0000` is DB-recorded only); Lighthouse & axe-core numeric scores (blocked offline).

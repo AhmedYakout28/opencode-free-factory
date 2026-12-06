@@ -78,3 +78,39 @@
 > Do not push directly to main, merge PR #2, or make unapproved runtime changes.
 >
 > I want a technically honest review focused on measurable quality per minute, not speed improvements that silently reduce output quality.
+
+
+---
+
+## Gate-1 Follow-Up Review (Scope Narrowing & Option B Finding)
+
+Archived from Codex's independent review of commit `ec8ecebd8c` on PR `#2` (including PR inline findings):
+
+### PR #2 Inline Findings on `ec8ecebd8c`
+- **P1 — Define how Option B controls the fallback chain (`ai-collab/rounds/004/decision.md#L35`)**: As written, Option B does not specify how the router can remove cooled models from the fallback plugin's dispatch chain. The current `factory-auto-router` registers provider-transform, `retry`, and `prompt` hooks, but does not control the fallback plugin's in-memory `configuredChain()`; centralizing cooldown reads in the router alone would therefore leave the fallback plugin able to retry its cooled primary. Specify an integration that owns or changes fallback dispatch before recommending Option B as the P0 fix.
+- **P2 — Parse and time-filter the event logs (`ai-collab/rounds/004/codex-review-brief.md#L208`)**: Those commands cannot reproduce the stated run-window counts: `appendAutoLog` writes compact JSON, so splitting its lines on whitespace and grouping by the third token does not group cooldown events by type; neither command filters timestamps, and the fallback command counts all matching historical dispatches. Parse each record as JSON and filter on `ts` before grouping or counting.
+- **P2 — Qualify the zero-cost completion claim (`ai-collab/rounds/004/codex-review-brief.md#L74`)**: The report marks external provider billing as `UNVERIFIED`, so this run establishes only that `db_cost` was `$0.0000`, not that completion had zero actual cost.
+
+### Verbatim Approval & Narrowed `v2.3` Mandate
+
+> I completed an independent review of the latest Round 004 report, repository state, runtime router code, and the latest PR #2 review findings.
+>
+> I approve moving toward v2.3 implementation, but with a narrowed scope:
+>
+> **v2.3 = Stability, Reliability, and Measurable Performance.**
+>
+> Do not implement optional productivity features or architectural expansions.
+>
+> ### Gate 1 corrections required before implementation
+> 1. Resolve the latest Codex finding regarding Option B: `factory-auto-router` currently cannot control the fallback plugin's internal `configuredChain()` dispatch. Do not proceed with the proposed unified cooldown design until a concrete integration mechanism is specified and verified.
+> 2. Correct the event-log extraction commands: Parse each JSON log record, filter by the actual test time window using `ts`, group by event type, and reproduce the reported fallback and cooldown counts.
+> 3. Qualify all cost statements: `$0.0000` means DB-recorded cost only; external provider billing remains UNVERIFIED.
+> 4. Update the PR description to reflect the final 19-session report rather than the interim 11-session snapshot.
+>
+> ### PR-A — P0 Runtime Fixes (Start Here)
+> - **A. Fallback / Router Cooldown Consistency**: Identify exact installed fallback plugin implementation and version; establish which component owns fallback dispatch and cooldown decisions; prevent dispatch to a model/provider while persisted cooldown is active; avoid fragile direct edits to an npm cache; preserve deterministic last-resort behavior when all eligible providers are cooled; add regression tests for model-level cooldown, provider-wide cooldown, restart persistence, cooldown expiry, and all-candidates-cooled behavior; prove no fallback/router ping-pong occurs during the full cooldown window.
+> - **B. Workspace Containment**: Enforce active project/deliverable root for file discovery and search operations; prevent accidental traversal into sibling repositories or unrelated workspace directories; test execution when OpenCode is launched from a parent directory containing multiple repositories; allow explicit, narrow cross-repository access only when deliberately authorized.
+> - **C. Executor Concurrency and Cleanup**: Enforce at most one write-capable Executor per phase/fix sequence; prevent duplicate or overlapping Executor launches; ensure temporary QA artifacts and preview HTTP processes are cleaned up on success, failure, cancellation, and interruption; add tests for duplicate launch attempts and cleanup behavior.
+>
+> ### Strict Scope Restrictions
+> No Checkpoint/Resume, no Watchdog feature, no advanced tracing/dashboard, no Parallel Execution feature, no `/brainstorm`, no selective community skill expansion, no DCP threshold change without A/B evidence, no unrelated refactoring. Do not merge PR #2 or push directly to main.
