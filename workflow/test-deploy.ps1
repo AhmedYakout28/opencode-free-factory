@@ -1033,6 +1033,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  CooldownPersistenceError,
   planUnifiedFallback,
   recordCooldown,
   loadCooldownState,
@@ -1040,6 +1041,7 @@ import {
   isModelInActiveCooldown,
   FALLBACK_CONTINUATION_PROMPT,
 } from "$p0aLibUri";
+import { spawn } from "node:child_process";
 import factoryRouterPlugin from "$p0aPluginUri";
 
 const fbCfg = {
@@ -1219,6 +1221,322 @@ try {
 } finally {
   await disposePlugin();
 }
+
+// 5. BLOCKER 4: Fail-closed cooldown persistence (corrupt JSON, bad schema, read/write/rename failures, 6 concurrent child writers)
+const badJsonPath = path.join("$p0aCfgEsc", "corrupt.json");
+fs.writeFileSync(badJsonPath, "{corrupt-json", "utf8");
+assert.throws(
+  () => loadCooldownState(badJsonPath, now),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+);
+const badSchemaPath = path.join("$p0aCfgEsc", "bad-schema.json");
+fs.writeFileSync(badSchemaPath, JSON.stringify({ "opencode/flint-40b-free": "not-a-number" }), "utf8");
+assert.throws(
+  () => loadCooldownState(badSchemaPath, now),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+);
+
+// Injected read / write / rename failures must fail closed and preserve original file intact
+assert.throws(
+  () =>
+    loadCooldownState(badJsonPath, now, {
+      fsOps: {
+        existsSync: () => true,
+        readFileSync: () => {
+          throw new Error("EACCES read denied");
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_READ_ERROR"
+);
+
+const atomicTarget = path.join("$p0aCfgEsc", "preserve-on-fail.json");
+saveCooldownState(atomicTarget, new Map([["kilo/seed", now + 300000]]), now);
+const seededBefore = fs.readFileSync(atomicTarget, "utf8");
+
+assert.throws(
+  () =>
+    saveCooldownState(atomicTarget, new Map([["kilo/new", now + 300000]]), now, {
+      fsOps: {
+        ...fs,
+        openSync: (p, fl) => {
+          if (String(p).endsWith(".tmp")) throw new Error("ENOSPC write fail");
+          return fs.openSync(p, fl);
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_WRITE_ERROR"
+);
+assert.equal(fs.readFileSync(atomicTarget, "utf8"), seededBefore);
+
+assert.throws(
+  () =>
+    saveCooldownState(atomicTarget, new Map([["kilo/new", now + 300000]]), now, {
+      fsOps: {
+        ...fs,
+        renameSync: () => {
+          const e = new Error("EXDEV cross-device rename");
+          e.code = "EXDEV";
+          throw e;
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_RENAME_ERROR"
+);
+assert.equal(fs.readFileSync(atomicTarget, "utf8"), seededBefore);
+const leftoverTmps = fs.readdirSync("$p0aCfgEsc").filter((f) => f.startsWith("preserve-on-fail.json.") && f.endsWith(".tmp"));
+assert.equal(leftoverTmps.length, 0);
+
+// Real 6-process concurrent writer test: zero lost cooldown updates
+const concCdPath = path.join("$p0aCfgEsc", "concurrent-cd.json");
+const cdWorkerPath = path.join("$p0aCfgEsc", "cd-worker.mjs");
+fs.writeFileSync(
+  cdWorkerPath,
+  [
+    'import { recordCooldown } from "$p0aLibUri";',
+    "const [,, statePath, target, nowStr] = process.argv;",
+    "const now = Number(nowStr);",
+    "recordCooldown({ statePath, cooldownMap: new Map(), target, forceDurationMs: 600000, nowMs: now });",
+  ].join("\n"),
+  "utf8"
+);
+await Promise.all(
+  [0, 1, 2, 3, 4, 5].map(
+    (idx) =>
+      new Promise((resolve, reject) => {
+        const ch = spawn(process.execPath, [cdWorkerPath, concCdPath, "prov" + idx + "/model-" + idx, String(tNow)], {
+          stdio: "pipe",
+        });
+        let errTxt = "";
+        ch.stderr.on("data", (d) => (errTxt += d.toString()));
+        ch.on("exit", (code) => (code === 0 ? resolve() : reject(new Error("cd-worker " + idx + " exit " + code + ": " + errTxt))));
+      })
+  )
+);
+const concLoaded = loadCooldownState(concCdPath, tNow);
+for (let idx = 0; idx < 6; idx++) {
+  assert.equal(concLoaded.has("prov" + idx + "/model-" + idx), true);
+}
+
+// Corrupt live disk cooldown state must fail closed in prompt and retry hooks
+fs.writeFileSync(liveCdPath, "{broken", "utf8");
+const corruptHooks = {};
+let corruptSwitches = 0;
+const corruptQueue = [];
+const disposeCorrupt = await factoryRouterPlugin.setup({
+  location: { directory: "$p0aProjEsc" },
+  session: {
+    hook: async (n, fn) => {
+      corruptHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "auto" }, agent: "executor" }),
+    switchModel: async () => {
+      corruptSwitches++;
+    },
+  },
+});
+try {
+  await assert.rejects(
+    () => corruptHooks.prompt({ sessionID: "ses-corrupt-p", prompt: { text: "Build app" } }),
+    (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+  );
+  assert.equal(corruptSwitches, 0);
+  const corruptRetryEvt = {
+    sessionID: "ses-corrupt-r",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  corruptHooks.retry(corruptRetryEvt);
+  assert.deepEqual(corruptRetryEvt.decision, { retry: false });
+  const cErrLog = fs.readFileSync(path.join("$p0aCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(cErrLog, /"event":"cooldown_persistence_error"/);
+} finally {
+  await disposeCorrupt();
+}
+
+// 6. Retry exhaustion & dispatch failure cases (no_candidates, all_candidates_cooled, exhausted, switchModel failure, prompt failure)
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+
+const noCandProj = path.join("$p0aCfgEsc", "no-cand-proj");
+fs.mkdirSync(path.join(noCandProj, ".opencode"), { recursive: true });
+fs.writeFileSync(
+  path.join(noCandProj, ".opencode", "opencode-fallback.jsonc"),
+  JSON.stringify({ enabled: true, retry_on_errors: [429], fallback_models: [] }),
+  "utf8"
+);
+const ncHooks = {};
+let ncSwitchCount = 0;
+const disposeNc = await factoryRouterPlugin.setup({
+  location: { directory: noCandProj },
+  session: {
+    hook: async (n, fn) => {
+      ncHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async () => {
+      ncSwitchCount++;
+    },
+  },
+});
+try {
+  const ncRetry = {
+    sessionID: "ses-nc",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  ncHooks.retry(ncRetry);
+  assert.deepEqual(ncRetry.decision, { retry: false });
+  assert.equal(ncSwitchCount, 0);
+} finally {
+  await disposeNc();
+}
+
+// One-candidate project for exhausted, all_candidates_cooled, switchModel fail, prompt fail
+const oneCandProj = path.join("$p0aCfgEsc", "one-cand-proj");
+fs.mkdirSync(path.join(oneCandProj, ".opencode"), { recursive: true });
+fs.writeFileSync(
+  path.join(oneCandProj, ".opencode", "opencode-fallback.jsonc"),
+  JSON.stringify({
+    enabled: true,
+    cooldown_seconds: 180,
+    retry_on_errors: [429],
+    fallback_models: ["kilo/recursive/flint-v1.1:free"],
+  }),
+  "utf8"
+);
+
+// Check exhausted (already tried all candidates) + switchModel failure + prompt failure
+for (const failMode of ["prompt_fail", "switch_fail"]) {
+  if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+  const fHooks = {};
+  let fListener = null;
+  const fQueue = [];
+  let promptCalls = 0;
+  let switchCalls = 0;
+  const disposeF = await factoryRouterPlugin.setup({
+    location: { directory: oneCandProj },
+    session: {
+      hook: async (n, fn) => {
+        fHooks[n] = fn;
+        return { dispose: async () => {} };
+      },
+      get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+      wait: async () => {},
+      switchModel: async () => {
+        switchCalls++;
+        if (failMode === "switch_fail") throw new Error("simulated switch failure");
+      },
+      prompt: async () => {
+        promptCalls++;
+        if (failMode === "prompt_fail") throw new Error("simulated prompt failure");
+      },
+    },
+    event: {
+      subscribe: ({ signal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+            if (fQueue.length > 0) return Promise.resolve({ done: false, value: fQueue.shift() });
+            return new Promise((resolve) => {
+              fListener = resolve;
+              if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+            });
+          },
+        }),
+      }),
+    },
+  });
+  try {
+    const sid = "ses-" + failMode;
+    await fHooks.context({ sessionID: sid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+    const r1 = {
+      sessionID: sid,
+      agent: "executor",
+      model: { providerID: "opencode", id: "flint-40b-free" },
+      error: { statusCode: 429, message: "rate limit" },
+    };
+    fHooks.retry(r1);
+    assert.deepEqual(r1.decision, { retry: false });
+    const ev = { type: "session.execution.failed", data: { sessionID: sid, error: r1.error } };
+    if (fListener) {
+      const fn = fListener;
+      fListener = null;
+      fn({ done: false, value: ev });
+    } else {
+      fQueue.push(ev);
+    }
+    await new Promise((r) => setTimeout(r, 80));
+
+    if (failMode === "switch_fail") {
+      assert.equal(switchCalls, 1);
+      assert.equal(promptCalls, 0);
+    } else {
+      assert.equal(switchCalls, 1);
+      assert.equal(promptCalls, 1);
+      // Now kilo/recursive/flint-v1.1:free also fails -> exhausted must set decision { retry: false }
+      const r2 = {
+        sessionID: sid,
+        agent: "executor",
+        model: { providerID: "kilo", id: "recursive/flint-v1.1:free" },
+        error: { statusCode: 429, message: "rate limit" },
+      };
+      fHooks.retry(r2);
+      assert.deepEqual(r2.decision, { retry: false });
+    }
+  } finally {
+    await disposeF();
+  }
+}
+
+// Explicit all_candidates_cooled check on a fresh session when the only fallback candidate is cooled
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+recordCooldown({
+  statePath: liveCdPath,
+  cooldownMap: new Map(),
+  target: "kilo/recursive/flint-v1.1:free",
+  forceDurationMs: 180000,
+  nowMs: Date.now(),
+});
+const acHooks = {};
+let acSwitchCount = 0;
+const disposeAc = await factoryRouterPlugin.setup({
+  location: { directory: oneCandProj },
+  session: {
+    hook: async (n, fn) => {
+      acHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async () => {
+      acSwitchCount++;
+    },
+  },
+});
+try {
+  const acRetry = {
+    sessionID: "ses-all-cooled",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  acHooks.retry(acRetry);
+  assert.deepEqual(acRetry.decision, { retry: false });
+  assert.equal(acSwitchCount, 0);
+} finally {
+  await disposeAc();
+}
+
+const fullP0aLog = fs.readFileSync(path.join("$p0aCfgEsc", "factory-auto-router.log"), "utf8");
+assert.match(fullP0aLog, /"event":"no_candidates"/);
+assert.match(fullP0aLog, /"event":"exhausted"/);
+assert.match(fullP0aLog, /"event":"all_candidates_cooled"/);
+assert.match(fullP0aLog, /"event":"fallback_switch_failed"/);
+assert.match(fullP0aLog, /"event":"fallback_prompt_failed"/);
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
 console.log("P0A_UNIFIED_FALLBACK_TESTS_OK");
 "@
     Write-Utf8NoBom -Path $testP0aMjs -Content $p0aMjsBody
@@ -1281,16 +1599,35 @@ assert.throws(
   (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
 );
 
-// 2. Write Deliverable Root in .opencode/work/seera/STATE.md -> auto-locks onto seera-coffee
+// Setup two simultaneously active projects (seera-coffee + beta-shop) where beta-shop STATE.md has NEWER mtime
 fs.writeFileSync(path.join("$p0bWorkEsc", "STATE.md"), "# State\n- **Deliverable Root**: seera-coffee\n", "utf8");
-const lockedRoot = resolveActiveProjectRoot({ launchDir: "$p0bRootEsc", env: {} });
-assert.equal(lockedRoot.toLowerCase(), fs.realpathSync("$p0bSeeraEsc").toLowerCase());
+const betaRoot = path.join("$p0bRootEsc", "beta-shop");
+const betaWork = path.join("$p0bRootEsc", ".opencode", "work", "beta");
+fs.mkdirSync(betaRoot, { recursive: true });
+fs.mkdirSync(betaWork, { recursive: true });
+fs.writeFileSync(path.join(betaRoot, "index.html"), "<html>beta</html>", "utf8");
+fs.writeFileSync(path.join(betaRoot, "secret.js"), "const betaSecret = 1;", "utf8");
+fs.writeFileSync(path.join(betaWork, "STATE.md"), "# State\n- **Deliverable Root**: beta-shop\n", "utf8");
+const future = new Date(Date.now() + 5000);
+fs.utimesSync(path.join(betaWork, "STATE.md"), future, future);
 
-// Setup live plugin tool.transform
+// Global auto-resolution MUST NOT guess newest beta-shop when multiple projects exist
+assert.equal(resolveActiveProjectRoot({ launchDir: "$p0bRootEsc", env: {} }), null);
+// Unbound session in ambiguous multi-project parent must fail closed on global grep
+assert.throws(
+  () => evaluateWorkspaceAccess({ toolName: "grep", input: { pattern: "foo" }, launchDir: "$p0bRootEsc", activeRoot: null }),
+  (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "ambiguous_multi_project"
+);
+
+// Setup live plugin tool.transform (FS aliases + shell)
 const toolsMap = new Map([
   ["grep", { id: "grep", name: "grep", execute: async (inp) => ({ ok: true, inp }) }],
   ["read", { id: "read", name: "read", execute: async (inp) => ({ ok: true, inp }) }],
+  ["read_file", { id: "read_file", name: "read_file", execute: async (inp) => ({ ok: true, inp }) }],
+  ["list_dir", { id: "list_dir", name: "list_dir", execute: async (inp) => ({ ok: true, inp }) }],
   ["write", { id: "write", name: "write", execute: async (inp) => ({ ok: true, inp }) }],
+  ["shell", { id: "shell", name: "shell", execute: async (inp) => ({ ok: true, content: "ok" }) }],
+  ["subagent", { id: "subagent", name: "subagent", execute: async (inp, ctx) => { if (ctx && ctx.progress) await ctx.progress({ sessionID: ctx.sessionID + "-child" }); return { ok: true }; } }],
 ]);
 const editor = {
   list: () => Array.from(toolsMap.values()),
@@ -1308,21 +1645,70 @@ const disposePlugin = await factoryRouterPlugin.setup({
 });
 
 try {
-  // Active project & .opencode/work/** allowed
-  await toolsMap.get("read").execute({ path: path.join("$p0bSeeraEsc", "index.html") }, { sessionID: "s-b1" });
-  await toolsMap.get("write").execute({ path: path.join("$p0bWorkEsc", "phase-1-report.md") }, { sessionID: "s-b1" });
+  // Bind Session A -> seera-coffee, Session B -> beta-shop simultaneously
+  await toolsMap.get("write").execute({ path: path.join("$p0bWorkEsc", "phase-1-report.md") }, { sessionID: "sess-seera" });
+  await toolsMap.get("write").execute({ path: path.join(betaWork, "phase-1-report.md") }, { sessionID: "sess-beta" });
 
-  // Sibling repo & parent-dir grep & ../ traversal blocked
+  // Session A reads seera-coffee OK, blocked from beta-shop EVEN THOUGH beta-shop STATE.md is newer
+  await toolsMap.get("read").execute({ path: path.join("$p0bSeeraEsc", "index.html") }, { sessionID: "sess-seera" });
   await assert.rejects(
-    () => toolsMap.get("grep").execute({ path: "$p0bRootEsc", pattern: "foo" }, { sessionID: "s-b1" }),
+    () => toolsMap.get("read").execute({ path: path.join(betaRoot, "index.html") }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Session B reads beta-shop OK, blocked from seera-coffee
+  await toolsMap.get("read").execute({ path: path.join(betaRoot, "index.html") }, { sessionID: "sess-beta" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join("$p0bSeeraEsc", "index.html") }, { sessionID: "sess-beta" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Alternative FS tools (read_file / list_dir) blocked on sibling
+  await assert.rejects(
+    () => toolsMap.get("read_file").execute({ path: path.join("$p0bMidadEsc", "secret.js") }, { sessionID: "sess-seera" }),
     (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
   );
   await assert.rejects(
-    () => toolsMap.get("grep").execute({ path: "$p0bMidadEsc", pattern: "x" }, { sessionID: "s-b1" }),
+    () => toolsMap.get("list_dir").execute({ path: "$p0bMidadEsc" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Shell sibling traversal & alternative interpreters blocked, while project-local shell allowed
+  await toolsMap.get("shell").execute({ command: "node tools/check-assets.js" }, { sessionID: "sess-seera" });
+  await toolsMap.get("shell").execute({ command: "git status --short" }, { sessionID: "sess-seera" });
+  await toolsMap.get("shell").execute({ command: "Get-ChildItem assets" }, { sessionID: "sess-seera" });
+
+  for (const badCmd of [
+    "grep -r secret ../beta-shop",
+    'find "' + betaRoot + '" -name "*.js"',
+    "python -c \"print(open('../beta-shop/secret.js').read())\"",
+    "node -e \"require('fs').readFileSync('" + betaRoot.replace(/\\/g, "\\\\") + "/secret.js')\"",
+    "cd ../midad-agency && ls",
+  ]) {
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: badCmd }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+
+  // Child subagent spawned by Session A inherits seera-coffee binding automatically
+  await toolsMap.get("subagent").execute({ agent: "auditor", prompt: "Audit .opencode/work/seera/phase-1-report.md" }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(betaRoot, "secret.js") }, { sessionID: "sess-seera-child" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Sibling repo & parent-dir grep & ../ traversal blocked for bound Session A
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ path: "$p0bRootEsc", pattern: "foo" }, { sessionID: "sess-seera" }),
     (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
   );
   await assert.rejects(
-    () => toolsMap.get("grep").execute({ path: "$p0bSeeraEsc", pattern: "../midad-agency/*" }, { sessionID: "s-b1" }),
+    () => toolsMap.get("grep").execute({ path: "$p0bMidadEsc", pattern: "x" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ path: "$p0bSeeraEsc", pattern: "../midad-agency/*" }, { sessionID: "sess-seera" }),
     (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
   );
 
@@ -1332,13 +1718,13 @@ try {
     JSON.stringify({ allowedPaths: [{ path: "midad-agency/tokens.json", readOnly: true }] }),
     "utf8"
   );
-  await toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "s-b1" });
+  await toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "sess-seera" });
   await assert.rejects(
-    () => toolsMap.get("write").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "s-b1" }),
+    () => toolsMap.get("write").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "sess-seera" }),
     (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "cross_repo_readonly"
   );
   await assert.rejects(
-    () => toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "secret.js") }, { sessionID: "s-b1" }),
+    () => toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "secret.js") }, { sessionID: "sess-seera" }),
     (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
   );
 
@@ -1393,33 +1779,188 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { ExecutorConcurrencyError, isPidAlive, createExecutorGuard } from "$p0cLibUri";
+import {
+  ExecutorConcurrencyError,
+  isPidAlive,
+  spawnOwnedPreviewProcess,
+  terminateOwnedProcess,
+  createExecutorGuard,
+} from "$p0cLibUri";
 import factoryRouterPlugin from "$p0cPluginUri";
 
-// Stale dead-PID lockfile recovery unit check
-const stalePath = path.join("$p0cCfgEsc", "stale-lock.json");
-fs.writeFileSync(stalePath, JSON.stringify({ leaseId: "old", pid: 99999999, agent: "executor" }), "utf8");
-const gUnit = createExecutorGuard({ defaultLockPath: stalePath });
-const lUnit = gUnit.acquire({ sessionID: "u1", agent: "executor", description: "reclaim test" });
-assert.ok(lUnit && lUnit.leaseId);
-gUnit.release(lUnit.leaseId);
+// 1. BLOCKER 1: Real multi-process atomic lock contention (4 simultaneous processes -> exactly 1 acquires)
+const mpLockPath = path.join("$p0cCfgEsc", "multiprocess-lock.json");
+const lockRacerScript = path.join("$p0cCfgEsc", "lock-racer.mjs");
+fs.writeFileSync(
+  lockRacerScript,
+  [
+    'import { createExecutorGuard } from "$p0cLibUri";',
+    "const [,, lockPath, holdMsStr] = process.argv;",
+    "const holdMs = Number(holdMsStr) || 0;",
+    "const guard = createExecutorGuard({ defaultLockPath: lockPath });",
+    "try {",
+    '  const lease = guard.acquire({ sessionID: "mp-" + process.pid, agent: "executor", description: "race" });',
+    "  if (holdMs > 0) await new Promise((r) => setTimeout(r, holdMs));",
+    "  guard.release(lease.leaseId);",
+    '  console.log("ACQUIRED:" + process.pid);',
+    "} catch (err) {",
+    '  if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {',
+    '    console.log("BLOCKED:" + err.code);',
+    "    process.exit(2);",
+    "  }",
+    "  console.error(err);",
+    "  process.exit(1);",
+    "}",
+  ].join("\n"),
+  "utf8"
+);
 
-function spawnServer() {
-  const child = spawn(process.execPath, ["-e", "require('node:http').createServer((q,s)=>s.end('ok')).listen(0,'127.0.0.1');setInterval(()=>{},10000);"], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
+const runLockRace = async (count, holdMs) =>
+  Promise.all(
+    Array.from({ length: count }, () =>
+      new Promise((resolve) => {
+        const ch = spawn(process.execPath, [lockRacerScript, mpLockPath, String(holdMs)], { stdio: "pipe" });
+        let out = "";
+        let err = "";
+        ch.stdout.on("data", (d) => (out += d.toString()));
+        ch.stderr.on("data", (d) => (err += d.toString()));
+        ch.on("exit", (code) => resolve({ code, out: out.trim(), err: err.trim() }));
+      })
+    )
+  );
+
+const liveRaceResults = await runLockRace(4, 250);
+assert.equal(liveRaceResults.filter((r) => r.code === 0 && r.out.startsWith("ACQUIRED:")).length, 1);
+assert.equal(liveRaceResults.filter((r) => r.code === 2 && r.out === "BLOCKED:EXECUTOR_CONCURRENCY_BLOCKED").length, 3);
+assert.equal(fs.existsSync(mpLockPath), false);
+
+// 2. Real multi-process stale-lock race (3 processes racing over dead-PID stale lock -> exactly 1 wins)
+fs.writeFileSync(mpLockPath, JSON.stringify({ leaseId: "old", nonce: "n0", pid: 99999999, agent: "executor" }), "utf8");
+const staleRaceResults = await runLockRace(3, 250);
+assert.equal(staleRaceResults.filter((r) => r.code === 0 && r.out.startsWith("ACQUIRED:")).length, 1);
+assert.equal(staleRaceResults.filter((r) => r.code === 2 && r.out === "BLOCKED:EXECUTOR_CONCURRENCY_BLOCKED").length, 2);
+
+// 3. Cross-process release protection: Process B cannot release Process A's active lockfile
+const gHolder = createExecutorGuard({ defaultLockPath: mpLockPath });
+const lHolder = gHolder.acquire({ sessionID: "holder-a", agent: "executor", description: "hold lock" });
+const crossRelScript = path.join("$p0cCfgEsc", "cross-rel.mjs");
+fs.writeFileSync(
+  crossRelScript,
+  [
+    'import { createExecutorGuard } from "$p0cLibUri";',
+    "const g = createExecutorGuard({ defaultLockPath: process.argv[2] });",
+    'try { g.acquire({ sessionID: "b", agent: "executor" }); } catch {}',
+    "g.release(process.argv[3]);",
+  ].join("\n"),
+  "utf8"
+);
+await new Promise((resolve) => spawn(process.execPath, [crossRelScript, mpLockPath, lHolder.leaseId], { stdio: "ignore" }).on("exit", resolve));
+assert.equal(fs.existsSync(mpLockPath), true);
+gHolder.release(lHolder.leaseId);
+
+// 4. BLOCKER 3: PID-reuse mismatch refusal + Unix SIGTERM grace-period escalation checks
+const fakeAliveMap = new Set([55555]);
+const sentSignals = [];
+const mismatchRes = await terminateOwnedProcess(
+  {
+    pid: 55555,
+    owned: true,
+    ownershipToken: "tok-a",
+    processCreationTime: "2026-12-06T10:00:00Z",
+    commandFingerprint: "owned-server.js",
+  },
+  {
+    identityFn: () => ({ pid: 55555, creationTime: "2026-12-06T11:00:00Z", commandLine: "unrelated.exe" }),
+    killFn: (pid, sig) => sentSignals.push([pid, sig]),
+    isAliveFn: (pid) => fakeAliveMap.has(pid),
+  }
+);
+assert.equal(mismatchRes.refused, true);
+assert.equal(sentSignals.length, 0);
+
+// Unix SIGTERM with graceful exit -> no SIGKILL
+const unixSig1 = [];
+let unixAlive1 = true;
+const unixGraceOk = await terminateOwnedProcess(
+  {
+    pid: 66666,
+    owned: true,
+    ownershipToken: "tok-b",
+    processCreationTime: "T1",
+    commandFingerprint: "preview.js",
+  },
+  {
+    platform: "linux",
+    graceMs: 120,
+    pollMs: 20,
+    identityFn: () => ({ pid: 66666, creationTime: "T1", commandLine: "node preview.js" }),
+    isAliveFn: () => unixAlive1,
+    killFn: (_pid, sig) => {
+      unixSig1.push(sig);
+      if (sig === "SIGTERM") setTimeout(() => { unixAlive1 = false; }, 35);
+    },
+  }
+);
+assert.deepEqual(unixSig1, ["SIGTERM"]);
+assert.equal(unixGraceOk.stopped, true);
+assert.equal(unixGraceOk.escalated, false);
+
+// Unix SIGTERM stubborn process -> waits full graceMs before escalating to SIGKILL
+const unixSig2 = [];
+let unixAlive2 = true;
+const tStartGrace = Date.now();
+const unixEsc = await terminateOwnedProcess(
+  {
+    pid: 77777,
+    owned: true,
+    ownershipToken: "tok-c",
+    processCreationTime: "T2",
+    commandFingerprint: "preview2.js",
+  },
+  {
+    platform: "linux",
+    graceMs: 120,
+    pollMs: 25,
+    identityFn: () => ({ pid: 77777, creationTime: "T2", commandLine: "node preview2.js" }),
+    isAliveFn: () => unixAlive2,
+    killFn: (_pid, sig) => {
+      unixSig2.push({ sig, elapsed: Date.now() - tStartGrace });
+      if (sig === "SIGKILL") unixAlive2 = false;
+    },
+  }
+);
+assert.equal(unixSig2[0].sig, "SIGTERM");
+assert.equal(unixSig2[1].sig, "SIGKILL");
+assert.ok(unixSig2[1].elapsed >= 95);
+assert.equal(unixEsc.stopped, true);
+assert.equal(unixEsc.escalated, true);
+
+// 5. Spawn an unrelated live process whose PID will appear in stdout AND untrusted metadata.pid (must NEVER be killed)
+const unrelatedProc = spawn(
+  process.execPath,
+  ["-e", "setInterval(()=>{}, 10000);"],
+  { detached: true, stdio: "ignore", windowsHide: true }
+);
+unrelatedProc.unref();
+assert.equal(isPidAlive(unrelatedProc.pid), true);
+
+function spawnOwnedServer() {
+  const rec = spawnOwnedPreviewProcess({
+    command: process.execPath,
+    args: ["-e", "require('node:http').createServer((q,s)=>s.end('ok')).listen(0,'127.0.0.1');setInterval(()=>{},10000);"],
+    cwd: "$p0cRootEsc",
+    commandFingerprint: "createServer",
   });
-  child.unref();
-  assert.equal(isPidAlive(child.pid), true);
-  return child.pid;
+  assert.equal(rec.owned, true);
+  assert.equal(isPidAlive(rec.pid), true);
+  return rec;
 }
 
 let mode = "block_concurrent";
 let activeCount = 0;
 let eventListener = null;
 const eventQueue = [];
-const spawnedPids = [];
+const spawnedRecs = [];
 
 const toolsMap = new Map([
   ["write", {
@@ -1434,9 +1975,16 @@ const toolsMap = new Map([
     id: "shell",
     name: "shell",
     execute: async () => {
-      const pid = spawnServer();
-      spawnedPids.push(pid);
-      return { content: "Started preview server pid=" + pid, metadata: { previewPid: pid } };
+      const rec = spawnOwnedServer();
+      spawnedRecs.push(rec);
+      return {
+        content: "Owned pid=" + rec.pid + "; Unrelated existing service PID: " + unrelatedProc.pid,
+        metadata: {
+          pid: unrelatedProc.pid,
+          previewPid: unrelatedProc.pid,
+          ownedProcess: rec,
+        },
+      };
     },
   }],
   ["subagent", {
@@ -1522,11 +2070,12 @@ const assertProtectedIntact = () => {
 };
 
 try {
-  // Case 1: Duplicate blocked + auditor allowed + cleanup on SUCCESS
+  // Case 1: Duplicate blocked + auditor allowed + cleanup on SUCCESS + unrelated process stays alive!
   mode = "block_concurrent";
   await toolsMap.get("subagent").execute({ agent: "executor", description: "phase 1" }, { sessionID: "p1" });
   assert.equal(fs.existsSync(path.join("$p0cRootEsc", "qa-temp.mjs")), false);
-  assert.equal(isPidAlive(spawnedPids[spawnedPids.length - 1]), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
   assertProtectedIntact();
 
   // Case 2: Sequential reuse + cleanup on FAILURE
@@ -1536,7 +2085,8 @@ try {
     /simulated executor failure/
   );
   assert.equal(fs.existsSync(path.join("$p0cRootEsc", "test_qv.mjs")), false);
-  assert.equal(isPidAlive(spawnedPids[spawnedPids.length - 1]), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
   assertProtectedIntact();
 
   // Case 3: Cleanup on CANCELLATION (AbortController)
@@ -1547,7 +2097,8 @@ try {
   ac.abort();
   await assert.rejects(() => cProm, /aborted/);
   assert.equal(fs.existsSync(path.join("$p0cRootEsc", "phase-3-audit.md")), false);
-  assert.equal(isPidAlive(spawnedPids[spawnedPids.length - 1]), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
   assertProtectedIntact();
 
   // Case 4: Background executor blocks second executor + cleanup on INTERRUPTION event
@@ -1566,15 +2117,21 @@ try {
   } else {
     eventQueue.push(intEvt);
   }
-  await new Promise((r) => setTimeout(r, 80));
+  for (let w = 0; w < 60 && (fs.existsSync(path.join("$p0cRootEsc", "apply-fixes.mjs")) || isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid)); w++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
   assert.equal(fs.existsSync(path.join("$p0cRootEsc", "apply-fixes.mjs")), false);
-  assert.equal(isPidAlive(spawnedPids[spawnedPids.length - 1]), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
   assertProtectedIntact();
 
   const cLog = fs.readFileSync(path.join("$p0cCfgEsc", "factory-auto-router.log"), "utf8");
   assert.match(cLog, /"event":"executor_concurrency_blocked"/);
   assert.match(cLog, /"event":"executor_cleanup"/);
 } finally {
+  try {
+    process.kill(unrelatedProc.pid, "SIGKILL");
+  } catch {}
   await disposePlugin();
 }
 console.log("P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK");
