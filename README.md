@@ -56,7 +56,7 @@ Evaluated on a real full-stack bilingual web project (`76` generated files) runn
 |---|---:|---|
 | **Total Tokens Processed** | **109.3M tokens** | Across planning, implementation, tool calls, and verification |
 | **Agent Sessions** | **31 sessions** | Main + subagent + compaction child sessions (`76` files built) |
-| **Automatic Failovers** | **132 failovers** | Seamless cross-provider rotation on `429` / quota / timeout |
+| **Model-Switched Events** | **132 events** | Verified `model-switched` events in `opencode.db` across role routing, cooldown pre-emption, and provider fallback |
 | **Fatal Quota Exhaustions** | **0** | Zero broken sessions; cooldown persistence prevents retry storms |
 | **Total API Billing Cost** | **\$0.00** | Strictly verified zero-billing routes at every step |
 
@@ -81,18 +81,28 @@ When every eligible model or provider in the active preset is in active cooldown
 
 ---
 
-## Quick Start (3 Commands — Windows PowerShell 5.1+)
+## Quick Start (Windows PowerShell 5.1+)
 
 ```powershell
 # 1. Clone the repository
-git clone https://github.com/AhmedYakout28/opencode-free-factory.git && cd opencode-free-factory
+git clone https://github.com/AhmedYakout28/opencode-free-factory.git
 
-# 2. Validate, back up existing config, deploy to ~/.config/opencode, auto-discover local skills & reload
+# 2. Enter the repository directory
+Set-Location .\opencode-free-factory
+
+# 3. Validate, back up existing config, deploy to ~/.config/opencode, auto-discover local skills, and reload
 .\workflow\deploy.ps1 -ReloadService
+```
 
-# 3. Connect free external providers (and optionally install the 10 curated community skills)
+### Optional Next Steps
+
+```powershell
+# Optional: Connect additional free external providers
 .\workflow\connect-free-providers.ps1
-.\workflow\install-community-skills.ps1; .\workflow\deploy.ps1 -ReloadService
+
+# Optional: Install the 10 curated community skills, then refresh deployed AGENTS.md
+.\workflow\install-community-skills.ps1
+.\workflow\deploy.ps1 -ReloadService
 ```
 
 ### macOS / Linux Compatibility Note

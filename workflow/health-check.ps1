@@ -416,19 +416,9 @@ if ($isGitRepo) {
                         }
                     }
 
-                    $publicDocRels = @(
-                        'AGENTS.md',
-                        'README.md',
-                        'agents\maestro.md',
-                        'agents\executor.md',
-                        'agents\auditor.md',
-                        'commands\build.md',
-                        'commands\resume.md',
-                        'workflow\README.md',
-                        'workflow\SKILLS-AND-PLUGINS-GUIDE.md'
-                    )
-                    $personalLeakRegex = '(?i)(?:D:\\Projects|C:\\Users\\Administrator|C:/Users/Administrator)'
-                    foreach ($pRel in $publicDocRels) {
+                    $markdownFiles = @($lsTracked + $lsOthers | Select-Object -Unique | Where-Object { $_ -match '\.md$' })
+                    $personalLeakRegex = '(?i)(?:[A-Z]:[\\/]Users[\\/](?!<)(?![%$])[A-Za-z0-9._-]+|D:[\\/]Projects|C:[\\/]AIClipAgent|(?<![A-Za-z0-9_.:/-])/(?:Users|home)/(?!<)(?![$%])[A-Za-z0-9._-]+)'
+                    foreach ($pRel in $markdownFiles) {
                         $pFull = Join-Path $ConfigRoot $pRel
                         if (Test-Path $pFull) {
                             $pHits = Select-String -Path $pFull -Pattern $personalLeakRegex -ErrorAction SilentlyContinue

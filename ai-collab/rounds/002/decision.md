@@ -31,7 +31,7 @@
 CROSS_FAMILY_GUARD_EXIT=1
 ```
 ```text
-=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\AIClipAgent\opencode-free-factory) ===
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (<workspace-root>\opencode-free-factory) ===
 [PASS] 01-RequiredFiles: All 17 v2.1 files present.
 [PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
 [PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; plugins=[opencode-runtime-fallback, opencode-dcp]; retry_on_errors=401,402,408,429,500,502,503,504,529
@@ -42,7 +42,7 @@ CROSS_FAMILY_GUARD_EXIT=1
 [PASS] 08-FallbackReachability: max_fallback_attempts (10) >= max chain length (10 on 'global').
 [PASS] 09-ForbiddenRuntimeScan: Scanned 11 runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits.
 [PASS] 10-SecretAndGitHygiene: Git index and worktree clean: zero service.json, logs, state files, or token patterns.
-[PASS] 11-OpenCodeCli: Resolved 'C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
+[PASS] 11-OpenCodeCli: Resolved '<user-home>\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
 [PASS] 12-LiveCatalogCheck: All 11 unique configured BaseIds verified present in live catalog (408 models).
 [WARN] 12b-CatalogDrift: Upstream catalog drift detected (live count=408 sha=d55cc671320f; pinned count=409 sha=0e2f46f12cd4). Not a config failure.
 SUMMARY: PASS=12 WARN=1 FAIL=0
@@ -51,11 +51,11 @@ SUMMARY: PASS=12 WARN=1 FAIL=0
 
 ### 2. Live Deploy, Dashboard, Plugin List & Smoke Suite
 ```text
-[PASS] Created backup snapshot 'C:\Users\Administrator\.config\opencode-backups\backup-20261205-030329-419' (17 existing files archived; service.json & node_modules/ untouched in place).
-[PASS] Deployed 17 v2 files to 'C:\Users\Administrator\.config\opencode'.
+[PASS] Created backup snapshot '<user-home>\.config\opencode-backups\backup-20261205-030329-419' (17 existing files archived; service.json & node_modules/ untouched in place).
+[PASS] Deployed 17 v2 files to '<user-home>\.config\opencode'.
 [PASS] OpenCode background service reloaded cleanly (732ms).
 
-=== LIVE SMOKE SUITE (CLI=...\opencode-cli.exe, ConfigRoot=C:\Users\Administrator\.config\opencode) ===
+=== LIVE SMOKE SUITE (CLI=...\opencode-cli.exe, ConfigRoot=<user-home>\.config\opencode) ===
 [PASS] agent=maestro   requested=opencode/deepseek-v4.1-flash-free#high     base=opencode/deepseek-v4.1-flash-free    exit=0 ms=1760 cost=0 reply=PONG
 [PASS] agent=executor  requested=opencode/flint-40b-free#high               base=opencode/flint-40b-free              exit=0 ms=1955 cost=0 reply=PONG
 [PASS] agent=auditor   requested=opencode/iceman-free                       base=opencode/iceman-free                 exit=0 ms=1992 cost=0 reply=PONG
@@ -95,7 +95,7 @@ Name: auditor.md, executor.md, maestro.md
 
 ### 1. `workflow/health-check.ps1` (`strict-free-no-copilot` Default)
 ```text
-=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\AIClipAgent\opencode-free-factory) ===
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (<workspace-root>\opencode-free-factory) ===
 [PASS] 01-RequiredFiles: All 19 v2.1 files present.
 [PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
 [PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; plugins=[opencode-runtime-fallback, opencode-dcp]; retry_on_errors=401,402,408,429,500,502,503,504,529
@@ -106,7 +106,7 @@ Name: auditor.md, executor.md, maestro.md
 [PASS] 08-FallbackReachability: max_fallback_attempts (10) >= max chain length (10 on 'global').
 [PASS] 09-ForbiddenRuntimeScan: Scanned 12 runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits.
 [PASS] 10-SecretAndGitHygiene: Git index and worktree clean: zero service.json, logs, state files, or token patterns.
-[PASS] 11-OpenCodeCli: Resolved 'C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
+[PASS] 11-OpenCodeCli: Resolved '<user-home>\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
 [PASS] 12-LiveCatalogCheck: All 11 unique configured BaseIds verified present in live catalog (408 models).
 [PASS] 12b-CatalogDrift: Live catalog matches pinned snapshot (408 models).
 

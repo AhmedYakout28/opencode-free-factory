@@ -5,10 +5,10 @@
 ## 1. Host Environment & OpenCode Runtime
 - **OS & Hardware**: Windows 10/11 x64 (`OS=Windows/10.0.26300`), Intel Core i5-10400F, 16 GB RAM, NVIDIA GTX 1650 (4 GB VRAM).
 - **OpenCode CLI**: `opencode v2.4.4` installed at:
-  - `C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe`
-  - `C:\Users\Administrator\AppData\Local\OpenCode\opencode-cli.exe`
+  - `%USERPROFILE%\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe`
+  - `%USERPROFILE%\AppData\Local\OpenCode\opencode-cli.exe`
   - **Important**: `opencode` is **not** on `PATH` by default (`opencode` command fails with `CommandNotFoundException`), and the binary filename is `opencode-cli.exe`.
-- **Live Config Directory**: `C:\Users\Administrator\.config\opencode`
+- **Live Config Directory**: `%USERPROFILE%\.config\opencode`
   - Contains `service.json` (64-byte local background daemon credential/config file — must remain locally on disk for OpenCode Desktop/CLI, and must strictly stay out of git/zips via `.gitignore`).
   - Installed npm plugins in `~/.config/opencode`: `opencode-model-router` (`2.13.2`), `opencode-runtime-fallback` (`0.3.1`), plus local TypeScript plugin `plugins/free-model-router.ts`.
 

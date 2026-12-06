@@ -9,7 +9,7 @@
 
 0. **Recommended Single-Command Batch Wizard (Opens Each Key Page, Syncs & Audits Skills)**:
    ```powershell
-   Set-Location 'C:\AIClipAgent\opencode-free-factory'
+   Set-Location '<path-to-opencode-free-factory>'
    .\workflow\connect-free-providers.ps1 -StatusOnly
    .\workflow\connect-free-providers.ps1
    .\workflow\connect-free-providers.ps1 -AuditSkills
@@ -21,13 +21,13 @@
    - **Option A (Inside OpenCode TUI / Desktop)**: Run `/connect`, type the **Provider ID** (exact ID from the table below, e.g. `nvidia`), and paste the API key.
    - **Option B (From PowerShell CLI — resolves latest installed CLI dynamically)**:
      ```powershell
-     Set-Location 'C:\AIClipAgent\opencode-free-factory'
+     Set-Location '<path-to-opencode-free-factory>'
      . .\workflow\common.ps1
      & (Resolve-OpenCodeCli) auth login
      ```
 3. **Auto-sync `allowlist.json`, rebuild interleaved fallback chains & deploy live**:
    ```powershell
-   Set-Location 'C:\AIClipAgent\opencode-free-factory'
+   Set-Location '<path-to-opencode-free-factory>'
    .\workflow\sync-providers.ps1 -ProbeLive
    .\workflow\deploy.ps1 -ReloadService
    ```

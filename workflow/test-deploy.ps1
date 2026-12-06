@@ -886,6 +886,27 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $leakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($leakOut -match 'Portability leaks:')) 'health-check.ps1 Check 10 rejects personal local path leak in public AGENTS.md'
 
+    # Restore AGENTS.md and test ai-collab/**/*.md Windows + Unix personal path leak rejection and generic placeholder tolerance
+    Write-Utf8NoBom -Path (Join-Path $leakRepo 'AGENTS.md') -Content $repoAgentsAfter
+    $briefRel = 'ai-collab\rounds\003\codex-review-brief.md'
+    $briefOrig = [System.IO.File]::ReadAllText((Join-Path $leakRepo $briefRel), [System.Text.Encoding]::UTF8)
+
+    Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked Windows path: C:\Users\alice\proj`n")
+    $winLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($winLeakOut -match 'Portability leaks:') -and ($winLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects Windows personal path in ai-collab/**/*.md'
+
+    Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked macOS path: /Users/alice/work`n")
+    $macLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($macLeakOut -match 'Portability leaks:') -and ($macLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects macOS /Users/<name> path in ai-collab/**/*.md'
+
+    Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked Linux path: /home/bob/repo`n")
+    $linLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($linLeakOut -match 'Portability leaks:') -and ($linLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects Linux /home/<name> path in ai-collab/**/*.md'
+
+    Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nSafe placeholders: /home/<user>/proj <user-home>/midad-agency %USERPROFILE%\work`n")
+    $safePlaceholderOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($safePlaceholderOut -notmatch 'Portability leaks:')) 'health-check.ps1 Check 10 allows generic placeholders without false positives'
+
     $commScript = Join-Path $SourceRoot 'workflow\install-community-skills.ps1'
     $listOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -List 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and ($listOut -match 'ui-ux-pro-max') -and ($listOut -match 'impeccable') -and ($listOut -match 'frontend-design') -and ($listOut -match 'taste-skill') -and ($listOut -match 'composition-patterns') -and ($listOut -match 'test-driven-development') -and ($listOut -match 'caveman')) 'install-community-skills.ps1 -List outputs all 10 curated community skills'
@@ -893,6 +914,58 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $whatIfCommTarget = Join-Path $tempRoot 'comm-whatif'
     $whatIfCommOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $whatIfCommTarget -WhatIf 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and (-not (Test-Path $whatIfCommTarget)) -and ($whatIfCommOut -match 'WHATIF')) 'install-community-skills.ps1 -WhatIf exits 0 without writing files'
+
+    # 22. Community installer failed-force-update safety, Test-DormantLocalSkill alignment, and README PS 5.1 check
+    $commSafeRoot = Join-Path $tempRoot 'comm-safe'
+    $origCavemanMd = "---`nname: caveman`ndescription: Existing valid caveman skill`n---`n# Existing`n"
+    $origCompanion = "KEEP_COMPANION_FILE_2026"
+    Write-Utf8NoBom -Path (Join-Path $commSafeRoot 'caveman\SKILL.md') -Content $origCavemanMd
+    Write-Utf8NoBom -Path (Join-Path $commSafeRoot 'caveman\keep.txt') -Content $origCompanion
+
+    # Case A: Network download failure during -Force update preserves existing skill & companion files
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $netFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl 'http://127.0.0.1:1' 2>&1 | Out-String)
+        $netFailExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True ($netFailExit -ne 0) 'install-community-skills.ps1 -Force exits non-zero on download failure'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $commSafeRoot 'caveman\SKILL.md'), [System.Text.Encoding]::UTF8) -eq $origCavemanMd) -and ([System.IO.File]::ReadAllText((Join-Path $commSafeRoot 'caveman\keep.txt'), [System.Text.Encoding]::UTF8) -eq $origCompanion)) 'Failed network -Force update preserved existing SKILL.md and companion files untouched'
+
+    # Case B: Invalid staged SKILL.md frontmatter during -Force update fails before touching existing skill
+    $badRawRoot = Join-Path $tempRoot 'bad-raw'
+    Write-Utf8NoBom -Path (Join-Path $badRawRoot 'JuliusBrussee\caveman\main\skills\caveman\SKILL.md') -Content "# Broken Skill Without YAML Frontmatter`n"
+    $badRawUri = ([System.Uri]$badRawRoot).AbsoluteUri
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $badFmOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl $badRawUri 2>&1 | Out-String)
+        $badFmExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    $leftoverRollbacks = @(Get-ChildItem -Path $commSafeRoot -Directory -Force -Filter '.rollback-*' -ErrorAction SilentlyContinue)
+    Assert-True (($badFmExit -ne 0) -and ($badFmOut -match 'Invalid or missing YAML frontmatter in staged')) 'install-community-skills.ps1 -Force rejects staged SKILL.md missing valid frontmatter'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $commSafeRoot 'caveman\SKILL.md'), [System.Text.Encoding]::UTF8) -eq $origCavemanMd) -and ([System.IO.File]::ReadAllText((Join-Path $commSafeRoot 'caveman\keep.txt'), [System.Text.Encoding]::UTF8) -eq $origCompanion) -and ($leftoverRollbacks.Count -eq 0)) 'Failed frontmatter validation preserved existing skill and left zero .rollback-* artifacts'
+
+    # Documented dormant exclusion patterns vs active skills
+    $dormantCases = @('bdk-deploy', 'cursor-helper', 'origin', 'new-repo', 'share', 'canvas', 'env-setup', 'migrate-to-builds', 'migrate-workflows', 'update-vscode-settings', 'update-cursor-settings', 'update-cli-config', 'create-hook', 'create-custom-tool', 'walkthrough-artifacts')
+    $dormantFails = @($dormantCases | Where-Object { -not (Test-DormantLocalSkill -SkillName $_ -FolderName $_) })
+    $activeCases = @('skill-creator', 'caveman', 'split-to-prs', 'browser-automation', 'ui-ux-pro-max', 'frontend-design')
+    $activeFalsePos = @($activeCases | Where-Object { Test-DormantLocalSkill -SkillName $_ -FolderName $_ })
+    Assert-True (($dormantFails.Count -eq 0) -and ($activeFalsePos.Count -eq 0)) 'Test-DormantLocalSkill matches every documented exclusion pattern (create-*, update-*-settings, bdk-*, cursor-*, migrate-*) without false positives'
+
+    # README PS 5.1 Quick Start and verified telemetry wording checks
+    $readmeRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'README.md'), [System.Text.Encoding]::UTF8)
+    $psBlocks = [regex]::Matches($readmeRaw, '```powershell([\s\S]*?)```')
+    $hasAmpChain = $false
+    foreach ($blk in $psBlocks) {
+        if ($blk.Groups[1].Value -match '&&') { $hasAmpChain = $true }
+    }
+    Assert-True (($psBlocks.Count -ge 1) -and (-not $hasAmpChain) -and ($readmeRaw -match 'Set-Location')) 'README.md PowerShell 5.1 blocks avoid && and use Set-Location'
+    Assert-True (($readmeRaw -match '132 events') -and ($readmeRaw -match 'model-switched') -and ($readmeRaw -notmatch '132 failovers')) 'README.md reports verified 132 model-switched events rather than 132 failovers'
 
     $nonAsciiScripts = [System.Collections.Generic.List[string]]::new()
     foreach ($psFile in @(Get-ChildItem -Path (Join-Path $SourceRoot 'workflow') -Filter '*.ps1' -File)) {
@@ -904,7 +977,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     Assert-True ($nonAsciiScripts.Count -eq 0) ('All workflow/*.ps1 scripts are pure ASCII for PS 5.1 safety' + $(if ($nonAsciiScripts.Count -gt 0) { ' (' + ($nonAsciiScripts -join ', ') + ')' } else { '' }))
 
     Write-Host ''
-    Write-Host '[PASS] All 21 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, and ASCII assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 22 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, and ASCII assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

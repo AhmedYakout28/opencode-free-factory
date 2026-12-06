@@ -11,7 +11,9 @@ param(
     [switch]$Force,
     [switch]$List,
     [switch]$WhatIf,
-    [switch]$SkillMdOnly
+    [switch]$SkillMdOnly,
+    [string]$GitBaseUrl = 'https://github.com',
+    [string]$RawBaseUrl = 'https://raw.githubusercontent.com'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -168,15 +170,22 @@ $failedCount = 0
 function Install-SkillViaRawFallback {
     param(
         [Parameter(Mandatory = $true)]$SkillItem,
-        [Parameter(Mandatory = $true)][string]$DestDir
+        [Parameter(Mandatory = $true)][string]$DestDir,
+        [Parameter(Mandatory = $true)][string]$RawBase
     )
     if (-not (Test-Path $DestDir)) {
         New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
     }
-    $rawUrl = "https://raw.githubusercontent.com/$($SkillItem.Repo)/$($SkillItem.Branch)/$($SkillItem.Subpath)/SKILL.md"
+    $cleanRawBase = $RawBase.TrimEnd('/')
+    $rawUrl = "$cleanRawBase/$($SkillItem.Repo)/$($SkillItem.Branch)/$($SkillItem.Subpath)/SKILL.md"
     $destMd = Join-Path $DestDir 'SKILL.md'
     $resp = Invoke-WebRequest -Uri $rawUrl -Headers @{ 'User-Agent' = 'opencode-free-factory' } -TimeoutSec 25 -UseBasicParsing
-    Write-Utf8NoBom -Path $destMd -Content ([string]$resp.Content)
+    $body = if ($resp.Content -is [byte[]]) {
+        [System.Text.Encoding]::UTF8.GetString($resp.Content)
+    } else {
+        [string]$resp.Content
+    }
+    Write-Utf8NoBom -Path $destMd -Content $body
 }
 
 try {
@@ -214,7 +223,8 @@ try {
 
             if ($useGitSparse) {
                 $subpaths = @($grp.Group | ForEach-Object { $_.Subpath })
-                $repoUrl = "https://github.com/$repoName.git"
+                $cleanGitBase = $GitBaseUrl.TrimEnd('/')
+                $repoUrl = "$cleanGitBase/$repoName.git"
                 Write-Host "[INFO] Fetching $repoName ($($subpaths.Count) skill(s)) via git sparse-checkout..." -ForegroundColor Cyan
                 $prevErrPref = $ErrorActionPreference
                 $ErrorActionPreference = 'Continue'
@@ -245,25 +255,54 @@ try {
                 $destMd = Join-Path $destDir 'SKILL.md'
                 $srcRel = $item.Subpath.Replace('/', '\')
                 $srcDir = Join-Path $cloneDir $srcRel
+                $stageDir = Join-Path $tempWork ("stage-$($item.Id)")
+                $stageMd = Join-Path $stageDir 'SKILL.md'
 
                 try {
-                    if ($Force -and (Test-Path $destDir)) {
-                        Remove-Item -Path $destDir -Recurse -Force
+                    if (Test-Path $stageDir) {
+                        Remove-Item -Path $stageDir -Recurse -Force
                     }
 
                     if ($cloneOk -and (Test-Path (Join-Path $srcDir 'SKILL.md'))) {
-                        if (-not (Test-Path $destDir)) {
-                            New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-                        }
-                        Copy-Item -Path (Join-Path $srcDir '*') -Destination $destDir -Recurse -Force
+                        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+                        Copy-Item -Path (Join-Path $srcDir '*') -Destination $stageDir -Recurse -Force
                     } else {
-                        Install-SkillViaRawFallback -SkillItem $item -DestDir $destDir
+                        Install-SkillViaRawFallback -SkillItem $item -DestDir $stageDir -RawBase $RawBaseUrl
                     }
 
-                    $meta = Get-SkillFrontmatterMetadata -SkillFilePath $destMd
+                    $meta = Get-SkillFrontmatterMetadata -SkillFilePath $stageMd
                     if (-not $meta.Valid) {
-                        throw "Invalid or missing YAML frontmatter in '$destMd'."
+                        throw "Invalid or missing YAML frontmatter in staged '$stageMd'."
                     }
+
+                    $hadExisting = Test-Path $destDir
+                    $rollbackDir = Join-Path $TargetSkillsRoot (".rollback-$($item.Id)-$uid")
+                    if (Test-Path $rollbackDir) {
+                        Remove-Item -Path $rollbackDir -Recurse -Force
+                    }
+                    if ($hadExisting) {
+                        Move-Item -Path $destDir -Destination $rollbackDir -Force
+                    }
+
+                    try {
+                        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                        Copy-Item -Path (Join-Path $stageDir '*') -Destination $destDir -Recurse -Force
+                        if (-not (Test-Path $destMd)) {
+                            throw "Missing '$destMd' after staged swap."
+                        }
+                        if ($hadExisting -and (Test-Path $rollbackDir)) {
+                            Remove-Item -Path $rollbackDir -Recurse -Force
+                        }
+                    } catch {
+                        if (Test-Path $destDir) {
+                            Remove-Item -Path $destDir -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                        if ($hadExisting -and (Test-Path $rollbackDir)) {
+                            Move-Item -Path $rollbackDir -Destination $destDir -Force
+                        }
+                        throw
+                    }
+
                     Write-Host ("[PASS] Installed {0} (frontmatter name='{1}') -> {2}" -f $item.Id, $meta.Name, $destDir) -ForegroundColor Green
                     $installedCount++
                 } catch {

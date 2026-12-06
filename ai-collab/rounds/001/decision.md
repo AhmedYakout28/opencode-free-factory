@@ -97,15 +97,15 @@ NEG_UNCONFIRMED_GOOGLE_EXIT=1
 
 ### 3.3 Live Deployment (`deploy.ps1 -ReloadService`) & Live Target Health Check
 ```text
-[PASS] Created backup snapshot 'C:\Users\Administrator\.config\opencode-backups\backup-20261204-211839-875' (20 existing files archived; service.json & node_modules/ untouched in place).
+[PASS] Created backup snapshot '<user-home>\.config\opencode-backups\backup-20261204-211839-875' (20 existing files archived; service.json & node_modules/ untouched in place).
 [INFO] Removed obsolete v1 file: opencode.jsonc
 [INFO] Removed obsolete v1 file: opencode-model-router.overrides.jsonc
 [INFO] Removed obsolete v1 file: free-model-router.json
 [INFO] Removed obsolete v1 file: plugins\free-model-router.ts
 [INFO] Removed obsolete v1 file: commands\free.md
 [INFO] Removed obsolete v1 file: workflow\setup-local-models.ps1
-[PASS] Deployed 19 v2 files to 'C:\Users\Administrator\.config\opencode'.
-=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\Users\Administrator\.config\opencode) ===
+[PASS] Deployed 19 v2 files to '<user-home>\.config\opencode'.
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (<user-home>\.config\opencode) ===
 [PASS] 01-RequiredFiles: All 17 v2 files present.
 [PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
 [PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; single plugin opencode-runtime-fallback enabled.
@@ -116,7 +116,7 @@ NEG_UNCONFIRMED_GOOGLE_EXIT=1
 [PASS] 08-FallbackReachability: max_fallback_attempts (10) >= max chain length (10 on 'global').
 [PASS] 09-ForbiddenRuntimeScan: Scanned 13 runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits.
 [PASS] 10-SecretAndGitHygiene: Live/temp target (non-git). service.json preserved=True.
-[PASS] 11-OpenCodeCli: Resolved 'C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
+[PASS] 11-OpenCodeCli: Resolved '<user-home>\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe' (opencode v2.4.4).
 [PASS] 12-LiveCatalogCheck: All 11 unique configured BaseIds verified present in live catalog (409 models).
 [PASS] 12b-CatalogDrift: Live catalog matches pinned snapshot (409 models).
 SUMMARY: PASS=13 WARN=0 FAIL=0
@@ -125,7 +125,7 @@ LIVE_SERVICE_JSON_PRESENT=True LIVE_NODE_MODULES_PRESENT=True
 
 ### 3.4 Live Smoke, Tool-Call & Controlled Fallback Proof (`workflow/smoke-test.ps1`)
 ```text
-=== LIVE SMOKE SUITE (CLI=C:\Users\Administrator\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe, ConfigRoot=C:\Users\Administrator\.config\opencode) ===
+=== LIVE SMOKE SUITE (CLI=<user-home>\AppData\Roaming\ai.opencode.desktop\cli\2.4.4-x64\opencode-cli.exe, ConfigRoot=<user-home>\.config\opencode) ===
 
 [1/3] Primary Agent Completion Probes (bounded 1-word prompt):
 [PASS] agent=maestro   requested=opencode/deepseek-v4.1-flash-free#high     base=opencode/deepseek-v4.1-flash-free    exit=0 ms=1544 cost=0 reply=PONG
@@ -189,9 +189,9 @@ LIVE_SERVICE_JSON_PRESENT=True LIVE_NODE_MODULES_PRESENT=True
 
 ### 4.2 Live Target Deploy (`deploy.ps1 -ReloadService`) + `health-check.ps1` + Status-Only `smoke-test.ps1`
 ```text
-[PASS] Created backup snapshot 'C:\Users\Administrator\.config\opencode-backups\backup-20261205-022112-989' (19 existing files archived; service.json & node_modules/ untouched in place).
-[PASS] Deployed 19 v2 files to 'C:\Users\Administrator\.config\opencode'.
-=== OPENCODE FREE FACTORY v2 HEALTH CHECK (C:\Users\Administrator\.config\opencode) ===
+[PASS] Created backup snapshot '<user-home>\.config\opencode-backups\backup-20261205-022112-989' (19 existing files archived; service.json & node_modules/ untouched in place).
+[PASS] Deployed 19 v2 files to '<user-home>\.config\opencode'.
+=== OPENCODE FREE FACTORY v2 HEALTH CHECK (<user-home>\.config\opencode) ===
 [PASS] 01-RequiredFiles: All 19 v2 files present.
 [PASS] 02-ObsoleteV1Files: Zero obsolete v1 files found.
 [PASS] 03-ConfigSyntaxAndPlugin: Valid JSON/JSONC; single plugin opencode-runtime-fallback; retry_on_errors=401,402,408,429,500,502,503,504,529.
@@ -201,7 +201,7 @@ LIVE_SERVICE_JSON_PRESENT=True LIVE_NODE_MODULES_PRESENT=True
 SUMMARY: PASS=12 WARN=1 FAIL=0
 [PASS] OpenCode background service reloaded cleanly (1416ms).
 
-=== LIVE SMOKE SUITE (CLI=...\opencode-cli.exe, ConfigRoot=C:\Users\Administrator\.config\opencode) ===
+=== LIVE SMOKE SUITE (CLI=...\opencode-cli.exe, ConfigRoot=<user-home>\.config\opencode) ===
 [PASS] agent=maestro   requested=opencode/deepseek-v4.1-flash-free#high     base=opencode/deepseek-v4.1-flash-free    exit=0 ms=1778 cost=0 reply=PONG
 [PASS] agent=planner   requested=opencode/nemotron-3.5-super-vl-free#high   base=opencode/nemotron-3.5-super-vl-free  exit=0 ms=1448 cost=0 reply=PONG
 [PASS] agent=critic    requested=opencode/iceman-free                       base=opencode/iceman-free                 exit=0 ms=1929 cost=0 reply=PONG

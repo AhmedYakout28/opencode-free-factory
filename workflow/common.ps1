@@ -1076,16 +1076,16 @@ function Test-DormantLocalSkill {
 
     $exactSet = @(
         'origin', 'new-repo', 'share', 'canvas', 'env-setup', 'subscribe', 'sdk',
-        'statusline', 'create-hook', 'create-rule', 'create-skill', 'create-subagent',
-        'walkthrough-artifacts', 'rename-chat', 'shell'
+        'statusline', 'walkthrough-artifacts', 'rename-chat', 'shell'
     )
-    $prefixes = @('bdk-', 'cursor-', 'migrate-', 'update-cursor-', 'update-cli-')
+    $prefixes = @('bdk-', 'cursor-', 'migrate-', 'create-', 'update-cursor-', 'update-cli-')
 
     foreach ($cand in @($SkillName, $FolderName)) {
         if ([string]::IsNullOrWhiteSpace($cand)) { continue }
         $low = $cand.Trim().ToLowerInvariant()
         if ($exactSet -contains $low) { return $true }
         if ($low.Contains('cursor')) { return $true }
+        if ($low -match '^update-.+-settings$') { return $true }
         foreach ($pfx in $prefixes) {
             if ($low.StartsWith($pfx, [System.StringComparison]::OrdinalIgnoreCase)) {
                 return $true

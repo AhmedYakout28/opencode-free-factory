@@ -14,12 +14,12 @@
 ## 1. Active Workspace & Git Coordinates
 
 - **Active Repository**: `https://github.com/AhmedYakout28/opencode-free-factory` (Public)
-- **Local Repo Path**: `C:\AIClipAgent\opencode-free-factory`
+- **Local Repo Path**: `<workspace-root>/opencode-free-factory`
 - **Active Branch**: `ai/round-001` (base: `main` @ `79208d4`)
 - **Open PR**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1
-- **Live OpenCode Config Target**: `C:\Users\Administrator\.config\opencode`
-- **Latest Backup Snapshot**: `C:\Users\Administrator\.config\opencode-backups\backup-20261206-111603-905`
-- **Paused Repo (DO NOT TOUCH)**: `C:\AIClipAgent\AIClipAgent_pro` (`ai/round-001` / AI-Clipping PR #1)
+- **Live OpenCode Config Target**: `<user-home>/.config/opencode`
+- **Latest Backup Snapshot**: `<user-home>/.config/opencode-backups/backup-20261206-111603-905`
+- **Paused Repo (DO NOT TOUCH)**: `<workspace-root>/AIClipAgent_pro` (`ai/round-001` / AI-Clipping PR #1)
 
 ---
 
