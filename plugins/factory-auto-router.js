@@ -5,6 +5,7 @@ import {
   DEFAULT_COOLDOWN_MS,
   MAX_COOLDOWN_MS,
   FALLBACK_CONTINUATION_PROMPT,
+  CooldownPersistenceError,
   NoHealthyRouteError,
   stripJsoncComments,
   parseModelRef,
@@ -41,6 +42,7 @@ import {
 } from "../lib/executor-guard.js";
 
 export {
+  CooldownPersistenceError,
   NoHealthyRouteError,
   stripJsoncComments,
   parseModelRef,
@@ -376,7 +378,20 @@ export default {
     const backgroundExecutorLeases = new Map();
 
     const availableModels = new Map();
-    const cooldownMap = loadCooldownState(cooldownStatePath, Date.now());
+    const cooldownMap = new Map();
+    try {
+      const bootCd = loadCooldownState(cooldownStatePath, Date.now());
+      for (const [k, exp] of bootCd.entries()) {
+        cooldownMap.set(k, exp);
+      }
+    } catch (err) {
+      appendAutoLog(configRoot, {
+        event: "cooldown_persistence_error",
+        phase: "startup",
+        code: err && err.code ? err.code : "COOLDOWN_READ_ERROR",
+        error: err && err.message ? err.message : String(err),
+      });
+    }
     const autoSessions = new Map();
     const fallbackSessions = new Map();
     const controller = new AbortController();
@@ -508,7 +523,21 @@ export default {
           if (disposed || st.cancelled || st.pending !== planned) return;
 
           const nowMs = Date.now();
-          syncDiskCooldowns(nowMs);
+          try {
+            syncDiskCooldowns(nowMs);
+          } catch (err) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.recoveryFailed = true;
+            appendAutoLog(configRoot, {
+              event: "cooldown_persistence_error",
+              phase: "dispatch",
+              sessionID,
+              code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+              error: err && err.message ? err.message : String(err),
+            });
+            return;
+          }
           if (isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs)) {
             const { fallbackConfig } = readFactoryState(configRoot, projectDir);
             const replan = planUnifiedFallback({
@@ -523,6 +552,7 @@ export default {
             });
             if (!replan.success) {
               st.pending = null;
+              st.awaitingExecution = false;
               st.recoveryFailed = true;
               appendAutoLog(configRoot, {
                 event: replan.reason || "fallback_exhausted",
@@ -543,7 +573,22 @@ export default {
             ? { providerID: chosen.providerID, id: chosen.id, variant: chosen.variant }
             : { providerID: chosen.providerID, id: chosen.id };
 
-          await ctx.session.switchModel({ sessionID, model: targetObj }, { signal: controller.signal });
+          try {
+            await ctx.session.switchModel({ sessionID, model: targetObj }, { signal: controller.signal });
+          } catch (err) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.recoveryFailed = true;
+            appendAutoLog(configRoot, {
+              event: "fallback_switch_failed",
+              sessionID,
+              agent: st.agent,
+              from: chosen.failedModel,
+              model: chosen.newModel,
+              error: err && err.message ? err.message : String(err),
+            });
+            return;
+          }
           if (disposed || st.cancelled) return;
 
           st.attemptCount++;
@@ -555,15 +600,28 @@ export default {
           st.recoveryFailed = false;
 
           if (ctx.session && typeof ctx.session.prompt === "function") {
-            await ctx.session.prompt(
-              {
+            try {
+              await ctx.session.prompt(
+                {
+                  sessionID,
+                  text: FALLBACK_CONTINUATION_PROMPT,
+                  resume: true,
+                  metadata: { [PLUGIN_ID]: true },
+                },
+                { signal: controller.signal }
+              );
+            } catch (err) {
+              st.awaitingExecution = false;
+              st.recoveryFailed = true;
+              appendAutoLog(configRoot, {
+                event: "fallback_prompt_failed",
                 sessionID,
-                text: FALLBACK_CONTINUATION_PROMPT,
-                resume: true,
-                metadata: { [PLUGIN_ID]: true },
-              },
-              { signal: controller.signal }
-            );
+                agent: st.agent,
+                model: chosen.newModel,
+                error: err && err.message ? err.message : String(err),
+              });
+              return;
+            }
           }
 
           appendAutoLog(configRoot, {
@@ -601,7 +659,20 @@ export default {
       st.timer = setTimeout(() => {
         if (disposed || st.cancelled || !st.active) return;
         const nowMs = Date.now();
-        syncDiskCooldowns(nowMs);
+        try {
+          syncDiskCooldowns(nowMs);
+        } catch (err) {
+          st.pending = null;
+          st.recoveryFailed = true;
+          appendAutoLog(configRoot, {
+            event: "cooldown_persistence_error",
+            phase: "timeout",
+            sessionID,
+            code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+            error: err && err.message ? err.message : String(err),
+          });
+          return;
+        }
         let stateCfg;
         try {
           stateCfg = readFactoryState(configRoot, projectDir);
@@ -765,11 +836,10 @@ export default {
             st.pending = plan;
             input.decision = { retry: false };
           } else {
+            clearSessionTimer(st);
             st.pending = null;
             st.recoveryFailed = true;
-            if (plan.reason === "all_candidates_cooled") {
-              input.decision = { retry: false };
-            }
+            input.decision = { retry: false };
             appendAutoLog(configRoot, {
               event: plan.reason || "fallback_exhausted",
               sessionID: input.sessionID,
@@ -781,8 +851,21 @@ export default {
               error: plan.error,
             });
           }
-        } catch {
-          // Never interrupt retry flow unexpectedly
+        } catch (err) {
+          if (err && err.name === "CooldownPersistenceError") {
+            if (input && typeof input === "object") {
+              input.decision = { retry: false };
+            }
+            appendAutoLog(configRoot, {
+              event: "cooldown_persistence_error",
+              phase: "retry",
+              sessionID: input && input.sessionID,
+              code: err.code,
+              error: err.message,
+            });
+            return;
+          }
+          // Non-persistence internal errors must not crash host retry loop
         }
       })
     );
@@ -881,13 +964,14 @@ export default {
             });
           }
         } catch (err) {
-          if (err && err.code === "NO_HEALTHY_ROUTE") {
+          if (err && (err.code === "NO_HEALTHY_ROUTE" || err.name === "CooldownPersistenceError")) {
             appendAutoLog(configRoot, {
-              event: "no_healthy_route",
+              event: err.name === "CooldownPersistenceError" ? "cooldown_persistence_error" : "no_healthy_route",
               sessionID: input && input.sessionID,
               from: curBase,
               role: err.role,
               preset: err.preset,
+              code: err.code,
               cooledCount: err.cooledCount,
               retryAfterMs: err.retryAfterMs,
               error: err.message,
@@ -936,7 +1020,18 @@ export default {
       await ctx.session.hook("compaction", async (event) => {
         if (disposed || !event || !event.sessionID || event.result) return;
         const nowMs = Date.now();
-        syncDiskCooldowns(nowMs);
+        try {
+          syncDiskCooldowns(nowMs);
+        } catch (err) {
+          appendAutoLog(configRoot, {
+            event: "cooldown_persistence_error",
+            phase: "compaction",
+            sessionID: event.sessionID,
+            code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+            error: err && err.message ? err.message : String(err),
+          });
+          throw err;
+        }
         const curModelStr = event.model ? formatModelRef(event.model) : "";
         if (!curModelStr || !isModelInActiveCooldown(curModelStr, cooldownMap, nowMs)) return;
 
@@ -1027,24 +1122,40 @@ export default {
                   void dispatchPlannedFallback(sessionID, st, false);
                 } else if (event.data.error) {
                   const nowMs = Date.now();
-                  syncDiskCooldowns(nowMs);
                   const stateCfg = readFactoryState(configRoot, projectDir);
-                  const rec = recordCooldown({
-                    statePath: cooldownStatePath,
-                    cooldownMap,
-                    target: st.currentModel,
-                    errorObj: event.data.error,
-                    defaultCooldownMs: stateCfg.cooldownMs,
-                    nowMs,
-                  });
-                  if (rec) {
-                    appendAutoLog(configRoot, {
-                      event: "cooldown_recorded",
-                      sessionID,
-                      target: rec.target,
-                      durationMs: rec.durationMs,
-                      providerWide: rec.providerWide,
+                  try {
+                    syncDiskCooldowns(nowMs);
+                    const rec = recordCooldown({
+                      statePath: cooldownStatePath,
+                      cooldownMap,
+                      target: st.currentModel,
+                      errorObj: event.data.error,
+                      defaultCooldownMs: stateCfg.cooldownMs,
+                      nowMs,
                     });
+                    if (rec) {
+                      appendAutoLog(configRoot, {
+                        event: "cooldown_recorded",
+                        sessionID,
+                        target: rec.target,
+                        durationMs: rec.durationMs,
+                        providerWide: rec.providerWide,
+                      });
+                    }
+                  } catch (cdErr) {
+                    st.recoveryFailed = true;
+                    appendAutoLog(configRoot, {
+                      event: "cooldown_persistence_error",
+                      phase: "execution_failed",
+                      sessionID,
+                      code: cdErr && cdErr.code ? cdErr.code : "COOLDOWN_STATE_CORRUPT",
+                      error: cdErr && cdErr.message ? cdErr.message : String(cdErr),
+                    });
+                    const bgLeaseCd = backgroundExecutorLeases.get(sessionID);
+                    if (bgLeaseCd) {
+                      finalizeLease(bgLeaseCd, [sessionID], "failure");
+                    }
+                    continue;
                   }
                   if (
                     !isProjectFallbackDisabled(projectDir) &&
