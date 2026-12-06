@@ -55,6 +55,7 @@ $requiredFiles = @(
     'skills\concise-output\SKILL.md',
     'skills\systematic-debugging\SKILL.md',
     'skills\strict-verification\SKILL.md',
+    'skills\arabic-web-design-media\SKILL.md',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',

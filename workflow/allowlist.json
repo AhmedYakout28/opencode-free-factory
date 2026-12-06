@@ -2,9 +2,9 @@
     "schema_version":  1,
     "catalog_snapshot":  {
                              "cli_version":  "2.4.5",
-                             "captured_at_utc":  "2026-12-05T15:05:03Z",
-                             "model_count":  1336,
-                             "sha256":  "23c96146244e607f234c4d66397d6f15bcbac2a95066462e649bf9b50e5951f0"
+                             "captured_at_utc":  "2026-12-06T09:16:27Z",
+                             "model_count":  1322,
+                             "sha256":  "c9dc3c6664b722f046eb55a8b91711801efde54664a8d55142186539b4593f00"
                          },
     "allowed_variants":  [
                              "low",
@@ -783,7 +783,7 @@
                                                           "score_provenance":  {
                                                                                    "type":  "live_probe_plus_heuristic",
                                                                                    "published_benchmark":  "none (stealth/unpublished)",
-                                                                                   "live_probe":  "PONG verified (6207ms, cost=0)",
+                                                                                   "live_probe":  "PONG verified (6207ms, cost=0); sustained 421 messages at $0.00 during multi-phase stress build",
                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                },
                                                           "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6207ms)"
@@ -1018,7 +1018,7 @@
                                                                 "score_provenance":  {
                                                                                          "type":  "published_benchmark_plus_heuristic",
                                                                                          "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                         "live_probe":  "PONG verified (2613ms, cost=0)",
+                                                                                         "live_probe":  "PONG verified (2613ms, cost=0); sustained 338 messages at $0.00 during multi-phase stress build",
                                                                                          "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                      },
                                                                 "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2613ms)"
@@ -1084,16 +1084,16 @@
                                                        "efficiency":  "high",
                                                        "role_scores":  {
                                                                            "maestro":  86,
-                                                                           "executor":  94,
+                                                                           "executor":  89,
                                                                            "auditor":  86
                                                                        },
                                                        "score_provenance":  {
                                                                                 "type":  "published_benchmark_plus_heuristic",
                                                                                 "published_benchmark":  "Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)",
-                                                                                "live_probe":  "PONG verified (6237ms, cost=0)",
+                                                                                "live_probe":  "PONG+read+edit verified (5465ms, cost=0); hit tenant HTTP 429 quota exceeded 14x under sustained multi-phase load -\u003e ranked below high-throughput kilo/tokenharbor backups",
                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                             },
-                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6237ms)"
+                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (5465ms read+edit pass; 14x tenant 429 under heavy load -\u003e weight adjusted to 89)"
                                                    },
                    "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound":  {
                                                                                "cost_class":  "zero_billing",

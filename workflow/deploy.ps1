@@ -46,7 +46,8 @@ $managedFiles = @(
     'workflow\README.md',
     'skills\concise-output\SKILL.md',
     'skills\systematic-debugging\SKILL.md',
-    'skills\strict-verification\SKILL.md'
+    'skills\strict-verification\SKILL.md',
+    'skills\arabic-web-design-media\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(

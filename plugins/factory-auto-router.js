@@ -6,6 +6,100 @@ const PLUGIN_ID = "factory-auto-router";
 const AUTO_PROVIDER_ID = "opencode";
 const AUTO_MODEL_ID = "auto";
 const DEFAULT_COOLDOWN_MS = 180 * 1000;
+const MAX_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+export function parseCooldownFromError(errorObj, defaultCooldownMs = DEFAULT_COOLDOWN_MS) {
+  let errStr = "";
+  try {
+    errStr = typeof errorObj === "string" ? errorObj : JSON.stringify(errorObj || "");
+  } catch {
+    errStr = String(errorObj || "");
+  }
+  const retryableRe = /(?:429|503|529|provider\.free-limit|FreeUsageLimitError|rate[_ ]limit|free usage limit|free-models-per-day|quota|tenant.*quota|unavailable|overloaded|timed? out)/i;
+  if (!retryableRe.test(errStr)) {
+    return null;
+  }
+
+  let parsedRetryMs = Number(
+    errorObj && typeof errorObj === "object"
+      ? (errorObj.retryAfterMs ?? errorObj.retry_after_ms ?? (errorObj.data && errorObj.data.retryAfterMs))
+      : NaN
+  );
+  if (!Number.isFinite(parsedRetryMs) || parsedRetryMs <= 0) {
+    const m = errStr.match(/"retryAfterMs"\s*:\s*(\d+)/);
+    if (m) parsedRetryMs = Number(m[1]);
+  }
+
+  const floorMs = Number.isFinite(Number(defaultCooldownMs)) && Number(defaultCooldownMs) > 0
+    ? Number(defaultCooldownMs)
+    : DEFAULT_COOLDOWN_MS;
+  const rawDuration = Number.isFinite(parsedRetryMs) && parsedRetryMs > 0 ? parsedRetryMs : floorMs;
+  const durationMs = Math.min(MAX_COOLDOWN_MS, Math.max(floorMs, rawDuration));
+
+  const providerWide = /(?:provider\.free-limit|FreeUsageLimitError|free usage limit reached|free-models-per-day|tenant\s+\S+\s+quota\s+exceeded)/i.test(errStr);
+  return { durationMs, providerWide };
+}
+
+export function loadCooldownState(statePath, nowMs = Date.now()) {
+  const map = new Map();
+  try {
+    if (!statePath || !fs.existsSync(statePath)) return map;
+    const raw = fs.readFileSync(statePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        const exp = Number(v);
+        if (Number.isFinite(exp) && exp > nowMs) {
+          map.set(k, exp);
+        }
+      }
+    }
+  } catch {
+    // Corrupted or unreadable state must never break routing
+  }
+  return map;
+}
+
+export function saveCooldownState(statePath, cooldownMap, nowMs = Date.now()) {
+  try {
+    if (!statePath || !(cooldownMap instanceof Map)) return;
+    const out = {};
+    for (const [k, v] of cooldownMap.entries()) {
+      const exp = Number(v);
+      if (Number.isFinite(exp) && exp > nowMs) {
+        out[k] = exp;
+      }
+    }
+    fs.writeFileSync(statePath, JSON.stringify(out, null, 2) + "\n", "utf8");
+  } catch {
+    // Persistence errors must never break routing
+  }
+}
+
+export function isModelInActiveCooldown(baseId, cooldownMap, nowMs = Date.now()) {
+  if (!baseId || !(cooldownMap instanceof Map) || cooldownMap.size === 0) return false;
+  try {
+    const parts = parseModelRef(baseId);
+    const mExp = cooldownMap.get(parts.baseId) || 0;
+    const pExp = cooldownMap.get(`provider:${parts.providerID}`) || 0;
+    return mExp > nowMs || pExp > nowMs;
+  } catch {
+    return false;
+  }
+}
+
+export function isProjectFallbackDisabled(projectDir) {
+  try {
+    if (!projectDir) return false;
+    const fbFile = path.join(projectDir, ".opencode", "opencode-fallback.jsonc");
+    if (!fs.existsSync(fbFile)) return false;
+    const raw = fs.readFileSync(fbFile, "utf8");
+    const parsed = JSON.parse(stripJsoncComments(raw));
+    return Boolean(parsed && parsed.enabled === false);
+  } catch {
+    return false;
+  }
+}
 
 export function stripJsoncComments(text) {
   let out = "";
@@ -358,9 +452,10 @@ export default {
   async setup(ctx) {
     const pluginFile = fileURLToPath(import.meta.url);
     const configRoot = path.dirname(path.dirname(pluginFile));
+    const cooldownStatePath = path.join(configRoot, "factory-auto-cooldown.state.json");
 
     const availableModels = new Map();
-    const cooldownMap = new Map();
+    const cooldownMap = loadCooldownState(cooldownStatePath, Date.now());
     const autoSessions = new Map();
     const registrations = [];
 
@@ -407,19 +502,28 @@ export default {
     registrations.push(
       await ctx.session.hook("retry", (input) => {
         try {
-          const errStr = JSON.stringify(input && input.error ? input.error : "");
-          if (/(?:429|503|529|rate[_ ]limit|free usage limit|free-models-per-day|quota|unavailable|overloaded|timed? out)/i.test(errStr)) {
-            let cdMs = DEFAULT_COOLDOWN_MS;
-            try {
-              cdMs = readFactoryState(configRoot).cooldownMs;
-            } catch {}
-            const exp = Date.now() + cdMs;
-            if (input && input.model && input.model.providerID && input.model.id) {
-              cooldownMap.set(`${input.model.providerID}/${input.model.id}`, exp);
-              if (/(?:provider\.free-limit|FreeUsageLimitError|free usage limit reached|free-models-per-day)/i.test(errStr)) {
-                cooldownMap.set(`provider:${input.model.providerID}`, exp);
-              }
+          let cdMs = DEFAULT_COOLDOWN_MS;
+          try {
+            cdMs = readFactoryState(configRoot).cooldownMs;
+          } catch {}
+          const parsedCd = parseCooldownFromError(input && input.error ? input.error : "", cdMs);
+          if (parsedCd && input && input.model && input.model.providerID && input.model.id) {
+            const nowMs = Date.now();
+            const exp = nowMs + parsedCd.durationMs;
+            const targetBase = `${input.model.providerID}/${input.model.id}`;
+            cooldownMap.set(targetBase, Math.max(cooldownMap.get(targetBase) || 0, exp));
+            if (parsedCd.providerWide) {
+              const pKey = `provider:${input.model.providerID}`;
+              cooldownMap.set(pKey, Math.max(cooldownMap.get(pKey) || 0, exp));
             }
+            saveCooldownState(cooldownStatePath, cooldownMap, nowMs);
+            appendAutoLog(configRoot, {
+              event: "cooldown_recorded",
+              sessionID: input.sessionID,
+              target: targetBase,
+              durationMs: parsedCd.durationMs,
+              providerWide: parsedCd.providerWide,
+            });
           }
         } catch {
           // Never interrupt retry flow
@@ -430,6 +534,14 @@ export default {
     registrations.push(
       await ctx.session.hook("prompt", async (input) => {
         try {
+          const nowMs = Date.now();
+          const persistedCd = loadCooldownState(cooldownStatePath, nowMs);
+          for (const [k, exp] of persistedCd.entries()) {
+            if ((cooldownMap.get(k) || 0) < exp) {
+              cooldownMap.set(k, exp);
+            }
+          }
+
           const session = await ctx.session.get({ sessionID: input.sessionID });
           const curModel = session && session.model ? session.model : null;
           const curBase = curModel && curModel.providerID && curModel.id
@@ -438,11 +550,17 @@ export default {
 
           const isExplicitAuto = curBase === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
           const prevAutoTarget = autoSessions.get(input.sessionID);
-          if (!isExplicitAuto) {
-            if (!prevAutoTarget || curBase !== prevAutoTarget) {
-              autoSessions.delete(input.sessionID);
-              return;
-            }
+          const isStickyAuto = Boolean(prevAutoTarget && curBase === prevAutoTarget);
+          const isCooledPreempt =
+            !isExplicitAuto &&
+            !isStickyAuto &&
+            Boolean(curBase) &&
+            !isProjectFallbackDisabled(ctx.location && ctx.location.directory) &&
+            isModelInActiveCooldown(curBase, cooldownMap, nowMs);
+
+          if (!isExplicitAuto && !isStickyAuto && !isCooledPreempt) {
+            autoSessions.delete(input.sessionID);
+            return;
           }
 
           const { allowlist, activePreset } = readFactoryState(configRoot);
@@ -456,7 +574,7 @@ export default {
             env: process.env,
             availableModels: availableModels.size > 0 ? availableModels : null,
             cooldownMap,
-            nowMs: Date.now(),
+            nowMs,
           });
 
           const target = route.variant
@@ -464,18 +582,31 @@ export default {
             : { providerID: route.providerID, id: route.id };
 
           await ctx.session.switchModel({ sessionID: input.sessionID, model: target });
-          autoSessions.set(input.sessionID, route.baseId);
-          appendAutoLog(configRoot, {
-            event: "auto_route",
-            sessionID: input.sessionID,
-            agent: (session && session.agent) || "build",
-            role: route.role,
-            complexity: route.complexity,
-            desiredEffort: route.desiredEffort,
-            target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
-            score: route.score,
-            preset: route.preset,
-          });
+          if (isCooledPreempt) {
+            appendAutoLog(configRoot, {
+              event: "cooldown_preempt",
+              sessionID: input.sessionID,
+              agent: (session && session.agent) || "build",
+              role: route.role,
+              from: curBase,
+              target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
+              reason: "active_cooldown",
+              preset: route.preset,
+            });
+          } else {
+            autoSessions.set(input.sessionID, route.baseId);
+            appendAutoLog(configRoot, {
+              event: "auto_route",
+              sessionID: input.sessionID,
+              agent: (session && session.agent) || "build",
+              role: route.role,
+              complexity: route.complexity,
+              desiredEffort: route.desiredEffort,
+              target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
+              score: route.score,
+              preset: route.preset,
+            });
+          }
         } catch (err) {
           appendAutoLog(configRoot, {
             event: "auto_route_error",

@@ -416,7 +416,7 @@ function Invoke-SkillsAndPluginsAudit {
         }
     }
 
-    $tierS = @('concise-output', 'systematic-debugging', 'strict-verification')
+    $tierS = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media')
     $repoSkillsDir = Join-Path $RootDir 'skills'
     $missingTierS = @($tierS | Where-Object { -not (Test-Path (Join-Path $repoSkillsDir "$_\SKILL.md")) })
     if ($missingTierS.Count -eq 0) {
