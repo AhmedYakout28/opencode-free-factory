@@ -36,6 +36,11 @@ import {
   isWriteCapableAgent,
   isTempQaArtifactPath,
   extractPreviewServerPatterns,
+  isPidAlive,
+  getProcessIdentity,
+  spawnOwnedPreviewProcess,
+  verifyOwnedProcessIdentity,
+  terminateOwnedProcess,
   createExecutorGuard,
   cleanupPreviewProcesses,
   cleanupTempQaArtifacts,
@@ -68,6 +73,11 @@ export {
   isWriteCapableAgent,
   isTempQaArtifactPath,
   extractPreviewServerPatterns,
+  isPidAlive,
+  getProcessIdentity,
+  spawnOwnedPreviewProcess,
+  verifyOwnedProcessIdentity,
+  terminateOwnedProcess,
   createExecutorGuard,
   cleanupPreviewProcesses,
   cleanupTempQaArtifacts,
@@ -398,31 +408,38 @@ export default {
     const registrations = [];
     let disposed = false;
 
-    const finalizeLease = (lease, sessionKeys, reason) => {
-      if (!lease || lease._finalized) return;
-      lease._finalized = true;
-      const launchDir = projectDir || process.cwd();
-      const deliverableRoot = lease.deliverableRoot || resolveActiveProjectRoot({ launchDir, env: process.env });
-      const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
-      const summary = executorGuard.runCleanup({
-        sessionKeys: [...sessionKeys, lease.childSessionID, lease.sessionID, lease.leaseId],
-        reason,
-        deliverableRoot,
-        workDir,
-      });
-      executorGuard.release(lease.leaseId);
-      if (lease.childSessionID) {
-        backgroundExecutorLeases.delete(lease.childSessionID);
-      }
-      if (summary.pidsStopped.length > 0 || summary.filesRemoved.length > 0) {
-        appendAutoLog(configRoot, {
-          event: "executor_cleanup",
-          sessionID: lease.childSessionID || lease.sessionID,
-          reason,
-          pidsStopped: summary.pidsStopped.length,
-          filesRemoved: summary.filesRemoved.length,
-        });
-      }
+    const finalizeLease = async (lease, sessionKeys, reason) => {
+      if (!lease) return;
+      if (lease._finalizePromise) return lease._finalizePromise;
+      lease._finalizePromise = (async () => {
+        const launchDir = projectDir || process.cwd();
+        const deliverableRoot = lease.deliverableRoot || resolveActiveProjectRoot({ launchDir, env: process.env });
+        const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
+        try {
+          const summary = await executorGuard.runCleanup({
+            sessionKeys: [...sessionKeys, lease.childSessionID, lease.sessionID, lease.leaseId],
+            reason,
+            deliverableRoot,
+            workDir,
+          });
+          if (summary.pidsStopped.length > 0 || summary.filesRemoved.length > 0 || (summary.pidsRefused && summary.pidsRefused.length > 0)) {
+            appendAutoLog(configRoot, {
+              event: "executor_cleanup",
+              sessionID: lease.childSessionID || lease.sessionID,
+              reason,
+              pidsStopped: summary.pidsStopped.length,
+              pidsRefused: summary.pidsRefused ? summary.pidsRefused.length : 0,
+              filesRemoved: summary.filesRemoved.length,
+            });
+          }
+        } finally {
+          executorGuard.release(lease.leaseId);
+          if (lease.childSessionID) {
+            backgroundExecutorLeases.delete(lease.childSessionID);
+          }
+        }
+      })();
+      return lease._finalizePromise;
     };
 
     const syncDiskCooldowns = (nowMs = Date.now()) => {
@@ -1289,21 +1306,13 @@ export default {
                 const nativeExecute = t.execute;
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
-                  const cmd = String((input && (input.command || input.cmd)) || "");
-                  const isPreviewCmd = extractPreviewServerPatterns(cmd).length > 0;
                   const res = await nativeExecute(input, context);
-                  if (isPreviewCmd || (res && res.metadata && res.metadata.previewPid)) {
+                  // Security: NEVER scrape PIDs from stdout text or trust bare metadata.pid.
+                  // Only register processes with cryptographically/OS-verified ownership metadata.
+                  const ownedProc = res && res.metadata ? res.metadata.ownedProcess : null;
+                  if (ownedProc && typeof ownedProc === "object") {
                     const sessKey = context && context.sessionID ? context.sessionID : undefined;
-                    const explicitPid = res && res.metadata ? Number(res.metadata.previewPid || res.metadata.pid) : NaN;
-                    if (Number.isInteger(explicitPid) && explicitPid > 0) {
-                      executorGuard.registerPreviewPid(sessKey, explicitPid);
-                    }
-                    const textTail = `${res && res.content ? res.content : ""} ${
-                      res && res.output && res.output.stdout ? res.output.stdout : ""
-                    }`;
-                    for (const m of textTail.matchAll(/(?:\bpid[=:\s]+|preview_pid[=:\s]+)(\d{2,7})\b/gi)) {
-                      executorGuard.registerPreviewPid(sessKey, Number(m[1]));
-                    }
+                    executorGuard.registerOwnedProcess(sessKey, ownedProc);
                   }
                   return res;
                 };
@@ -1346,16 +1355,18 @@ export default {
                   let childSessionID = "";
                   let handedOffBackground = false;
                   let exitReason = "success";
+                  let abortFinalizePromise = null;
 
                   const abortHandler = () => {
                     exitReason = "cancelled";
                     if (lease) {
-                      finalizeLease(lease, [childSessionID], "cancelled");
+                      abortFinalizePromise = finalizeLease(lease, [childSessionID], "cancelled");
                     }
                   };
                   if (context && context.signal) {
                     if (context.signal.aborted) {
                       abortHandler();
+                      if (abortFinalizePromise) await abortFinalizePromise;
                       throw new DOMException("Subagent cancelled", "AbortError");
                     }
                     context.signal.addEventListener("abort", abortHandler, { once: true });
@@ -1426,8 +1437,10 @@ export default {
                     if (context && context.signal) {
                       context.signal.removeEventListener("abort", abortHandler);
                     }
-                    if (lease && !handedOffBackground) {
-                      finalizeLease(lease, [childSessionID], exitReason);
+                    if (abortFinalizePromise) {
+                      await abortFinalizePromise;
+                    } else if (lease && !handedOffBackground) {
+                      await finalizeLease(lease, [childSessionID], exitReason);
                     }
                   }
                 };
@@ -1442,11 +1455,11 @@ export default {
       disposed = true;
       controller.abort();
       for (const lease of [...backgroundExecutorLeases.values()]) {
-        finalizeLease(lease, [], "interrupted");
+        await finalizeLease(lease, [], "interrupted");
       }
       const active = executorGuard.getActiveLease();
       if (active) {
-        finalizeLease(active, [], "interrupted");
+        await finalizeLease(active, [], "interrupted");
       }
       for (const st of fallbackSessions.values()) {
         clearSessionTimer(st);
