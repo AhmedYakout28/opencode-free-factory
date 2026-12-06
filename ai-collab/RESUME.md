@@ -19,7 +19,6 @@
 - **Open PR**: https://github.com/AhmedYakout28/opencode-free-factory/pull/1
 - **Live OpenCode Config Target**: `<user-home>/.config/opencode`
 - **Latest Backup Snapshot**: `<user-home>/.config/opencode-backups/backup-20261206-111603-905`
-- **Paused Repo (DO NOT TOUCH)**: `<workspace-root>/AIClipAgent_pro` (`ai/round-001` / AI-Clipping PR #1)
 
 ---
 
