@@ -39,3 +39,30 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\test-deploy.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  validate-and-test-pwsh7:
+    name: PS 7 Health Check & Deploy Regression Suite
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify PowerShell 7 runtime
+        shell: pwsh
+        run: |
+          Write-Host "PSVersion=$($PSVersionTable.PSVersion)"
+          if ($PSVersionTable.PSVersion.Major -lt 7) {
+            throw "Expected PowerShell 7+, got $($PSVersionTable.PSVersion)"
+          }
+
+      - name: Run offline health-check suite (PS 7)
+        shell: pwsh
+        run: |
+          & .\workflow\health-check.ps1 -OfflineCatalogOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run isolated deploy, rollback, interleaving, billing-gate, and secret-hygiene tests (PS 7)
+        shell: pwsh
+        run: |
+          & .\workflow\test-deploy.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

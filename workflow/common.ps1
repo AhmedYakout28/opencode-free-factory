@@ -1224,3 +1224,49 @@ function Update-DeployedAgentsMdWithLocalSkills {
     [void]$sb.AppendLine('<!-- END AUTO-DISCOVERED LOCAL SKILLS -->')
     Write-Utf8NoBom -Path $AgentsMdPath -Content $sb.ToString()
 }
+
+function Resolve-PowerShellExecutable {
+    $candidates = [System.Collections.Generic.List[string]]::new()
+
+    if ($PSHome -and -not [string]::IsNullOrWhiteSpace($PSHome)) {
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            $candidates.Add((Join-Path $PSHome 'pwsh.exe'))
+            $candidates.Add((Join-Path $PSHome 'pwsh'))
+        } else {
+            $candidates.Add((Join-Path $PSHome 'powershell.exe'))
+        }
+    }
+
+    try {
+        $procFile = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        if ($procFile -and ((Split-Path -Leaf $procFile) -match '^(?i)(pwsh|powershell)(\.exe)?$')) {
+            $candidates.Add($procFile)
+        }
+    } catch {}
+
+    if ($env:SystemRoot -and -not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
+        $candidates.Add((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))
+    }
+
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) {
+            return $c
+        }
+    }
+
+    foreach ($cmdName in @('pwsh', 'powershell')) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+            return $cmd.Source
+        }
+    }
+
+    throw 'PowerShell executable not found via $PSHome, current process, SystemRoot, or PATH.'
+}
+
+function Get-PowerShellBaseArgs {
+    if ($env:OS -eq 'Windows_NT' -or ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)) {
+        return @('-NoProfile', '-ExecutionPolicy', 'Bypass')
+    }
+    return @('-NoProfile')
+}

@@ -22,6 +22,8 @@ if (-not $ConfigRoot) {
     }
 }
 [void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
+$psExe = Resolve-PowerShellExecutable
+$psBaseArgs = Get-PowerShellBaseArgs
 
 Write-Host '==============================================================' -ForegroundColor Cyan
 Write-Host '       OPENCODE FREE FACTORY v2 - CLOUD-ONLY STARTUP          ' -ForegroundColor Cyan
@@ -31,7 +33,7 @@ Write-Host "ConfigRoot: $ConfigRoot"
 if ($SyncProviders) {
     Write-Host ''
     $syncPath = Join-Path $ConfigRoot 'workflow\sync-providers.ps1'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $syncPath -ConfigRoot $ConfigRoot
+    & $psExe @psBaseArgs -File $syncPath -ConfigRoot $ConfigRoot
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[FAIL] Provider sync failed.' -ForegroundColor Red
         exit 1
@@ -41,7 +43,7 @@ if ($SyncProviders) {
 if (-not $SkipHealthCheck) {
     Write-Host ''
     $hcPath = Join-Path $ConfigRoot 'workflow\health-check.ps1'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $hcPath -ConfigRoot $ConfigRoot
+    & $psExe @psBaseArgs -File $hcPath -ConfigRoot $ConfigRoot
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[FAIL] Health check failed. Fix reported issues before launching.' -ForegroundColor Red
         exit 1

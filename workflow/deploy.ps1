@@ -20,6 +20,8 @@ $ErrorActionPreference = 'Stop'
 if (-not $TargetRoot) { $TargetRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode' }
 if (-not $BackupRoot) { $BackupRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode-backups' }
 [void](Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot)
+$psExe = Resolve-PowerShellExecutable
+$psBaseArgs = Get-PowerShellBaseArgs
 
 $managedFiles = @(
     'AGENTS.md',
@@ -144,9 +146,9 @@ if ($missingManaged.Count -gt 0) {
 }
 
 $hcPath = Join-Path $SourceRoot 'workflow\health-check.ps1'
-$hcArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hcPath, '-ConfigRoot', $SourceRoot)
+$hcArgs = $psBaseArgs + @('-File', $hcPath, '-ConfigRoot', $SourceRoot)
 if ($OfflineCatalogOnly) { $hcArgs += '-OfflineCatalogOnly' }
-& powershell @hcArgs
+& $psExe @hcArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Host '[FAIL] Source health-check failed. Aborting deployment before touching target or backup.' -ForegroundColor Red
     exit 1
@@ -220,9 +222,9 @@ Write-Host "[PASS] Dynamic Skill Auto-Discovery: injected $($disc.ActiveSkills.C
 
 # Post-deploy health check on target
 $targetHc = Join-Path $TargetRoot 'workflow\health-check.ps1'
-$targetHcArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $targetHc, '-ConfigRoot', $TargetRoot)
+$targetHcArgs = $psBaseArgs + @('-File', $targetHc, '-ConfigRoot', $TargetRoot)
 if ($OfflineCatalogOnly) { $targetHcArgs += '-OfflineCatalogOnly' }
-& powershell @targetHcArgs
+& $psExe @targetHcArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[FAIL] Post-deploy health check failed on '$TargetRoot'. You can restore via: .\workflow\deploy.ps1 -Rollback '$backupDir'" -ForegroundColor Red
     exit 1

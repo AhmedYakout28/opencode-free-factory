@@ -24,6 +24,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 [void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
+$psExe = Resolve-PowerShellExecutable
+$psBaseArgs = Get-PowerShellBaseArgs
 
 if (-not $CliPath -and (-not ($AuditSkills -and -not $StatusOnly))) {
     $CliPath = Resolve-OpenCodeCli
@@ -652,9 +654,9 @@ if (-not $NoSync) {
     Write-Host '=== AUTO-SYNCING NEW MODELS & REBUILDING FALLBACK CHAINS ===' -ForegroundColor Cyan
     $syncScript = Join-Path $ConfigRoot 'workflow\sync-providers.ps1'
     if ($hasDevConnected -and $devConfirmed) {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive -IncludeDevFreeTiers
+        & $psExe @psBaseArgs -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive -IncludeDevFreeTiers
     } else {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive
+        & $psExe @psBaseArgs -File $syncScript -ConfigRoot $ConfigRoot -ProbeLive
     }
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[FAIL] sync-providers.ps1 failed.' -ForegroundColor Red
@@ -673,7 +675,7 @@ if (-not $NoSync) {
         $fbNow = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
         if ($hasDevModelAdmitted -and $fbNow.active_preset -eq 'strict-free-no-copilot') {
             $swScript = Join-Path $ConfigRoot 'workflow\switch-models.ps1'
-            & powershell -NoProfile -ExecutionPolicy Bypass -File $swScript -ConfigRoot $ConfigRoot -Preset 'free-plus-dev-tiers'
+            & $psExe @psBaseArgs -File $swScript -ConfigRoot $ConfigRoot -Preset 'free-plus-dev-tiers'
             if ($LASTEXITCODE -ne 0) {
                 Write-Host '[FAIL] switch-models.ps1 -Preset free-plus-dev-tiers failed.' -ForegroundColor Red
                 exit 1
@@ -684,7 +686,7 @@ if (-not $NoSync) {
     Write-Host ''
     Write-Host '=== DEPLOYING UPDATED CONFIG TO LIVE OPENCODE ===' -ForegroundColor Cyan
     $deployScript = Join-Path $ConfigRoot 'workflow\deploy.ps1'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript -SourceRoot $ConfigRoot -ReloadService
+    & $psExe @psBaseArgs -File $deployScript -SourceRoot $ConfigRoot -ReloadService
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[FAIL] deploy.ps1 failed.' -ForegroundColor Red
         exit 1

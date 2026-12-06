@@ -11,6 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-OpenCodeEnv
+$psExe = Resolve-PowerShellExecutable
+$psBaseArgs = Get-PowerShellBaseArgs
 
 $uid = [guid]::NewGuid().ToString('N')
 $tempRoot = Join-Path $env:TEMP "ocf-deploy-test-$uid"
@@ -57,14 +59,14 @@ try {
     Write-Utf8NoBom -Path (Join-Path $tempTarget 'workflow\setup-local-models.ps1') -Content 'Write-Output v1'
 
     # 2. Dry-run (-WhatIf) must modify nothing and create no backup
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -WhatIf -OfflineCatalogOnly
     Assert-True ($LASTEXITCODE -eq 0) '-WhatIf exited 0'
     Assert-True (-not (Test-Path $tempBackup)) '-WhatIf created no backup directory'
     Assert-True (([System.IO.File]::ReadAllText((Join-Path $tempTarget 'opencode.json'))) -eq $v1OpencodeSentinel) '-WhatIf left v1 opencode.json untouched'
 
     # 3. Execute real deploy into isolated target
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -OfflineCatalogOnly
     Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 exited 0'
 
@@ -84,7 +86,7 @@ try {
     Assert-True (-not (Test-Path (Join-Path $bkDirs[0].FullName 'service.json'))) 'service.json was NOT copied into backup folder'
 
     # 4. Rollback latest
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $tempTarget -BackupRoot $tempBackup -Rollback 'latest' -OfflineCatalogOnly
     Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 -Rollback latest exited 0'
 
@@ -120,7 +122,7 @@ try {
     New-Item -ItemType Directory -Path $brokenTarget -Force | Out-Null
     Write-Utf8NoBom -Path (Join-Path $brokenTarget 'opencode.json') -Content $v1OpencodeSentinel
 
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $brokenSource -TargetRoot $brokenTarget -BackupRoot $brokenBackup -OfflineCatalogOnly
     Assert-True ($LASTEXITCODE -ne 0) 'deploy.ps1 aborts non-zero when a managed source file (smoke-test.ps1) is missing'
     Assert-True (-not (Test-Path $brokenBackup)) 'Missing-managed-file abort created zero backups'
@@ -131,24 +133,24 @@ try {
     Copy-Item -Path $SourceRoot -Destination $secretRepo -Recurse -Force
     $synthToken = ('gho' + '_' + ('A' * 24))
     Write-Utf8NoBom -Path (Join-Path $secretRepo 'leaked_oauth.txt') -Content "token=$synthToken`n"
-    $hcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $secretRepo 'workflow\health-check.ps1') -ConfigRoot $secretRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $hcOut = (& $psExe @psBaseArgs -File (Join-Path $secretRepo 'workflow\health-check.ps1') -ConfigRoot $secretRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($hcOut -match 'Secret matches:')) 'health-check.ps1 Check 10 detects synthetic gho_ GitHub OAuth token and exits non-zero'
 
     # 9. Copilot AI Credits fail-closed billing gate (Codex P1 #1)
     $gateCopy = Join-Path $tempRoot 'gate-copy'
     New-Item -ItemType Directory -Path $gateCopy -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $gateCopy -BackupRoot (Join-Path $tempRoot 'gate-bk') -OfflineCatalogOnly | Out-Null
     $origCopilotGate = $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED
     try {
         Remove-Item Env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED -ErrorAction SilentlyContinue
-        $swFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        $swFailOut = (& $psExe @psBaseArgs -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
         Assert-True (($LASTEXITCODE -ne 0) -and ($swFailOut -match 'OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED')) 'free-plus-copilot fails closed when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED is unset'
 
         $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'
-        $swPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
+        $swPassOut = (& $psExe @psBaseArgs -File (Join-Path $gateCopy 'workflow\switch-models.ps1') -ConfigRoot $gateCopy -Preset free-plus-copilot -SkipLiveCatalogCheck 2>&1 | Out-String)
         Assert-True ($LASTEXITCODE -eq 0) 'free-plus-copilot succeeds when OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true'
-        $hcWarnOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gateCopy 'workflow\health-check.ps1') -ConfigRoot $gateCopy -OfflineCatalogOnly 2>&1 | Out-String)
+        $hcWarnOut = (& $psExe @psBaseArgs -File (Join-Path $gateCopy 'workflow\health-check.ps1') -ConfigRoot $gateCopy -OfflineCatalogOnly 2>&1 | Out-String)
         Assert-True (($LASTEXITCODE -eq 0) -and ($hcWarnOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 emits 04b-AccountBillingUnverifiable WARN when Copilot gate is active'
     } finally {
         if ($null -ne $origCopilotGate) {
@@ -161,7 +163,7 @@ try {
     # 10. Malformed later-segment provider interleaving rejection (Codex P2 #3)
     $badOrderDir = Join-Path $tempRoot 'bad-order'
     New-Item -ItemType Directory -Path $badOrderDir -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $badOrderDir -BackupRoot (Join-Path $tempRoot 'bad-order-bk') -OfflineCatalogOnly | Out-Null
     $badFbObj = Read-JsoncFile -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc')
     # Index 0!=1 (passes naive first-pair check), but index 3 violates round-robin!
@@ -173,14 +175,14 @@ try {
         'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'
     )
     Write-Utf8NoBom -Path (Join-Path $badOrderDir 'opencode-fallback.jsonc') -Content ($badFbObj | ConvertTo-Json -Depth 10)
-    $badOrderOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $badOrderDir 'workflow\health-check.ps1') -ConfigRoot $badOrderDir -OfflineCatalogOnly 2>&1 | Out-String)
+    $badOrderOut = (& $psExe @psBaseArgs -File (Join-Path $badOrderDir 'workflow\health-check.ps1') -ConfigRoot $badOrderDir -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($badOrderOut -match 'Round-robin order violated at index 3')) 'health-check.ps1 rejects misordered later segment at index 3'
 
     # 11. Missing-git executable fail-closed secret scan test (Codex P2 #4)
     $origPath = $env:PATH
     try {
         $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$PSHome"
-        $noGitOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $SourceRoot 'workflow\health-check.ps1') -ConfigRoot $SourceRoot -OfflineCatalogOnly 2>&1 | Out-String)
+        $noGitOut = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\health-check.ps1') -ConfigRoot $SourceRoot -OfflineCatalogOnly 2>&1 | Out-String)
         $noGitExit = $LASTEXITCODE
     } finally {
         $env:PATH = $origPath
@@ -189,7 +191,7 @@ try {
 
     # 12. Batch connect wizard & skills audit test (real CLI --standalone when present, CI-safe -AuditSkills always)
     $connectScript = Join-Path $SourceRoot 'workflow\connect-free-providers.ps1'
-    $auditOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -AuditSkills 2>&1 | Out-String)
+    $auditOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -AuditSkills 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and ($auditOut -match 'Tier-S bundled efficiency skills ready')) 'connect-free-providers.ps1 -AuditSkills reports bundled Tier-S skills'
 
     $resolvedRealCli = $null
@@ -213,13 +215,13 @@ try {
             $env:XDG_DATA_HOME   = Join-Path $isoHome '.local\share'
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
-            $statusOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
+            $statusOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
             Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter')) 'connect-free-providers.ps1 -StatusOnly lists all 14 external free providers'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $wizardRes = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                $wizardRes = & $psExe @psBaseArgs -Command {
                     param($sc, $cr, $cp)
                     & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -NonInteractiveKeys @{
                         nvidia = 'Bearer test_dummy_key_nvidia_01'
@@ -239,7 +241,7 @@ try {
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $reconnOut = & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                $reconnOut = & $psExe @psBaseArgs -Command {
                     param($sc, $cr, $cp)
                     & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
                         nvidia = 'test_dummy_key_nvidia_updated_03'
@@ -255,7 +257,7 @@ try {
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                & powershell -NoProfile -ExecutionPolicy Bypass -Command {
+                & $psExe @psBaseArgs -Command {
                     param($sc, $cr, $cp)
                     & $sc -ConfigRoot $cr -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -ReconnectExisting -NonInteractiveKeys @{
                         nvidia = 'https://build.nvidia.com/settings/api-keys'
@@ -280,7 +282,7 @@ try {
     # 13. free-plus-dev-tiers fail-closed gate & multi-provider Tier-2 dynamic chain expansion
     $devDir = Join-Path $tempRoot 'dev-tiers'
     New-Item -ItemType Directory -Path $devDir -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $devDir -BackupRoot (Join-Path $tempRoot 'dev-bk') -OfflineCatalogOnly | Out-Null
     $devAl = Get-Allowlist -ConfigRoot $devDir
     $devAl.models | Add-Member -MemberType NoteProperty -Name 'groq/synthetic/dev-tier-test-model' -Value ([pscustomobject]@{
@@ -304,21 +306,21 @@ try {
     $origDevGate = $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED
     try {
         Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
-        $devFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        $devFailOut = (& $psExe @psBaseArgs -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
         Assert-True (($LASTEXITCODE -ne 0) -and ($devFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'free-plus-dev-tiers fails closed when OPENCODE_DEV_FREE_TIERS_CONFIRMED is unset'
 
         $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
-        $devPassOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
+        $devPassOut = (& $psExe @psBaseArgs -File (Join-Path $devDir 'workflow\switch-models.ps1') -ConfigRoot $devDir -Preset free-plus-dev-tiers -SkipLiveCatalogCheck 2>&1 | Out-String)
         Assert-True ($LASTEXITCODE -eq 0) 'free-plus-dev-tiers succeeds when OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
 
         $devFb = Read-JsoncFile -Path (Join-Path $devDir 'opencode-fallback.jsonc')
         Assert-True ((@($devFb.fallback_models).Count -gt 10) -and (@($devFb.agents.executor.fallback_models).Count -gt 8)) 'Multi-provider Tier-2 dynamic sizing expands global (>10) and agent (>8) chains cleanly'
 
-        $devHcOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        $devHcOut = (& $psExe @psBaseArgs -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
         Assert-True (($LASTEXITCODE -eq 0) -and ($devHcOut -match '04b-AccountBillingUnverifiable')) 'health-check.ps1 passes and emits 04b-AccountBillingUnverifiable WARN when dev-tier gate is active'
 
         Remove-Item Env:OPENCODE_DEV_FREE_TIERS_CONFIRMED -ErrorAction SilentlyContinue
-        $devHcFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
+        $devHcFailOut = (& $psExe @psBaseArgs -File (Join-Path $devDir 'workflow\health-check.ps1') -ConfigRoot $devDir -OfflineCatalogOnly 2>&1 | Out-String)
         Assert-True (($LASTEXITCODE -ne 0) -and ($devHcFailOut -match 'OPENCODE_DEV_FREE_TIERS_CONFIRMED')) 'health-check.ps1 fails closed when dev-tier preset active without OPENCODE_DEV_FREE_TIERS_CONFIRMED=true'
     } finally {
         if ($null -ne $origDevGate) {
@@ -353,7 +355,7 @@ try {
     # 16. sync-providers fail-closed unprobed candidates + secondary cost rejection
     $syncIso = Join-Path $tempRoot 'sync-iso'
     New-Item -ItemType Directory -Path $syncIso -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $syncIso -BackupRoot (Join-Path $tempRoot 'sync-bk') -OfflineCatalogOnly | Out-Null
     $syncAl = Get-Allowlist -ConfigRoot $syncIso
     $stubCatalogList = @($syncAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder', 'synthetic/sneaky-cache')
@@ -382,7 +384,7 @@ try {
     }
     Write-Utf8NoBom -Path $fakeModelsJson -Content ($fakeDbObj | ConvertTo-Json -Depth 10)
     $syncScriptPath = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
-    $syncOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $syncIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+    $syncOut = (& $psExe @psBaseArgs -File $syncScriptPath -ConfigRoot $syncIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) 'sync-providers.ps1 exits 0 cleanly in unprobed discovery mode'
     $syncAlAfter = Get-Allowlist -ConfigRoot $syncIso
     $syncFbRaw = [System.IO.File]::ReadAllText((Join-Path $syncIso 'opencode-fallback.jsonc'), [System.Text.Encoding]::UTF8)
@@ -393,7 +395,7 @@ try {
     # 17. Atomic rollback when sync-providers fails after modifying allowlist
     $atomicIso = Join-Path $tempRoot 'atomic-iso'
     New-Item -ItemType Directory -Path $atomicIso -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $atomicIso -BackupRoot (Join-Path $tempRoot 'atomic-bk') -OfflineCatalogOnly | Out-Null
     $atomicOcPath = Join-Path $atomicIso 'opencode.json'
     $atomicOcObj = Read-JsonFile -Path $atomicOcPath
@@ -404,7 +406,7 @@ try {
     $prevErrPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $atomicOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $syncScriptPath -ConfigRoot $atomicIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
+        $atomicOut = (& $psExe @psBaseArgs -File $syncScriptPath -ConfigRoot $atomicIso -ModelsCachePath $fakeModelsJson -CliPath $stubCmd 2>&1 | Out-String)
         $atomicExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevErrPref
@@ -415,14 +417,14 @@ try {
     # 18. Cross-family diversity / opaque auto-router rejection + factory-auto-router.js Node unit tests
     $divAutoIso = Join-Path $tempRoot 'div-auto-iso'
     New-Item -ItemType Directory -Path $divAutoIso -Force | Out-Null
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $divAutoIso -BackupRoot (Join-Path $tempRoot 'div-auto-bk') -OfflineCatalogOnly | Out-Null
     Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'kilo/kilo-auto/free'
-    $divAutoOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    $divAutoOut = (& $psExe @psBaseArgs -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($divAutoOut -match 'auto-router')) 'health-check.ps1 Check 07 rejects opaque auto-router as a fixed primary model'
 
     Set-AgentFrontmatterModel -AgentFilePath (Join-Path $divAutoIso 'agents\executor.md') -NewModel 'tokenharbor/deepseek-v4.1-flash:free'
-    $divFamOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
+    $divFamOut = (& $psExe @psBaseArgs -File (Join-Path $divAutoIso 'workflow\health-check.ps1') -ConfigRoot $divAutoIso -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($divFamOut -match 'duplicate primary family')) 'health-check.ps1 Check 07 rejects duplicate model family across fixed primaries'
 
     $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
@@ -853,7 +855,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     Write-Utf8NoBom -Path (Join-Path $discHome '.claude\skills\browser-automation\SKILL.md') -Content "---`nname: browser-automation`ndescription: `"Inspect live web UI console and network errors headless.`"`n---`n"
     Write-Utf8NoBom -Path (Join-Path $discHome '.claude\skills\split-to-prs\SKILL.md') -Content "---`nname: split-to-prs`ndescription: Duplicate claude copy that must lose to agents root`n---`n"
 
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $discTarget -BackupRoot $discBk -OfflineCatalogOnly
     Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 with Dynamic Skill Auto-Discovery exited 0'
 
@@ -874,7 +876,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $repoAgentsAfter = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'AGENTS.md'), [System.Text.Encoding]::UTF8)
     Assert-True ($repoAgentsAfter -notmatch '<!-- AUTO-DISCOVERED LOCAL SKILLS -->') 'Repo AGENTS.md remained untouched by deploy auto-discovery'
 
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $deployScript `
+    & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $discTarget -BackupRoot $discBk -OfflineCatalogOnly
     $deployedAgentsAgain = [System.IO.File]::ReadAllText($deployedAgentsPath, [System.Text.Encoding]::UTF8)
     $startMarkerCount2 = ([regex]::Matches($deployedAgentsAgain, '<!-- AUTO-DISCOVERED LOCAL SKILLS -->')).Count
@@ -883,7 +885,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $leakRepo = Join-Path $tempRoot 'leak-repo'
     Copy-Item -Path $SourceRoot -Destination $leakRepo -Recurse -Force
     Write-Utf8NoBom -Path (Join-Path $leakRepo 'AGENTS.md') -Content ($repoAgentsAfter + "`nPersonal path: D:\Projects\secret-proj`n")
-    $leakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $leakOut = (& $psExe @psBaseArgs -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($leakOut -match 'Portability leaks:')) 'health-check.ps1 Check 10 rejects personal local path leak in public AGENTS.md'
 
     # Restore AGENTS.md and test ai-collab/**/*.md Windows + Unix personal path leak rejection and generic placeholder tolerance
@@ -892,27 +894,27 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $briefOrig = [System.IO.File]::ReadAllText((Join-Path $leakRepo $briefRel), [System.Text.Encoding]::UTF8)
 
     Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked Windows path: C:\Users\alice\proj`n")
-    $winLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $winLeakOut = (& $psExe @psBaseArgs -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($winLeakOut -match 'Portability leaks:') -and ($winLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects Windows personal path in ai-collab/**/*.md'
 
     Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked macOS path: /Users/alice/work`n")
-    $macLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $macLeakOut = (& $psExe @psBaseArgs -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($macLeakOut -match 'Portability leaks:') -and ($macLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects macOS /Users/<name> path in ai-collab/**/*.md'
 
     Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nLeaked Linux path: /home/bob/repo`n")
-    $linLeakOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $linLeakOut = (& $psExe @psBaseArgs -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -ne 0) -and ($linLeakOut -match 'Portability leaks:') -and ($linLeakOut -match 'codex-review-brief\.md')) 'health-check.ps1 Check 10 rejects Linux /home/<name> path in ai-collab/**/*.md'
 
     Write-Utf8NoBom -Path (Join-Path $leakRepo $briefRel) -Content ($briefOrig + "`nSafe placeholders: /home/<user>/proj <user-home>/midad-agency %USERPROFILE%\work`n")
-    $safePlaceholderOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    $safePlaceholderOut = (& $psExe @psBaseArgs -File (Join-Path $leakRepo 'workflow\health-check.ps1') -ConfigRoot $leakRepo -OfflineCatalogOnly 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and ($safePlaceholderOut -notmatch 'Portability leaks:')) 'health-check.ps1 Check 10 allows generic placeholders without false positives'
 
     $commScript = Join-Path $SourceRoot 'workflow\install-community-skills.ps1'
-    $listOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -List 2>&1 | Out-String)
+    $listOut = (& $psExe @psBaseArgs -File $commScript -List 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and ($listOut -match 'ui-ux-pro-max') -and ($listOut -match 'impeccable') -and ($listOut -match 'frontend-design') -and ($listOut -match 'taste-skill') -and ($listOut -match 'composition-patterns') -and ($listOut -match 'test-driven-development') -and ($listOut -match 'caveman')) 'install-community-skills.ps1 -List outputs all 10 curated community skills'
 
     $whatIfCommTarget = Join-Path $tempRoot 'comm-whatif'
-    $whatIfCommOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $whatIfCommTarget -WhatIf 2>&1 | Out-String)
+    $whatIfCommOut = (& $psExe @psBaseArgs -File $commScript -TargetSkillsRoot $whatIfCommTarget -WhatIf 2>&1 | Out-String)
     Assert-True (($LASTEXITCODE -eq 0) -and (-not (Test-Path $whatIfCommTarget)) -and ($whatIfCommOut -match 'WHATIF')) 'install-community-skills.ps1 -WhatIf exits 0 without writing files'
 
     # 22. Community installer failed-force-update safety, Test-DormantLocalSkill alignment, and README PS 5.1 check
@@ -926,7 +928,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $prevErrPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $netFailOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl 'http://127.0.0.1:1' 2>&1 | Out-String)
+        $netFailOut = (& $psExe @psBaseArgs -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl 'http://127.0.0.1:1' 2>&1 | Out-String)
         $netFailExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevErrPref
@@ -941,7 +943,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $prevErrPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $badFmOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl $badRawUri 2>&1 | Out-String)
+        $badFmOut = (& $psExe @psBaseArgs -File $commScript -TargetSkillsRoot $commSafeRoot -Skills caveman -Force -SkillMdOnly -RawBaseUrl $badRawUri 2>&1 | Out-String)
         $badFmExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevErrPref
@@ -976,8 +978,33 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     }
     Assert-True ($nonAsciiScripts.Count -eq 0) ('All workflow/*.ps1 scripts are pure ASCII for PS 5.1 safety' + $(if ($nonAsciiScripts.Count -gt 0) { ' (' + ($nonAsciiScripts -join ', ') + ')' } else { '' }))
 
+    # 23. Cross-edition PowerShell host resolution (PS 5.1 & PS 7, zero PATH dependency)
+    $origPath23 = $env:PATH
+    try {
+        $env:PATH = ''
+        $resolvedNoPath = Resolve-PowerShellExecutable
+    } finally {
+        $env:PATH = $origPath23
+    }
+    Assert-True (([System.IO.Path]::IsPathRooted($resolvedNoPath)) -and (Test-Path $resolvedNoPath)) "Resolve-PowerShellExecutable resolves rooted binary without PATH ($resolvedNoPath)"
+    $hostCheckOut = (& $resolvedNoPath @psBaseArgs -Command 'Write-Output PS_HOST_OK' 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($hostCheckOut -match 'PS_HOST_OK')) 'Resolved PowerShell executable runs child command cleanly'
+
+    $barePsRegex = '(?:^|[\s(])&\s*(?:' + 'powershell|pwsh)(?:\.exe)?\b'
+    $barePsHits = [System.Collections.Generic.List[string]]::new()
+    foreach ($psFile in @(Get-ChildItem -Path (Join-Path $SourceRoot 'workflow') -Filter '*.ps1' -File)) {
+        $psText = [System.IO.File]::ReadAllText($psFile.FullName, [System.Text.Encoding]::UTF8)
+        if ([regex]::IsMatch($psText, $barePsRegex)) {
+            $barePsHits.Add($psFile.Name)
+        }
+    }
+    Assert-True ($barePsHits.Count -eq 0) ('Zero bare powershell/pwsh subprocess calls remain in workflow/*.ps1' + $(if ($barePsHits.Count -gt 0) { ' (' + ($barePsHits -join ', ') + ')' } else { '' }))
+
+    $ciRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot '.github\workflows\ci.yml'), [System.Text.Encoding]::UTF8)
+    Assert-True (($ciRaw -match 'shell:\s*powershell') -and ($ciRaw -match 'PSVersion\.Major -ne 5') -and ($ciRaw -match 'shell:\s*pwsh') -and ($ciRaw -match 'validate-and-test-pwsh7')) 'CI workflow preserves Windows PowerShell 5.1 job and runs PowerShell 7 regression job'
+
     Write-Host ''
-    Write-Host '[PASS] All 22 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, and ASCII assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 23 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, and cross-edition PowerShell assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

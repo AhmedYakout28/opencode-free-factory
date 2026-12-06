@@ -179,11 +179,19 @@ function Install-SkillViaRawFallback {
     $cleanRawBase = $RawBase.TrimEnd('/')
     $rawUrl = "$cleanRawBase/$($SkillItem.Repo)/$($SkillItem.Branch)/$($SkillItem.Subpath)/SKILL.md"
     $destMd = Join-Path $DestDir 'SKILL.md'
-    $resp = Invoke-WebRequest -Uri $rawUrl -Headers @{ 'User-Agent' = 'opencode-free-factory' } -TimeoutSec 25 -UseBasicParsing
-    $body = if ($resp.Content -is [byte[]]) {
-        [System.Text.Encoding]::UTF8.GetString($resp.Content)
+    if ($rawUrl -match '^(?i)file://') {
+        $localSrc = ([System.Uri]$rawUrl).LocalPath
+        if (-not (Test-Path $localSrc)) {
+            throw "Local raw file not found: $localSrc"
+        }
+        $body = [System.IO.File]::ReadAllText($localSrc, [System.Text.Encoding]::UTF8)
     } else {
-        [string]$resp.Content
+        $resp = Invoke-WebRequest -Uri $rawUrl -Headers @{ 'User-Agent' = 'opencode-free-factory' } -TimeoutSec 25 -UseBasicParsing
+        $body = if ($resp.Content -is [byte[]]) {
+            [System.Text.Encoding]::UTF8.GetString($resp.Content)
+        } else {
+            [string]$resp.Content
+        }
     }
     Write-Utf8NoBom -Path $destMd -Content $body
 }
