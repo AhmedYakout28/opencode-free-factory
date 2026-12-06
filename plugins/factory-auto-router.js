@@ -8,6 +8,21 @@ const AUTO_MODEL_ID = "auto";
 const DEFAULT_COOLDOWN_MS = 180 * 1000;
 const MAX_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 
+export class NoHealthyRouteError extends Error {
+  constructor({ preset, role, cooledCount, earliestRetryAtMs = null, retryAfterMs = 0 }) {
+    const retrySec = Math.ceil(Math.max(0, Number(retryAfterMs) || 0) / 1000);
+    const retryHint = retrySec > 0 ? `; earliest retry in ${retrySec}s` : "";
+    super(`No healthy non-cooled route available for preset '${preset}' and role '${role}' (${cooledCount} candidate(s) in cooldown${retryHint})`);
+    this.name = "NoHealthyRouteError";
+    this.code = "NO_HEALTHY_ROUTE";
+    this.preset = preset;
+    this.role = role;
+    this.cooledCount = cooledCount;
+    this.earliestRetryAtMs = earliestRetryAtMs;
+    this.retryAfterMs = Math.max(0, Number(retryAfterMs) || 0);
+  }
+}
+
 export function parseCooldownFromError(errorObj, defaultCooldownMs = DEFAULT_COOLDOWN_MS) {
   let errStr = "";
   try {
@@ -360,20 +375,37 @@ export function selectOptimalRoute({
     throw new Error(`No eligible models found for preset '${presetName}' and role '${role}'`);
   }
 
-  // Prefer concrete, transparent scored models over opaque external auto-routers
-  const nonAutoCandidates = candidates.filter((c) => !c.isAutoRouter);
-  let pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : candidates;
-
+  let activeCandidates = candidates;
   if (cooldownMap && cooldownMap.size > 0) {
-    const activePool = pool.filter((c) => {
+    activeCandidates = candidates.filter((c) => {
       const mExp = cooldownMap.get(c.baseId) || 0;
       const pExp = cooldownMap.get(`provider:${c.providerID}`) || 0;
       return mExp <= nowMs && pExp <= nowMs;
     });
-    if (activePool.length > 0) {
-      pool = activePool;
+    if (activeCandidates.length === 0) {
+      let earliestRetryAtMs = Infinity;
+      for (const c of candidates) {
+        const mExp = cooldownMap.get(c.baseId) || 0;
+        const pExp = cooldownMap.get(`provider:${c.providerID}`) || 0;
+        const effectiveExp = Math.max(mExp, pExp);
+        if (effectiveExp > nowMs && effectiveExp < earliestRetryAtMs) {
+          earliestRetryAtMs = effectiveExp;
+        }
+      }
+      const retryAfterMs = Number.isFinite(earliestRetryAtMs) ? Math.max(0, earliestRetryAtMs - nowMs) : 0;
+      throw new NoHealthyRouteError({
+        preset: presetName,
+        role,
+        cooledCount: candidates.length,
+        earliestRetryAtMs: Number.isFinite(earliestRetryAtMs) ? earliestRetryAtMs : null,
+        retryAfterMs,
+      });
     }
   }
+
+  // Prefer concrete, transparent scored models over opaque external auto-routers
+  const nonAutoCandidates = activeCandidates.filter((c) => !c.isAutoRouter);
+  const pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : activeCandidates;
 
   pool.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
@@ -533,6 +565,7 @@ export default {
 
     registrations.push(
       await ctx.session.hook("prompt", async (input) => {
+        let curBase = "";
         try {
           const nowMs = Date.now();
           const persistedCd = loadCooldownState(cooldownStatePath, nowMs);
@@ -544,7 +577,7 @@ export default {
 
           const session = await ctx.session.get({ sessionID: input.sessionID });
           const curModel = session && session.model ? session.model : null;
-          const curBase = curModel && curModel.providerID && curModel.id
+          curBase = curModel && curModel.providerID && curModel.id
             ? `${curModel.providerID}/${curModel.id}`
             : "";
 
@@ -608,6 +641,19 @@ export default {
             });
           }
         } catch (err) {
+          if (err && err.code === "NO_HEALTHY_ROUTE") {
+            appendAutoLog(configRoot, {
+              event: "no_healthy_route",
+              sessionID: input && input.sessionID,
+              from: curBase,
+              role: err.role,
+              preset: err.preset,
+              cooledCount: err.cooledCount,
+              retryAfterMs: err.retryAfterMs,
+              error: err.message,
+            });
+            throw err;
+          }
           appendAutoLog(configRoot, {
             event: "auto_route_error",
             sessionID: input && input.sessionID,

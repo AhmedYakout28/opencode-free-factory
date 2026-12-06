@@ -548,16 +548,26 @@ console.log("AUTO_ROUTER_UNIT_TESTS_OK");
     $cdStatePath = (Join-Path $tempRoot 'factory-auto-cooldown.state.json').Replace('\', '\\')
     $disabledProjDir = Join-Path $tempRoot 'disabled-proj'
     $enabledProjDir = Join-Path $tempRoot 'enabled-proj'
-    New-Item -ItemType Directory -Path (Join-Path $disabledProjDir '.opencode'), (Join-Path $enabledProjDir '.opencode') -Force | Out-Null
+    $hookCfgRoot = Join-Path $tempRoot 'hook-cfg'
+    $hookPluginsDir = Join-Path $hookCfgRoot 'plugins'
+    $hookWorkflowDir = Join-Path $hookCfgRoot 'workflow'
+    New-Item -ItemType Directory -Path (Join-Path $disabledProjDir '.opencode'), (Join-Path $enabledProjDir '.opencode'), $hookPluginsDir, $hookWorkflowDir -Force | Out-Null
     Write-Utf8NoBom -Path (Join-Path $disabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":false}'
     Write-Utf8NoBom -Path (Join-Path $enabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":true}'
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $hookPluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $hookWorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $hookCfgRoot 'opencode-fallback.jsonc') -Force
+    $hookPluginUri = ([System.Uri]::new((Join-Path $hookPluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $hookCfgEsc = $hookCfgRoot.Replace('\', '\\')
     $disabledProjEsc = $disabledProjDir.Replace('\', '\\')
     $enabledProjEsc = $enabledProjDir.Replace('\', '\\')
     $testCdMjs = Join-Path $tempRoot 'test-cooldown-preempt.mjs'
     $cdMjsBody = @"
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import {
+  NoHealthyRouteError,
   parseCooldownFromError,
   loadCooldownState,
   saveCooldownState,
@@ -565,6 +575,7 @@ import {
   isProjectFallbackDisabled,
   selectOptimalRoute,
 } from "$routerJsUri";
+import factoryRouterPlugin, { NoHealthyRouteError as HookNoHealthyRouteError } from "$hookPluginUri";
 
 const cdFree = parseCooldownFromError({ type: "provider.free-limit", message: "Free usage limit reached", retryAfterMs: 34178000 }, 180000);
 assert.ok(cdFree);
@@ -621,6 +632,186 @@ const compactionPreempt = selectOptimalRoute({
   nowMs: now,
 });
 assert.notEqual(compactionPreempt.providerID, "opencode");
+
+// Scenario A: One healthy provider among cooled providers
+const threeProviderAvail = new Map([
+  ["opencode/flint-40b-free", new Set(["medium", "high"])],
+  ["kilo/recursive/flint-v1.1:free", new Set(["medium", "high"])],
+  ["tokenharbor/deepseek-v4.1-flash:free", new Set(["medium", "high"])],
+]);
+const twoCooled = new Map([
+  ["provider:opencode", now + 120000],
+  ["provider:kilo", now + 60000],
+]);
+const healthyRoute = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Implement API fix cleanly",
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: threeProviderAvail,
+  cooldownMap: twoCooled,
+  nowMs: now,
+});
+assert.equal(healthyRoute.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+
+// Scenario B: All providers in cooldown -> fail closed with NoHealthyRouteError
+const allThreeCooled = new Map([
+  ["provider:opencode", now + 120000],
+  ["provider:kilo", now + 60000],
+  ["provider:tokenharbor", now + 180000],
+]);
+assert.throws(
+  () =>
+    selectOptimalRoute({
+      agent: "executor",
+      promptText: "Implement API fix cleanly",
+      allowlist,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+      availableModels: threeProviderAvail,
+      cooldownMap: allThreeCooled,
+      nowMs: now,
+    }),
+  (err) =>
+    err instanceof NoHealthyRouteError &&
+    err.code === "NO_HEALTHY_ROUTE" &&
+    err.cooledCount === 3 &&
+    err.retryAfterMs === 60000 &&
+    err.earliestRetryAtMs === now + 60000
+);
+
+const allFullCooldown = new Map();
+for (const [mid, meta] of Object.entries(allowlist.models || {})) {
+  if (meta && meta.cost_class === "zero_billing") {
+    allFullCooldown.set(mid, now + 90000);
+  }
+}
+assert.throws(
+  () =>
+    selectOptimalRoute({
+      agent: "executor",
+      promptText: "Implement API fix cleanly",
+      allowlist,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+      cooldownMap: allFullCooldown,
+      nowMs: now,
+    }),
+  (err) => err instanceof NoHealthyRouteError && err.code === "NO_HEALTHY_ROUTE"
+);
+
+// Scenario C: Model-level cooldown vs provider-wide cooldown
+const sameProviderAvail = new Map([
+  ["opencode/flint-40b-free", new Set(["low", "medium", "high"])],
+  ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high"])],
+]);
+const modelOnlyCool = new Map([["opencode/flint-40b-free", now + 60000]]);
+const siblingRoute = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Implement multi-file helper",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: sameProviderAvail,
+  cooldownMap: modelOnlyCool,
+  nowMs: now,
+});
+assert.equal(siblingRoute.baseId, "opencode/deepseek-v4.1-flash-free");
+
+const providerWideCool = new Map([["provider:opencode", now + 120000]]);
+assert.throws(
+  () =>
+    selectOptimalRoute({
+      agent: "executor",
+      promptText: "Implement multi-file helper",
+      fileCount: 2,
+      allowlist,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+      availableModels: sameProviderAvail,
+      cooldownMap: providerWideCool,
+      nowMs: now,
+    }),
+  (err) => err instanceof NoHealthyRouteError && err.code === "NO_HEALTHY_ROUTE" && err.cooledCount === 2
+);
+
+// Scenario D: Expired cooldown entries become eligible again (boundary & past expiry)
+const mixedExpiryCool = new Map([
+  ["provider:opencode", now + 120000],
+  ["opencode/flint-40b-free", now + 60000],
+]);
+const atBoundaryRoute = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Implement multi-file helper",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: sameProviderAvail,
+  cooldownMap: mixedExpiryCool,
+  nowMs: now + 120000,
+});
+assert.equal(atBoundaryRoute.baseId, "opencode/flint-40b-free");
+const afterExpiryRoute = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Implement multi-file helper",
+  fileCount: 2,
+  allowlist,
+  activePreset: "strict-free-no-copilot",
+  env: {},
+  availableModels: sameProviderAvail,
+  cooldownMap: mixedExpiryCool,
+  nowMs: now + 120001,
+});
+assert.equal(afterExpiryRoute.baseId, "opencode/flint-40b-free");
+
+// Scenario E: Plugin prompt hook fail-closed propagation (rethrows NoHealthyRouteError, 0 switchModel calls, logs event)
+const hookStatePath = path.join("$hookCfgEsc", "factory-auto-cooldown.state.json");
+const liveNow = Date.now();
+saveCooldownState(hookStatePath, new Map([["provider:opencode", liveNow + 120000]]), liveNow);
+const capturedHooks = {};
+let switchCalls = 0;
+const fakeModels = new Map([["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "medium" }, { id: "high" }] }]]);
+const fakeEditor = {
+  list: () => [{ provider: { id: "opencode" }, models: fakeModels }],
+  get: (pid) => (pid === "opencode" ? { id: "opencode", models: fakeModels } : undefined),
+  models: { set: () => {} },
+};
+const cleanupHookPlugin = await factoryRouterPlugin.setup({
+  location: { directory: "$enabledProjEsc" },
+  provider: {
+    transform: async (fn) => {
+      fn(fakeEditor);
+      return { dispose: async () => {} };
+    },
+  },
+  session: {
+    hook: async (name, fn) => {
+      capturedHooks[name] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "auto" }, agent: "executor" }),
+    switchModel: async () => {
+      switchCalls += 1;
+    },
+  },
+});
+try {
+  assert.equal(typeof capturedHooks.prompt, "function");
+  await assert.rejects(
+    () => capturedHooks.prompt({ sessionID: "sess-fail-closed", prompt: { text: "Implement API fix cleanly" } }),
+    (err) => err instanceof HookNoHealthyRouteError && err.code === "NO_HEALTHY_ROUTE"
+  );
+  assert.equal(switchCalls, 0);
+  const hookLog = fs.readFileSync(path.join("$hookCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(hookLog, /"event":"no_healthy_route"/);
+} finally {
+  if (typeof cleanupHookPlugin === "function") {
+    await cleanupHookPlugin();
+  }
+}
 console.log("COOLDOWN_PREEMPT_TESTS_OK");
 "@
     Write-Utf8NoBom -Path $testCdMjs -Content $cdMjsBody
