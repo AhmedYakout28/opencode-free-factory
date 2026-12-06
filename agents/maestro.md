@@ -84,7 +84,7 @@ Then classify immediately:
 
 # Context & Quota Rules
 
-- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md`, `opencode-runtime-fallback`, and `factory-auto-router` handle failover automatically. NEVER spawn duplicate concurrent `executor` subagents for the same phase.
+- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` subagents for the same phase.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
 - Update `STATE.md` after every step (`plan / plan-audit / execute / phase-audit`).
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.

@@ -153,7 +153,7 @@ try {
     } | ConvertTo-Json -Depth 5
     Write-Utf8NoBom -Path (Join-Path $fbOpenCodeDir 'opencode-fallback.jsonc') -Content $fbTestCfg
 
-    $logPath = Join-Path $env:HOME '.config\opencode\opencode-fallback.log'
+    $logPath = Join-Path $env:HOME '.config\opencode\factory-auto-router.log'
     $preLines = if (Test-Path $logPath) { @(Get-Content $logPath).Count } else { 0 }
 
     $fbRes = Invoke-OpenCodeCaptured -CliPath $cli `
@@ -163,7 +163,7 @@ try {
 
     Start-Sleep -Milliseconds 500
     $newLogLines = if (Test-Path $logPath) { @(Get-Content $logPath | Select-Object -Skip $preLines) } else { @() }
-    $dispatchLines = @($newLogLines | Where-Object { $_ -match 'Planned fallback|V2 fallback dispatched' })
+    $dispatchLines = @($newLogLines | Where-Object { $_ -match '"event":"fallback_dispatched"' })
     $fbParsed = Parse-OpenCodeJsonl -RawOutput $fbRes.StdOut
 
     $fbOk = (-not $fbRes.TimedOut) -and ($fbParsed.Errors.Count -gt 0) -and ($dispatchLines.Count -gt 0) -and ($fbParsed.Text -match 'FALLBACK_OK') -and ($fbParsed.Cost -eq 0)
@@ -206,8 +206,8 @@ try {
 
     Start-Sleep -Milliseconds 500
     $crossLogs = if (Test-Path $logPath) { @(Get-Content $logPath | Select-Object -Skip $preCross) } else { @() }
-    $crossDispatch = @($crossLogs | Where-Object { $_ -match 'V2 fallback dispatched' })
-    $crossPlanned = @($crossLogs | Where-Object { $_ -match 'Planned fallback|V2 fallback dispatched' })
+    $crossDispatch = @($crossLogs | Where-Object { $_ -match '"event":"fallback_dispatched"' })
+    $crossPlanned = @($crossLogs | Where-Object { $_ -match '"event":"(cooldown_recorded|fallback_dispatched)"' })
     $crossParsed = Parse-OpenCodeJsonl -RawOutput $crossRes.StdOut
 
     $selectedCrossModel = $null
@@ -266,8 +266,8 @@ try {
 
     Start-Sleep -Milliseconds 500
     $multiLogs = if (Test-Path $logPath) { @(Get-Content $logPath | Select-Object -Skip $preMulti) } else { @() }
-    $multiDispatch = @($multiLogs | Where-Object { $_ -match 'V2 fallback dispatched' })
-    $multiPlanned = @($multiLogs | Where-Object { $_ -match 'Planned fallback|V2 fallback dispatched' })
+    $multiDispatch = @($multiLogs | Where-Object { $_ -match '"event":"fallback_dispatched"' })
+    $multiPlanned = @($multiLogs | Where-Object { $_ -match '"event":"(cooldown_recorded|fallback_dispatched)"' })
     $multiParsed = Parse-OpenCodeJsonl -RawOutput $multiRes.StdOut
 
     $finalHopModel = $null
