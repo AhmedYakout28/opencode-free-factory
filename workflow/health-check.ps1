@@ -38,6 +38,9 @@ $requiredFiles = @(
     'opencode.json',
     'opencode-fallback.jsonc',
     'package.json',
+    'lib\cooldown-fallback.js',
+    'lib\workspace-guard.js',
+    'lib\executor-guard.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
     'workflow\common.ps1',
@@ -66,7 +69,7 @@ $requiredFiles = @(
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {
-    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.2 files present."
+    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.3 managed files present."
 } else {
     Report-Check -Status 'FAIL' -Label '01-RequiredFiles' -Detail ("Missing: " + ($missingReq -join ', '))
 }
@@ -99,17 +102,22 @@ try {
     $fallbackCfg = Read-JsoncFile -Path (Join-Path $ConfigRoot 'opencode-fallback.jsonc')
     $allowlist = Get-Allowlist -ConfigRoot $ConfigRoot
     $pluginPkgs = @(Get-ConfiguredPluginPackages -OpencodeCfg $opencodeCfg)
-    $allowedPlugins = @('opencode-runtime-fallback', 'opencode-dcp')
+    $allowedPlugins = @('opencode-dcp')
     $unknownPlugins = @($pluginPkgs | Where-Object { $allowedPlugins -notcontains $_ })
-    $hasFallbackPlugin = ($pluginPkgs -contains 'opencode-runtime-fallback')
+    $hasDualFallbackPlugin = ($pluginPkgs -contains 'opencode-runtime-fallback')
+    $hasUnifiedRouter = (Test-Path (Join-Path $ConfigRoot 'plugins\factory-auto-router.js')) -and (Test-Path (Join-Path $ConfigRoot 'lib\cooldown-fallback.js'))
     $hasRetryOnErrors = ($null -ne $fallbackCfg.PSObject.Properties['retry_on_errors']) -and (@($fallbackCfg.retry_on_errors).Count -gt 0)
     $hasLegacyStatusKey = ($null -ne $fallbackCfg.PSObject.Properties['retryable_status_codes'])
-    if (-not $hasFallbackPlugin -or $unknownPlugins.Count -gt 0 -or $pluginPkgs.Count -lt 1) {
-        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins: [" + ($pluginPkgs -join ', ') + "]; allowed=[opencode-runtime-fallback, opencode-dcp]")
+    if ($hasDualFallbackPlugin) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Dual fallback ownership detected: remove 'opencode-runtime-fallback' from opencode.json; factory-auto-router owns unified fallback and cooldown dispatch."
+    } elseif (-not $hasUnifiedRouter) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Unified fallback engine missing: expected plugins/factory-auto-router.js and lib/cooldown-fallback.js."
+    } elseif ($unknownPlugins.Count -gt 0 -or -not ($pluginPkgs -contains 'opencode-dcp')) {
+        Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Unexpected plugins: [" + ($pluginPkgs -join ', ') + "]; expected=[opencode-dcp] + local plugins/factory-auto-router.js")
     } elseif ($hasLegacyStatusKey -or -not $hasRetryOnErrors) {
         Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail "Fallback config must define non-empty 'retry_on_errors' and must NOT contain 'retryable_status_codes'."
     } else {
-        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Valid JSON/JSONC; plugins=[" + ($pluginPkgs -join ', ') + "]; retry_on_errors=" + (@($fallbackCfg.retry_on_errors) -join ','))
+        Report-Check -Status 'PASS' -Label '03-ConfigSyntaxAndPlugin' -Detail ("Valid JSON/JSONC; unified owner=factory-auto-router; npm_plugins=[" + ($pluginPkgs -join ', ') + "]; retry_on_errors=" + (@($fallbackCfg.retry_on_errors) -join ','))
     }
 } catch {
     Report-Check -Status 'FAIL' -Label '03-ConfigSyntaxAndPlugin' -Detail $_.Exception.Message
@@ -335,7 +343,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
