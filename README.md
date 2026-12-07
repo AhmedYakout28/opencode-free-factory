@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.2
+# OpenCode Free Factory v2.3
 
 > **Zero-cost, fail-closed multi-agent engineering factory for OpenCode.**
 > Turns free cloud LLM endpoints into a resilient, self-healing 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, and unverified AI edits with **\$0.00 API cost**.
@@ -15,9 +15,9 @@
 
 ## Problems It Solves
 
-| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.2 Solves It |
+| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.3 Solves It |
 |---|---|---|
-| **1. `429` & Daily Quota Loops** | Agents hammer a rate-limited provider on every subagent spawn and ignore server `retryAfterMs` windows | **`factory-auto-router.js`** persists server `retryAfterMs` lockouts (`3m`–`12h`), pre-empts subagents & compaction child sessions, and pairs with **`opencode-runtime-fallback`** round-robin failover |
+| **1. `429` & Daily Quota Loops** | Agents hammer a rate-limited provider on every subagent spawn and ignore server `retryAfterMs` windows | **`factory-auto-router.js`** (`lib/cooldown-fallback.js`) owns unified round-robin failover across `opencode-fallback.jsonc`, persists server `retryAfterMs` lockouts (`3m`–`12h`), and pre-empts subagents & compaction child sessions |
 | **2. Surprise Overages & Silent Paid Downgrades** | Routers silently fall back to paid models or usage-billed tiers (`github-copilot`, `google`, card-backed endpoints) | **Strict Fail-Closed Allowlist (`workflow/allowlist.json`)** defaults to `strict-free-no-copilot` (`$0/0` only), gates non-zero classes behind explicit env vars, and throws **`NoHealthyRouteError`** if all healthy routes are cooled |
 | **3. Context Bloat & Token Drain** | Verbose reasoning dumps + unpruned tool outputs blow past free context windows within a few turns | **`opencode-dcp`** prunes stale turns at `65%` context (protecting `.opencode/work/**`), paired with ultra-lean Tier-S skills (`concise-output`), `<= 150`-line plan caps, and effort capping |
 | **4. Single-Model Blind Spots & Fake `PASS` Claims** | The same model that wrote buggy code rubber-stamps its own diff without running real checks | **Cross-Family 3-Role Crew** (`maestro`, `executor`, `auditor`) mandates distinct model families, independent `git diff` + test execution, semantic DOM/AST checks, and a **1-Strike Fix Cap** |
@@ -32,11 +32,11 @@
   - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate, and a hard `<= 150`-line plan cap (`edit: deny` outside `.opencode/work/**`, `shell: deny`).
   - **`executor`** (*Coder*): Executes one phase cleanly with bounded reads, batched test/build commands, and proactive `prune` calls.
   - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`edit: deny` outside `.opencode/work/**`) conducting 1-pass plan critique, live verification, and semantic `git diff` auditing.
-- **`opencode/auto` Smart Role & Effort Router (`plugins/factory-auto-router.js`)**:
-  - Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`).
-  - Bridges upstream provider-wide rate-limit gaps (`provider.free-limit`, `free-models-per-day`, `tenant quota exceeded`) via `factory-auto-cooldown.state.json`.
-- **Multi-Provider Round-Robin Failover & Context Pruning (`opencode.json`)**:
-  - **`opencode-runtime-fallback`** (`0.3.1`): Automatic failover across provider-interleaved chains on `401/402/408/429/500/502/503/504/529` and quota/tenant patterns.
+- **Unified Router, Round-Robin Failover & Runtime Guards (`plugins/factory-auto-router.js` + `lib/*`)**:
+  - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`).
+  - **Unified Multi-Provider Failover (`lib/cooldown-fallback.js`)**: Single active failover engine across provider-interleaved `opencode-fallback.jsonc` chains on `401/402/408/429/500/502/503/504/529` and quota/tenant patterns (`provider.free-limit`, `free-models-per-day`, `tenant quota exceeded`), persisting `retryAfterMs` lockouts (`3m`–`12h`) in `factory-auto-cooldown.state.json` *(replaces `opencode-runtime-fallback`, removed in v2.3)*.
+  - **Workspace Guard & Executor Guard (`lib/workspace-guard.js`, `lib/executor-guard.js`)**: Application-layer containment for OpenCode file/search/shell tools, plus single-writer executor locking and session-owned temp artifact cleanup.
+- **Context Pruning (`opencode.json`)**:
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
 - **14-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
   - Safely imports zero-card free API keys without printing secrets, probes candidate models live before admission (`pending_unverified_candidates` isolation), verifies `$0` cost across nested tiers/cache fields, and ranks chains per role.
@@ -59,7 +59,7 @@ flowchart TD
         AU -->|"1-Strike Fix Cap"| EX
     end
 
-    C --> FB["opencode-runtime-fallback (Round-Robin Multi-Provider Failover)"]
+    C --> FB["factory-auto-router + lib/cooldown-fallback.js (Unified Round-Robin Failover)"]
     C --> DCP["opencode-dcp (Dynamic Context Pruning @ 65%)"]
     FB -->|"429 / Quota / Retry"| CD["factory-auto-cooldown.state.json (3m-12h Lockout)"]
     CD -->|"Pre-empt child sessions"| R
@@ -99,6 +99,11 @@ When every eligible model or provider in the active preset is in active cooldown
 
 > **Honest Privacy Disclosure (Non-ZDR)**: Free cloud inference endpoints do **not** guarantee enterprise Zero-Data-Retention (ZDR). Never commit or transmit `service.json`, `auth.json`, API tokens, or regulated PII to free cloud endpoints.
 
+### Workspace Guard Security Boundary (Application-Layer Defense-in-Depth)
+`plugins/factory-auto-router.js` + `lib/workspace-guard.js` enforce path, search, and shell command checks inside OpenCode's tool hooks (`evaluateWorkspaceAccess` and `evaluateShellWorkspaceAccess`) to prevent accidental cross-repo edits, unbounded multi-repo/home-directory searches, parent-directory escapes, and unauthorized reads inside `.opencode/` (blocking `.opencode/secrets.json`, `.opencode/.env`, `*.key`, `*.pem`, `service.json`, and `auth.json`).
+
+**Important Security Boundary**: Workspace Guard is an **application-layer defense-in-depth guardrail inside OpenCode tools — NOT a complete OS, kernel, VM, or container security boundary**. While shell execution runs directly on the host OS without OS-level filesystem namespaces, chroot, or container isolation, indirect or obfuscated shell commands (e.g., dynamically constructed paths, encoded payloads, or subprocesses spawned by build/test scripts) remain subject to host OS permissions rather than kernel sandboxing. For strict isolation against untrusted repositories or adversarial inputs, run OpenCode inside an OS container, VM, or dedicated unprivileged account.
+
 ---
 
 ## Quick Start (Windows PowerShell 5.1 & PowerShell 7)
@@ -126,7 +131,7 @@ Set-Location .\opencode-free-factory
 ```
 
 ### macOS / Linux Compatibility Note
-- All core runtime assets (`opencode.json`, `opencode-fallback.jsonc`, `plugins/factory-auto-router.js`, `agents/*.md`, `commands/*.md`, `skills/`, `AGENTS.md`) are **100% OS-agnostic** JSON, ESM JavaScript, and Markdown.
+- All core runtime assets (`opencode.json`, `opencode-fallback.jsonc`, `lib/*.js`, `plugins/factory-auto-router.js`, `agents/*.md`, `commands/*.md`, `skills/`, `AGENTS.md`) are **100% OS-agnostic** JSON, ESM JavaScript, and Markdown.
 - The `workflow/*.ps1` automation scripts work on both **Windows PowerShell 5.1** and **PowerShell 7 (`pwsh`)**; on macOS/Linux you can run them via `pwsh` or copy the core files directly into `~/.config/opencode/` and run `opencode reload`.
 
 ---
@@ -136,11 +141,12 @@ Set-Location .\opencode-free-factory
 ```text
 opencode-free-factory/
 ├── AGENTS.md                        # Portable global agent rules & Tier-S auto-skill table
-├── opencode.json                    # Active v2 config (opencode-runtime-fallback + opencode-dcp)
+├── opencode.json                    # Active v2 config (opencode-dcp; factory-auto-router auto-loaded)
 ├── opencode-fallback.jsonc          # Deterministic round-robin fallback chains (strict-free default)
+├── lib/                             # Cooldown fallback, Workspace Guard, and Executor Guard modules
 ├── agents/                          # Lean 3-role crew: maestro.md, executor.md, auditor.md
 ├── commands/                        # /build and /resume workflow entrypoints
-├── plugins/factory-auto-router.js   # opencode/auto smart picker, cooldown persistence, NoHealthyRouteError
+├── plugins/factory-auto-router.js   # Unified opencode/auto router, failover, cooldown & guards
 ├── skills/                          # 4 bundled Tier-S skills (< 35 lines each)
 └── workflow/                        # PS 5.1 & PS 7 deploy, health-check, sync, connect, smoke & test suites
 ```
