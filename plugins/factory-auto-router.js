@@ -342,6 +342,7 @@ export function selectOptimalRoute({
   availableModels = null,
   cooldownMap = null,
   nowMs = Date.now(),
+  isPreempt = false,
 }) {
   if (!allowlist || !allowlist.models || !allowlist.presets) {
     throw new Error("Invalid allowlist object");
@@ -429,7 +430,24 @@ export function selectOptimalRoute({
   });
 
   const chosen = pool[0];
-  const desiredEffort = computeDesiredEffort(role, complexity, chosen.efficiency);
+  let desiredEffort = computeDesiredEffort(role, complexity, chosen.efficiency);
+  const envEffort = String((env && env.OPENCODE_EXECUTOR_EFFORT) || "")
+    .trim()
+    .toLowerCase();
+  if (role === "executor" && (isPreempt || envEffort === "medium" || envEffort === "high")) {
+    const adaptive = resolveAdaptiveExecutorEffort({
+      agent,
+      promptText,
+      fileCount,
+      currentModel: { providerID: chosen.providerID, id: chosen.id, variant: "" },
+      supportedVariants: new Set(["low", "medium", "high"]),
+      env,
+    });
+    desiredEffort = adaptive.desiredVariant || "medium";
+    if (chosen.efficiency !== "high" && desiredEffort === "high") {
+      desiredEffort = "medium";
+    }
+  }
   const supported = availableModels instanceof Map ? availableModels.get(chosen.baseId) : undefined;
   const variant = resolveSafeVariant(desiredEffort, supported);
 
@@ -642,6 +660,7 @@ export default {
           expectedInterrupts: 0,
           messageID: undefined,
           lastDispatchKey: "",
+          awaitingExecutionUntilMs: 0,
         };
         fallbackSessions.set(sessionID, st);
       }
@@ -920,6 +939,7 @@ export default {
           } catch (err) {
             st.pending = null;
             st.awaitingExecution = false;
+            st.awaitingExecutionUntilMs = 0;
             st.recoveryFailed = true;
             appendAutoLog(configRoot, {
               event: "cooldown_persistence_error",
@@ -945,6 +965,7 @@ export default {
             if (!replan.success) {
               st.pending = null;
               st.awaitingExecution = false;
+              st.awaitingExecutionUntilMs = 0;
               st.recoveryFailed = true;
               appendAutoLog(configRoot, {
                 event: replan.reason || "fallback_exhausted",
@@ -977,6 +998,7 @@ export default {
           } catch (err) {
             st.pending = null;
             st.awaitingExecution = false;
+            st.awaitingExecutionUntilMs = 0;
             st.recoveryFailed = true;
             appendAutoLog(configRoot, {
               event: "fallback_switch_failed",
@@ -997,6 +1019,7 @@ export default {
           st.pending = null;
           st.active = false;
           st.awaitingExecution = true;
+          st.awaitingExecutionUntilMs = Date.now() + 15000;
           st.recoveryFailed = false;
 
           if (ctx.session && typeof ctx.session.prompt === "function") {
@@ -1012,6 +1035,7 @@ export default {
               );
             } catch (err) {
               st.awaitingExecution = false;
+              st.awaitingExecutionUntilMs = 0;
               st.recoveryFailed = true;
               appendAutoLog(configRoot, {
                 event: "fallback_prompt_failed",
@@ -1403,6 +1427,7 @@ export default {
             availableModels: availableModels.size > 0 ? availableModels : null,
             cooldownMap,
             nowMs,
+            isPreempt: isCooledPreempt,
           });
 
           const target = route.variant
@@ -1514,6 +1539,7 @@ export default {
         st.cancelled = false;
         st.active = true;
         st.awaitingExecution = false;
+        st.awaitingExecutionUntilMs = 0;
         st.recoveryFailed = false;
         st.requestKind = "primary";
         armFirstTokenTimer(event.sessionID, st);
@@ -1601,6 +1627,8 @@ export default {
                 );
                 sState.messageID = event.data.assistantMessageID;
                 sState.active = true;
+                sState.awaitingExecution = false;
+                sState.awaitingExecutionUntilMs = 0;
                 armFirstTokenTimer(sessionID, sState);
                 continue;
               }
@@ -1650,6 +1678,7 @@ export default {
                 clearSessionTimer(st);
                 st.active = false;
                 st.awaitingExecution = false;
+                st.awaitingExecutionUntilMs = 0;
                 let dispatched = false;
                 if (st.pending) {
                   dispatched = true;
@@ -1725,6 +1754,7 @@ export default {
                 st.active = false;
                 st.cancelled = true;
                 st.awaitingExecution = false;
+                st.awaitingExecutionUntilMs = 0;
                 st.pending = null;
                 const bgLease = backgroundExecutorLeases.get(sessionID);
                 if (bgLease) {
@@ -1736,9 +1766,18 @@ export default {
                   sessionBindings.delete(sessionID);
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
-                if (st.dispatch || st.awaitingExecution) continue;
+                if (st.dispatch) continue;
+                if (
+                  event.type === "session.idle" &&
+                  st.awaitingExecution &&
+                  Date.now() < (st.awaitingExecutionUntilMs || 0)
+                ) {
+                  continue;
+                }
                 clearSessionTimer(st);
                 st.active = false;
+                st.awaitingExecution = false;
+                st.awaitingExecutionUntilMs = 0;
                 st.pending = null;
                 st.expectedInterrupts = 0;
                 const bgLease = backgroundExecutorLeases.get(sessionID);
