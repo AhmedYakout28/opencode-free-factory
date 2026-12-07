@@ -69,12 +69,12 @@ Read the user request and inspect only the relevant entry files using `read` / `
 Then classify immediately:
 
 1. **FAST-TRACK** (1-2 files, clear bug/config fix, low risk, no architectural ambiguity):
-   - Write `.opencode/work/<slug>/01-plan.md` (`<= 150` lines) + `STATE.md`.
+   - Write `.opencode/work/<slug>/01-plan.md` (`<= 150` lines) + `STATE.md`. Every phase MUST declare an explicit **`Acceptance Checks`** block of real executable commands (including `node ~/.config/opencode/workflow/browser-qa.mjs` for web UI phases); avoid fake or overly literal checks.
    - Skip `02-plan-audit.md`.
    - Run **Execute** (`executor` -> `phase-1-report.md`) then **Phase Audit** (`auditor` -> `phase-1-audit.md`).
 2. **FULL-2-GATE** (3+ files, new feature, architecture/security/cost/deployment changes):
    - **Gate 1 — Research, Capped Plan & 1-Pass Plan Audit**:
-     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, concrete test command, and Risks). Zero code dumps or filler essays.
+     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node ~/.config/opencode/workflow/browser-qa.mjs --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks). Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
      - Launch `auditor` **once** (`Mode: PLAN_AUDIT`) with `01-plan.md` path and repo root -> writes `02-plan-audit.md`.
      - If `auditor` says `APPROVE` with notes or `REVISE` with clear fixes, update `01-plan.md` directly and proceed (never loop back to `auditor` on the plan; ask the user ONE concise question only if an architectural trade-off requires a human choice).
    - **Gate 2 — Execute + 1-Pass Audit per Phase**:

@@ -30,12 +30,14 @@
 
 - **Lean 3-Role Cross-Family Crew (`agents/*.md`)**:
   - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate, and a hard `<= 150`-line plan cap (`edit: deny` outside `.opencode/work/**`, `shell: deny`).
-  - **`executor`** (*Coder*): Executes one phase cleanly with bounded reads, batched test/build commands, and proactive `prune` calls.
-  - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`edit: deny` outside `.opencode/work/**`) conducting 1-pass plan critique, live verification, and semantic `git diff` auditing.
+  - **`executor`** (*Coder*): Defaults to `opencode/flint-40b-free#medium` (with adaptive `#high` escalation on fix/security/complex prompts), implements one phase with bounded reads, executes Contract-First `Acceptance Checks` (including `workflow/browser-qa.mjs`), and calls `prune` proactively.
+  - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`edit: deny` outside `.opencode/work/**`) conducting 1-pass plan critique, independent re-execution of `Acceptance Checks`, semantic `git diff` auditing, and rejection of fake/literal-only assertions.
 - **Unified Router, Round-Robin Failover & Runtime Guards (`plugins/factory-auto-router.js` + `lib/*`)**:
-  - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`).
+  - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`; `"medium"` avoids silent `#low` downgrade), plus adaptive executor effort (`OPENCODE_EXECUTOR_EFFORT=medium|high|auto`, default `auto`).
   - **Unified Multi-Provider Failover (`lib/cooldown-fallback.js`)**: Single active failover engine across provider-interleaved `opencode-fallback.jsonc` chains on `401/402/408/429/500/502/503/504/529` and quota/tenant patterns (`provider.free-limit`, `free-models-per-day`, `tenant quota exceeded`), persisting `retryAfterMs` lockouts (`3m`–`12h`) in `factory-auto-cooldown.state.json` *(replaces `opencode-runtime-fallback`, removed in v2.3)*.
   - **Workspace Guard & Executor Guard (`lib/workspace-guard.js`, `lib/executor-guard.js`)**: Application-layer containment for OpenCode file/search/shell tools, plus single-writer executor locking and session-owned temp artifact cleanup.
+- **Deterministic Browser QA Harness (`workflow/browser-qa.mjs`)**:
+  - Zero-dependency Node >= 22 Chrome DevTools Protocol (CDP) runner (`--dir <dist-or-root>` ephemeral `127.0.0.1` server or `--url <local-url>`) verifying console/runtime errors, HTTP >= 400 / failed requests, broken `<img>` tags, horizontal overflow, optional `--expect-rtl`, and `--click` / `--assert-selector` / `--assert-text` checks.
 - **Context Pruning (`opencode.json`)**:
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
 - **14-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
@@ -148,7 +150,7 @@ opencode-free-factory/
 ├── commands/                        # /build and /resume workflow entrypoints
 ├── plugins/factory-auto-router.js   # Unified opencode/auto router, failover, cooldown & guards
 ├── skills/                          # 4 bundled Tier-S skills (< 35 lines each)
-└── workflow/                        # PS 5.1 & PS 7 deploy, health-check, sync, connect, smoke & test suites
+└── workflow/                        # PS 5.1 & PS 7 deploy, health-check, browser-qa.mjs, sync, connect, smoke & test suites
 ```
 
 ---
