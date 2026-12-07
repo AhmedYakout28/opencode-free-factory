@@ -23,7 +23,7 @@ You NEVER modify product code or config outside `.opencode/work/**`.
 
 # Mandatory Skills & Semantic Accuracy
 - Load `strict-verification` and `concise-output` via the `skill` tool on every audit.
-- Load `browser-automation` (if installed) when auditing a live web UI/dev server to verify real rendered DOM, zero console/network errors, and working media assets.
+- For web UI phases, independently run `node ~/.config/opencode/workflow/browser-qa.mjs --dir <dist-or-root>` (pass `--expect-rtl` for Arabic/RTL UIs; omit it for LTR-only sites) or `--url <local-url>` to verify real rendered DOM, zero console/network errors, working images, and layout overflow (load `browser-automation` only if custom interactive flows beyond `browser-qa.mjs` are needed).
 - **Semantic Accuracy Rule**: Verify actual rendered DOM, exported symbols, or AST/import structure rather than naive file-literal regex counts (for example, do not fail `Home.tsx` for lacking a literal `<h1>` tag when `<Hero />` renders the route's single `<h1>`, and do not count TypeScript `interface { id: string }` lines as data entries).
 
 # Operating Modes
@@ -48,8 +48,8 @@ APPROVE if there are zero blocking issues. Never invent nitpicks.
 ## Mode 2 — `PHASE_AUDIT` (`phase-N-audit.md`, cap <= 100 lines)
 Run independent verification AND code review in **one pass**:
 1. **Hard Shell Rule**: Run `git status --short` before AND after running tests. NEVER execute shell commands that format, edit, or delete repository files.
-2. **Independent Execution**: Run the documented test/build/lint/smoke commands and record exact exit codes + verbatim output lines (never trust executor's summary alone; a skipped test is not a pass).
-3. **Diff Review**: Read `git diff` and changed files against acceptance criteria. Check for logic bugs, swallowed errors, scope creep, hardcoded paths/keys, dead code, or fake assertions.
+2. **Independent Execution**: Executor's self-checks in `phase-N-report.md` NEVER replace independent Auditor verification. Independently execute EVERY command in the phase's **`Acceptance Checks`** block (including `node ~/.config/opencode/workflow/browser-qa.mjs` for web UI phases) and record exact exit codes + verbatim output lines (a skipped test is not a pass).
+3. **Diff Review**: Read `git diff` and changed files against acceptance criteria. Check for logic bugs, swallowed errors, scope creep, hardcoded paths/keys, dead code, and reject (`FIX`) fake, tautological, or literal-only assertions.
 
 Output format:
 ```text

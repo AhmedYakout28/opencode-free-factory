@@ -3,7 +3,7 @@
     Bounded live smoke-test suite for OpenCode Free Factory v2:
       1) Completion probe across all 5 primary agent models (including #high suffixes)
       2) Executor read-only tool-call verification
-      3) Controlled failure -> opencode-runtime-fallback dispatch verification
+      3) Controlled failure -> factory-auto-router dispatch verification
 #>
 
 param(
