@@ -71,7 +71,7 @@ Heuristic routing score formula (NOT a measured SWE-bench or LiveCodeBench score
   - Efficiency classification ('high' vs 'medium') penalizes known verbose thinkers so lean
     high-intelligence models rank above verbose equivalents for quota preservation, and
     qwen3-coder-next stays capped at executor=89 so tight-quota gateways rank below
-    high-throughput sustained gateways (kilo=93, tokenharbor=92).
+    high-throughput sustained gateways (tokenharbor deepseek-v4.1=93, kilo flint=91).
   - Candidate sort key in sync-providers adds +10 for reasoning and up to +10 for context (cap 1M).
 #>
 function Get-HeuristicRoleScores {
@@ -87,7 +87,8 @@ function Get-HeuristicRoleScores {
     $hasPublished = $false
     $isAutoRouter = ($slug -eq 'kilo-auto/free' -or $slug -eq 'openrouter/free' -or $slug -eq 'orcarouter/free' -or $slug -eq 'orcarouter/auto')
 
-    if ($slug -match 'deepseek-v4') { $family = 'deepseek'; $eff = 'high'; $m = 96; $e = 92; $a = 93; $pubBench = 'DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)'; $hasPublished = $true }
+    if ($slug -match 'deepseek-v4\.1') { $family = 'deepseek'; $eff = 'high'; $m = 96; $e = 93; $a = 93; $pubBench = 'DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)'; $hasPublished = $true }
+    elseif ($slug -match 'deepseek-v4') { $family = 'deepseek'; $eff = 'high'; $m = 94; $e = 90; $a = 91; $pubBench = 'DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)'; $hasPublished = $true }
     elseif ($slug -match 'kimi-k3') { $family = 'kimi'; $eff = 'high'; $m = 94; $e = 93; $a = 91; $pubBench = 'Kimi-K3 series ~76.8-80.2% SWE-bench Verified range (published card)'; $hasPublished = $true }
     elseif ($slug -match 'qwen3-coder-next') { $family = 'qwen'; $eff = 'high'; $m = 86; $e = 89; $a = 86; $pubBench = 'Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)'; $hasPublished = $true }
     elseif ($slug -match 'qwen3-coder') { $family = 'qwen'; $eff = 'high'; $m = 85; $e = 94; $a = 86; $pubBench = 'Qwen3-Coder series ~66.5-73.4% SWE-bench Verified range (published leaderboards)'; $hasPublished = $true }
@@ -109,7 +110,7 @@ function Get-HeuristicRoleScores {
     elseif ($slug -match 'command-a') { $family = 'cohere'; $eff = 'medium'; $m = 86; $e = 83; $a = 87 }
     elseif ($slug -match 'gemma-4-31b') { $family = 'gemma'; $eff = 'medium'; $m = 81; $e = 82; $a = 83; $pubBench = 'Gemma-4 open-weight card baseline'; $hasPublished = $true }
     elseif ($slug -match 'gemma-4-26b') { $family = 'gemma'; $eff = 'high'; $m = 77; $e = 80; $a = 79; $pubBench = 'Gemma-4 26B open-weight card baseline'; $hasPublished = $true }
-    elseif ($slug -match 'flint') { $family = 'flint'; $eff = 'high'; $m = 83; $e = 93; $a = 81 }
+    elseif ($slug -match 'flint') { $family = 'flint'; $eff = 'high'; $m = 83; $e = 91; $a = 81 }
     elseif ($slug -match 'orcarouter/free') { $family = 'orcarouter'; $eff = 'high'; $m = 85; $e = 86; $a = 85 }
     elseif ($slug -match 'ernie-5\.5') { $family = 'ernie'; $eff = 'high'; $m = 82; $e = 83; $a = 82 }
     elseif ($slug -match 'beam-contributor') { $family = 'beam'; $eff = 'high'; $m = 84; $e = 85; $a = 84 }

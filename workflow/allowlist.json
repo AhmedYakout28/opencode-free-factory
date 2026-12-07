@@ -146,7 +146,7 @@
                                                              "efficiency":  "high",
                                                              "role_scores":  {
                                                                                  "maestro":  96,
-                                                                                 "executor":  92,
+                                                                                 "executor":  93,
                                                                                  "auditor":  93
                                                                              },
                                                              "score_provenance":  {
@@ -344,7 +344,7 @@
                                                                 "efficiency":  "high",
                                                                 "role_scores":  {
                                                                                     "maestro":  83,
-                                                                                    "executor":  93,
+                                                                                    "executor":  91,
                                                                                     "auditor":  81
                                                                                 },
                                                                 "score_provenance":  {
@@ -777,7 +777,7 @@
                                                           "efficiency":  "high",
                                                           "role_scores":  {
                                                                               "maestro":  83,
-                                                                              "executor":  93,
+                                                                              "executor":  91,
                                                                               "auditor":  81
                                                                           },
                                                           "score_provenance":  {
@@ -1012,7 +1012,7 @@
                                                                 "efficiency":  "high",
                                                                 "role_scores":  {
                                                                                     "maestro":  96,
-                                                                                    "executor":  92,
+                                                                                    "executor":  93,
                                                                                     "auditor":  93
                                                                                 },
                                                                 "score_provenance":  {
@@ -1029,9 +1029,9 @@
                                                               "family":  "deepseek",
                                                               "efficiency":  "high",
                                                               "role_scores":  {
-                                                                                  "maestro":  96,
-                                                                                  "executor":  92,
-                                                                                  "auditor":  93
+                                                                                  "maestro":  94,
+                                                                                  "executor":  90,
+                                                                                  "auditor":  91
                                                                               },
                                                               "score_provenance":  {
                                                                                        "type":  "published_benchmark_plus_heuristic",

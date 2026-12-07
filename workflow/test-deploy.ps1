@@ -625,7 +625,7 @@ const preemptRoute = selectOptimalRoute({
   cooldownMap: loaded,
   nowMs: now,
 });
-assert.equal(preemptRoute.baseId, "kilo/recursive/flint-v1.1:free");
+assert.equal(preemptRoute.baseId, "tokenharbor/deepseek-v4.1-flash:free");
 
 const compactionPreempt = selectOptimalRoute({
   agent: "compaction",
@@ -3435,6 +3435,7 @@ console.log("BROWSER_QA_HARNESS_TESTS_OK");
     $v232PluginUri = ([System.Uri]::new((Join-Path $v232PluginsDir 'factory-auto-router.js'))).AbsoluteUri
     $v232LibUri = ([System.Uri]::new((Join-Path $v232LibDir 'cooldown-fallback.js'))).AbsoluteUri
     $v232GuardUri = ([System.Uri]::new((Join-Path $v232LibDir 'workspace-guard.js'))).AbsoluteUri
+    $v232ExecGuardUri = ([System.Uri]::new((Join-Path $v232LibDir 'executor-guard.js'))).AbsoluteUri
     $v232CfgEsc = $v232CfgRoot.Replace('\', '\\')
     $v232ProjEsc = $v232ProjDir.Replace('\', '\\')
     $v232ParentEsc = $v232ParentDir.Replace('\', '\\')
@@ -3448,8 +3449,10 @@ import factoryRouterPlugin, {
   DEFAULT_TIMEOUT_SECONDS,
   ExecutorConcurrencyError,
   readFallbackConfig,
+  selectOptimalRoute,
 } from "__V232_PLUGIN_URI__";
 import { evaluateShellWorkspaceAccess, WorkspaceContainmentError } from "__V232_GUARD_URI__";
+import { cleanupTempQaArtifacts, isTempQaArtifactPath } from "__V232_EXEC_GUARD_URI__";
 
 const cfgRoot = "__V232_CFG_ESC__";
 const projRoot = "__V232_PROJ_ESC__";
@@ -3768,11 +3771,282 @@ try {
   await disposeSync();
 }
 
+// 6. v2.3.3 hardening: deepseek-v4.1 beats deepseek-v4-flash, cooldown_preempt adaptive #medium/#high, session.execution.succeeded unlocks bg lease without context hook, PS $null & ms-playwright read-only binary
+const allowlistV233 = JSON.parse(fs.readFileSync(path.join(cfgRoot, "workflow", "allowlist.json"), "utf8"));
+const availV233 = new Map([
+  ["tokenharbor/deepseek-v4.1-flash:free", new Set(["medium", "high"])],
+  ["tokenharbor/deepseek-v4-flash:free", new Set(["medium", "high"])],
+  ["kilo/recursive/flint-v1.1:free", new Set(["medium", "high"])],
+]);
+const cdV233 = new Map([["provider:opencode", Date.now() + 300000]]);
+const maestroPreemptRoute = selectOptimalRoute({
+  agent: "maestro",
+  promptText: "Design Phase 3 architecture across multiple files",
+  fileCount: 2,
+  allowlist: allowlistV233,
+  activePreset: "strict-free-no-copilot",
+  availableModels: availV233,
+  cooldownMap: cdV233,
+  isPreempt: true,
+});
+assert.equal(maestroPreemptRoute.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+
+const longStdUiPrompt =
+  "Implement Phase 3 estimator and interactive map UI cleanly with responsive cards and keyboard navigation. Verify 0 console errors and 0 failed requests in browser checks. " +
+  "x".repeat(380);
+const execPreemptStd = selectOptimalRoute({
+  agent: "executor",
+  promptText: longStdUiPrompt,
+  fileCount: 1,
+  allowlist: allowlistV233,
+  activePreset: "strict-free-no-copilot",
+  availableModels: availV233,
+  cooldownMap: cdV233,
+  isPreempt: true,
+});
+assert.equal(execPreemptStd.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+assert.equal(execPreemptStd.desiredEffort, "medium");
+assert.equal(execPreemptStd.variant, "medium");
+
+const execPreemptFix = selectOptimalRoute({
+  agent: "executor",
+  promptText: "Auditor returned FIX in phase-2-audit.md: resolve TypeError in BookingForm.tsx:42",
+  fileCount: 1,
+  allowlist: allowlistV233,
+  activePreset: "strict-free-no-copilot",
+  availableModels: availV233,
+  cooldownMap: cdV233,
+  isPreempt: true,
+});
+assert.equal(execPreemptFix.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+assert.equal(execPreemptFix.desiredEffort, "high");
+assert.equal(execPreemptFix.variant, "high");
+
+// PS $null sink + read-only .opencode config + Playwright browser binary vs blocked write / arbitrary read
+assert.equal(
+  evaluateShellWorkspaceAccess({
+    command: "Get-Content .opencode/opencode-fallback.jsonc 2>$null",
+    launchDir: projRoot,
+    activeRoot: projRoot,
+    configRoot: cfgRoot,
+  }).allowed,
+  true
+);
+
+const prevLocalAppData = process.env.LOCALAPPDATA;
+const mockLocalAppData = path.join(cfgRoot, "mock-localappdata");
+const pwExePath = path.join(mockLocalAppData, "ms-playwright", "chromium-1255", "chrome-win64", "chrome.exe");
+const pwSecretPath = path.join(mockLocalAppData, "ms-playwright", "secret.txt");
+fs.mkdirSync(path.dirname(pwExePath), { recursive: true });
+fs.writeFileSync(pwExePath, "MZ", "utf8");
+fs.writeFileSync(pwSecretPath, "secret", "utf8");
+process.env.LOCALAPPDATA = mockLocalAppData;
+try {
+  assert.equal(
+    evaluateShellWorkspaceAccess({
+      command: '"' + pwExePath + '" --version',
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }).allowed,
+    true
+  );
+  assert.throws(
+    () =>
+      evaluateShellWorkspaceAccess({
+        command: 'echo bad > "' + pwExePath + '"',
+        launchDir: projRoot,
+        activeRoot: projRoot,
+        configRoot: cfgRoot,
+      }),
+    (err) => err instanceof WorkspaceContainmentError && err.reason === "playwright_browser_readonly"
+  );
+  assert.throws(
+    () =>
+      evaluateShellWorkspaceAccess({
+        command: 'type "' + pwSecretPath + '"',
+        launchDir: projRoot,
+        activeRoot: projRoot,
+        configRoot: cfgRoot,
+      }),
+    (err) => err instanceof WorkspaceContainmentError
+  );
+} finally {
+  if (prevLocalAppData === undefined) {
+    delete process.env.LOCALAPPDATA;
+  } else {
+    process.env.LOCALAPPDATA = prevLocalAppData;
+  }
+}
+
+// v2.3.3 Live Forensic Fixes:
+// (a) executor-guard must NEVER auto-delete scripts/qa-clicks.mjs or package.json-declared scripts, while still cleaning unreferenced root scratch
+const scriptsQaPath = path.join(projRoot, "scripts", "qa-clicks.mjs");
+const declaredRootQaPath = path.join(projRoot, "qa-declared.mjs");
+const scratchRootQaPath = path.join(projRoot, "qa-scratch.mjs");
+fs.mkdirSync(path.dirname(scriptsQaPath), { recursive: true });
+fs.writeFileSync(scriptsQaPath, "// project qa:clicks script\n", "utf8");
+fs.writeFileSync(declaredRootQaPath, "// declared root qa script\n", "utf8");
+fs.writeFileSync(scratchRootQaPath, "// temp root scratch\n", "utf8");
+fs.writeFileSync(
+  path.join(projRoot, "package.json"),
+  JSON.stringify({
+    name: "noor-dental-test",
+    scripts: {
+      "qa:clicks": "node scripts/qa-clicks.mjs",
+      "qa:declared": "node qa-declared.mjs",
+    },
+  }),
+  "utf8"
+);
+assert.equal(isTempQaArtifactPath(scriptsQaPath, projRoot), false);
+assert.equal(isTempQaArtifactPath(declaredRootQaPath, projRoot), false);
+assert.equal(isTempQaArtifactPath(scratchRootQaPath, projRoot), true);
+const expectedScratchReal = fs.realpathSync.native ? fs.realpathSync.native(scratchRootQaPath) : fs.realpathSync(scratchRootQaPath);
+const v233CleanRes = cleanupTempQaArtifacts({
+  trackedPaths: [scriptsQaPath, declaredRootQaPath, scratchRootQaPath],
+  deliverableRoot: projRoot,
+});
+assert.deepEqual(v233CleanRes.removed, [expectedScratchReal]);
+assert.equal(fs.existsSync(scriptsQaPath), true);
+assert.equal(fs.existsSync(declaredRootQaPath), true);
+assert.equal(fs.existsSync(scratchRootQaPath), false);
+
+// (b) workspace-guard must allow inline node -e CSS block comments + @media print, and read-only $HOME/.cache/ms-playwright dir checks
+const cssCommentCmd =
+  'node -e \'const fs=require("fs"); fs.writeFileSync("styles.css", "/* ===== Phase 3 additions ===== */\\n@media print {\\n  body { background: #ffffff !important; }\\n  header, nav { display: none; }\\n}");\'';
+assert.equal(
+  evaluateShellWorkspaceAccess({
+    command: cssCommentCmd,
+    launchDir: projRoot,
+    activeRoot: projRoot,
+    configRoot: cfgRoot,
+  }).allowed,
+  true
+);
+const realCssLiteralCmd =
+  'node -e "const fs=require(\'fs\'); fs.writeFileSync(\'styles.css\', \'/* ===== Phase 3 additions ===== */\n@media print {\n body { background: #fff; }\n}\');"';
+assert.equal(
+  evaluateShellWorkspaceAccess({
+    command: realCssLiteralCmd,
+    launchDir: projRoot,
+    activeRoot: projRoot,
+    configRoot: cfgRoot,
+  }).allowed,
+  true
+);
+for (const pwDirReadCmd of [
+  'ls "$HOME/.cache/ms-playwright"',
+  'Test-Path "$HOME/.cache/ms-playwright"',
+]) {
+  assert.equal(
+    evaluateShellWorkspaceAccess({
+      command: pwDirReadCmd,
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }).allowed,
+    true,
+    "Expected Playwright dir check to be allowed: " + pwDirReadCmd
+  );
+}
+assert.throws(
+  () =>
+    evaluateShellWorkspaceAccess({
+      command: 'echo bad > "$HOME/.cache/ms-playwright"',
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }),
+  (err) => err instanceof WorkspaceContainmentError && err.reason === "playwright_browser_readonly"
+);
+assert.throws(
+  () =>
+    evaluateShellWorkspaceAccess({
+      command: 'type "$HOME/.cache/ms-playwright/secret.txt"',
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }),
+  (err) => err instanceof WorkspaceContainmentError
+);
+assert.throws(
+  () =>
+    evaluateShellWorkspaceAccess({
+      command: 'cat "{../secret.txt,index.html}"',
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }),
+  (err) => err instanceof WorkspaceContainmentError
+);
+assert.throws(
+  () =>
+    evaluateShellWorkspaceAccess({
+      command: "echo bad > C:\\outside-v233.txt",
+      launchDir: projRoot,
+      activeRoot: projRoot,
+      configRoot: cfgRoot,
+    }),
+  (err) => err instanceof WorkspaceContainmentError
+);
+
+// Verify session.step.started clears awaitingExecution & session.execution.succeeded unlocks bg lease
+if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+let sucHooks;
+let sucPush;
+const sucTools = new Map([
+  [
+    "subagent",
+    {
+      id: "subagent",
+      name: "subagent",
+      execute: async (input, ctxArg) => {
+        const cid = "child-suc-v233";
+        if (ctxArg && ctxArg.progress) await ctxArg.progress({ sessionID: cid });
+        return { output: { sessionID: cid, status: "running" }, metadata: { sessionID: cid, status: "running" } };
+      },
+    },
+  ],
+]);
+const rtSuc = makeRuntime({ toolsMap: sucTools });
+sucHooks = rtSuc.hooks;
+sucPush = rtSuc.pushEvent;
+const disposeSuc = await factoryRouterPlugin.setup(rtSuc.ctx);
+try {
+  await sucTools.get("subagent").execute({ agent: "executor", background: true, description: "suc unlock test" }, { sessionID: "parent-suc" });
+  await sucHooks.context({ sessionID: "child-suc-v233", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  // Trigger failover dispatch on child-suc-v233 (sets awaitingExecution=true)
+  sucHooks.retry({
+    sessionID: "child-suc-v233",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  });
+  sucPush({ type: "session.execution.failed", data: { sessionID: "child-suc-v233", error: { statusCode: 429, message: "rate limit" } } });
+  await new Promise((r) => setTimeout(r, 60));
+  // Now send session.step.started (no context hook!) followed by session.execution.succeeded -> lease MUST release!
+  sucPush({
+    type: "session.step.started",
+    data: { sessionID: "child-suc-v233", agent: "executor", model: { providerID: "kilo", id: "recursive/flint-v1.1:free" }, assistantMessageID: "msg-1" },
+  });
+  sucPush({ type: "session.execution.succeeded", data: { sessionID: "child-suc-v233" } });
+  await new Promise((r) => setTimeout(r, 80));
+  // Launching next executor MUST succeed because lease released!
+  const nextRes = await sucTools.get("subagent").execute({ agent: "executor", background: true, description: "after unlock" }, { sessionID: "parent-suc" });
+  assert.equal(nextRes.output.status, "running");
+  sucPush({ type: "session.idle", data: { sessionID: "child-suc-v233" } });
+  await new Promise((r) => setTimeout(r, 40));
+} finally {
+  await disposeSuc();
+}
+
 console.log("V232_SUITE30_TESTS_OK");
 '@
     $v232MjsBody = $v232MjsBody.
         Replace('__V232_PLUGIN_URI__', $v232PluginUri).
         Replace('__V232_GUARD_URI__', $v232GuardUri).
+        Replace('__V232_EXEC_GUARD_URI__', $v232ExecGuardUri).
         Replace('__V232_CFG_ESC__', $v232CfgEsc).
         Replace('__V232_PROJ_ESC__', $v232ProjEsc).
         Replace('__V232_PARENT_ESC__', $v232ParentEsc)
