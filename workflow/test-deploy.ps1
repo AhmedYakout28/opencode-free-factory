@@ -1794,6 +1794,7 @@ console.log("P0A_UNIFIED_FALLBACK_TESTS_OK");
     Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $p0bCfg 'lib') -Force
     Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $p0bCfg 'plugins\factory-auto-router.js') -Force
     Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $p0bCfg 'workflow\allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\browser-qa.mjs') -Destination (Join-Path $p0bCfg 'workflow\browser-qa.mjs') -Force
     Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $p0bCfg 'opencode-fallback.jsonc') -Force
 
     $p0bPluginUri = ([System.Uri]::new((Join-Path $p0bCfg 'plugins\factory-auto-router.js'))).AbsoluteUri
@@ -2121,6 +2122,94 @@ try {
       (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
     );
   }
+
+  // v2.3.1: Windows 8.3 short-path canonicalization on temp_sandbox + browser-qa.mjs + shell spillover *.out + shell false positives
+  const nativeTmpTarget = path.join(
+    typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(os.tmpdir()) : os.tmpdir(),
+    "opencode",
+    "v231_qa_temp_probe.mjs"
+  );
+  const tmpWriteAcc = evaluateWorkspaceAccess({
+    toolName: "write",
+    input: { path: nativeTmpTarget },
+    launchDir: "$p0bRootEsc",
+    activeRoot: "$p0bSeeraEsc",
+    tempDir: path.join(os.tmpdir(), "opencode"),
+  });
+  assert.equal(tmpWriteAcc.scope, "temp_sandbox");
+
+  await toolsMap.get("read").execute({ path: path.join("$p0bCfgEsc", "workflow", "browser-qa.mjs") }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("write").execute({ path: path.join("$p0bCfgEsc", "workflow", "browser-qa.mjs") }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "factory_asset_readonly"
+  );
+
+  for (const okQaCmd of [
+    'node "' + "$" + 'HOME/.config/opencode/workflow/browser-qa.mjs" --dir dist --expect-rtl',
+    'node ~/.config/opencode/workflow/browser-qa.mjs --dir dist > qa.json 2>&1',
+    'node ' + "$" + 'env:USERPROFILE\\.config\\opencode\\workflow\\browser-qa.mjs --dir dist',
+    'node %USERPROFILE%\\.config\\opencode\\workflow\\browser-qa.mjs --dir dist',
+  ]) {
+    await toolsMap.get("shell").execute({ command: okQaCmd }, { sessionID: "sess-seera" });
+  }
+  for (const badAssetCmd of [
+    'echo x > "' + "$" + 'HOME/.config/opencode/workflow/browser-qa.mjs"',
+    'rm "' + "$" + 'HOME/.config/opencode/workflow/browser-qa.mjs"',
+    'cat "' + "$" + 'HOME/.config/opencode/opencode.json"',
+    'cat "' + "$" + 'HOME/.config/opencode/workflow/../secrets.json"',
+    'ls "' + "$" + 'HOME/.config/opencode/workflow"',
+  ]) {
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: badAssetCmd }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+
+  const shellSpillFile = path.join(os.homedir(), ".local", "share", "opencode", "shell", "abc123", "sh_test.out");
+  await toolsMap.get("read").execute({ path: shellSpillFile }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("write").execute({ path: shellSpillFile }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "opencode_shell_output_readonly"
+  );
+  await assert.rejects(
+    () => toolsMap.get("glob").execute({ path: path.dirname(path.dirname(shellSpillFile)) }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(os.homedir(), ".local", "share", "opencode", "auth.json") }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  for (const okInlineCmd of [
+    "node -e \"const u='http://localhost:4173'; console.log(u.split('/'));\"",
+    "node -e \"const re=/127\\.0\\.0\\.1:4173/; const p = dir + '/package.json'; console.log(p);\"",
+    "python -c 's=open(\"index.html\",\"r\").read(); print(\"sections:\\n\" + s)'",
+    "python -c \"print('\\xc3\\x98\\xc2\\xaa')\"",
+  ]) {
+    await toolsMap.get("shell").execute({ command: okInlineCmd }, { sessionID: "sess-seera" });
+  }
+
+  if (process.platform === "win32") {
+    const seeraDrive = "$p0bSeeraEsc".match(/^([A-Za-z]):\\(.+)$/);
+    const betaDrive = betaRoot.match(/^([A-Za-z]):\\(.+)$/);
+    assert.ok(seeraDrive && betaDrive, "Expected Windows drive paths for MSYS translation test");
+    const msysSeera = "/" + seeraDrive[1].toLowerCase() + "/" + seeraDrive[2].replace(/\\/g, "/");
+    const msysBeta = "/" + betaDrive[1].toLowerCase() + "/" + betaDrive[2].replace(/\\/g, "/");
+    await toolsMap.get("shell").execute({ command: "ls " + msysSeera + "/index.html" }, { sessionID: "sess-seera" });
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: "ls " + msysBeta + "/secret.js" }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+    const winRootProbe = fs.existsSync("C:\\Windows") ? "/Windows/win.ini" : "/Users";
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: "cat " + winRootProbe }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+  await assert.rejects(
+    () => toolsMap.get("shell").execute({ command: "echo pwn > /newdir/pwn.txt" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
 } finally {
   await disposePlugin();
 }
@@ -2832,6 +2921,54 @@ const multiFileRes = resolveAdaptiveExecutorEffort({
 assert.equal(multiFileRes.shouldSwitch, true);
 assert.equal(multiFileRes.desiredVariant, "high");
 assert.equal(multiFileRes.reason, "complex_escalation");
+
+// 4b. v2.3.1: Benign zero-error acceptance criteria and lockfile names must stay at #medium
+const benignAcceptRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Build Phase 2 services filter. Acceptance Checks: npm run build exits with exit code 0; 0 console/network errors; 0 failed network requests; render form error state and error message; do not touch package-lock.json",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(benignAcceptRes.shouldSwitch, false);
+assert.equal(benignAcceptRes.desiredVariant, "medium");
+assert.equal(benignAcceptRes.reason, "already_at_target");
+
+const benignArabicAccept = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Implement services grid with \u0635\u0641\u0631 \u0623\u062e\u0637\u0627\u0621 in console and \u0628\u062f\u0648\u0646 \u0641\u0634\u0644",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(benignArabicAccept.shouldSwitch, false);
+assert.equal(benignArabicAccept.desiredVariant, "medium");
+
+const realFixRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Auditor returned FIX in phase-2-audit.md: fix broken mobile nav and exit code 1",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(realFixRes.shouldSwitch, true);
+assert.equal(realFixRes.desiredVariant, "high");
+assert.equal(realFixRes.reason, "fix_escalation");
+
+const realTypeErrRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Resolve TypeError in BookingForm.tsx:42",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(realTypeErrRes.shouldSwitch, true);
+assert.equal(realTypeErrRes.desiredVariant, "high");
+assert.equal(realTypeErrRes.reason, "fix_escalation");
 
 // 5. OPENCODE_EXECUTOR_EFFORT=high / medium overrides
 const envHigh = resolveAdaptiveExecutorEffort({
