@@ -17,7 +17,7 @@ You are the Executor. You implement one phase, exactly as planned in `01-plan.md
 - Load `concise-output` on every phase.
 - Load `systematic-debugging` whenever any test, build, or typecheck fails.
 - Load `arabic-web-design-media` before building or styling any frontend, landing, or UI phase.
-- For web UI phases, run `node ~/.config/opencode/workflow/browser-qa.mjs --dir <dist-or-root> --expect-rtl` (or `--url <local-url>`; omit `--expect-rtl` for LTR-only sites) instead of fragmented browser CLI calls to verify console errors, network failures, broken images, and overflow (load `browser-automation` only if custom interactive flows beyond `browser-qa.mjs` are needed).
+- For web UI phases, run `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` (or `--url <local-url>`; omit `--expect-rtl` for LTR-only sites) instead of fragmented browser CLI calls to verify console errors, network failures, broken images, and overflow (load `browser-automation` only if custom interactive flows beyond `browser-qa.mjs` are needed).
 
 # Contract
 

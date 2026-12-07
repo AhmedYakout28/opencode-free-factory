@@ -179,6 +179,15 @@ export function resolveSafeVariant(desiredEffort, supportedVariants) {
   return undefined;
 }
 
+function stripBenignAcceptancePhrases(text) {
+  return String(text || "")
+    .replace(/\b(?:0|zero|no|without)\s+(?:[a-z0-9/_-]+\s+){0,3}(?:errors?|failures?|failed|bugs?|regressions?)\b/gi, " ")
+    .replace(/\b(?:errors?|failures?|failed\s+requests?)\s*[:=]\s*0\b/gi, " ")
+    .replace(/\bexit\s+code\s*(?:===?|==|:|is|=)?\s*0\b/gi, " ")
+    .replace(/\b(?:error|failure)\s+(?:handling|states?|messages?|boundaries?|boundary|banner|text|feedback|ui|view|page|screen)\b/gi, " ")
+    .replace(/(?:\u0635\u0641\u0631|\u0628\u062f\u0648\u0646|\u0644\u0627\s+\u064a\u0648\u062c\u062f|\u062e\u0627\u0644\u064a\s+\u0645\u0646)\s+(?:\u0623\u062e\u0637\u0627\u0621|\u062e\u0637\u0623|\u0641\u0634\u0644)/g, " ");
+}
+
 export function resolveAdaptiveExecutorEffort({
   agent = "",
   promptText = "",
@@ -212,12 +221,14 @@ export function resolveAdaptiveExecutorEffort({
     reason = "env_override_high";
   } else {
     const text = String(promptText || "");
+    const fixText = stripBenignAcceptancePhrases(text);
+    const complexText = text.replace(/\b(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|scroll[- ]?lock)\b/gi, " ");
     if (
-      /\b(fix|failed|failure|error|regression|traceback|stack\s*trace|exit\s+code|phase-\d+-audit|rework|bug)\b/i.test(
-        text
+      /\b(?:fix|fixing|failed|failing|failure|error|regression|traceback|stack\s*trace|exit\s+code|phase-\d+-audit|rework|bug|(?:type|reference|syntax|range|runtime)error)\b/i.test(
+        fixText
       ) ||
       /(?:\u0625\u0635\u0644\u0627\u062d|\u0641\u0634\u0644|\u062e\u0637\u0623|\u0639\u0637\u0644)/.test(
-        text
+        fixText
       )
     ) {
       desired = "high";
@@ -234,10 +245,10 @@ export function resolveAdaptiveExecutorEffort({
       reason = "security_escalation";
     } else if (
       /\b(architect(?:ure)?|concurrency|race[- ]?condition|mutex|deadlock|lock|migrat(?:e|ion)|state[- ]?machine|multi-?file|refactor|algorithm)\b/i.test(
-        text
+        complexText
       ) ||
       /(?:\u0645\u0639\u0645\u0627\u0631\u064a\u0629|\u062a\u0632\u0627\u0645\u0646|\u0625\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629)/.test(
-        text
+        complexText
       ) ||
       Number(fileCount) >= 4
     ) {
@@ -1492,6 +1503,7 @@ export default {
                       launchDir,
                       activeRoot,
                       crossRepoAllowlist,
+                      configRoot,
                     });
                   } catch (err) {
                     if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
@@ -1543,6 +1555,7 @@ export default {
                       launchDir,
                       activeRoot,
                       crossRepoAllowlist,
+                      configRoot,
                     });
                   } catch (err) {
                     if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
