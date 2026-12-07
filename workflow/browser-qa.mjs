@@ -18,6 +18,7 @@ const MIME_TYPES = Object.freeze({
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
   '.ico': 'image/x-icon',
 });
@@ -59,6 +60,7 @@ export function parseCliArgs(argv) {
     ignoreUrlPatterns: [],
     timeoutMs: DEFAULT_TIMEOUT_MS,
     json: false,
+    noSandbox: false,
   };
 
   let routesProvided = false;
@@ -185,6 +187,10 @@ export function parseCliArgs(argv) {
       }
       case '--json': {
         opts.json = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
+        break;
+      }
+      case '--no-sandbox': {
+        opts.noSandbox = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
         break;
       }
       default:
@@ -735,7 +741,7 @@ async function removeDirWithRetry(dirPath) {
   }
 }
 
-async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, timeoutMs) {
+async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, timeoutMs, noSandbox = false) {
   const args = [
     headlessFlag,
     '--remote-debugging-port=0',
@@ -749,7 +755,7 @@ async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, time
     '--metrics-recording-only',
     '--mute-audio',
   ];
-  if (process.platform === 'linux') {
+  if (noSandbox) {
     args.push('--no-sandbox');
   }
   args.push('about:blank');
@@ -957,7 +963,7 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
       if (!active) return;
       const reqUrl = requestUrls.get(params.requestId) || '';
       if (reqUrl.startsWith('data:') || shouldIgnoreUrl(reqUrl, compiledIgnoreRegexes)) return;
-      if (params.canceled && params.type === 'Document') return;
+      if (params.canceled) return;
       check.networkFailures.push({
         url: reqUrl,
         type: params.type || 'Other',
@@ -1069,7 +1075,34 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: info.x, y: info.y });
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: info.x, y: info.y, button: 'left', clickCount: 1 });
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: info.x, y: info.y, button: 'left', clickCount: 1 });
-        await sleep(150);
+        const settleBudget = Math.min(3000, options.timeoutMs);
+        const settleDeadline = Date.now() + settleBudget;
+        while (Date.now() < settleDeadline) {
+          const pollRes = await cdp.send('Runtime.evaluate', {
+            returnByValue: true,
+            expression: `(() => {
+              if (document.readyState !== 'complete') return { done: false };
+              const sels = ${JSON.stringify(options.assertSelectors)};
+              const texts = ${JSON.stringify(options.assertTexts)};
+              for (const sel of sels) {
+                try {
+                  if (!document.querySelector(sel)) return { done: false };
+                } catch {
+                  return { done: true };
+                }
+              }
+              const bodyText = document.body ? document.body.innerText : '';
+              for (const txt of texts) {
+                if (!bodyText.includes(txt)) return { done: false };
+              }
+              return { done: true };
+            })()`,
+          });
+          if (pollRes?.exceptionDetails || pollRes?.result?.value?.done) {
+            break;
+          }
+          await sleep(50);
+        }
         const postClickRes = await cdp.send('Runtime.evaluate', {
           awaitPromise: true,
           returnByValue: true,
@@ -1082,6 +1115,37 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         }
       }
     }
+
+    // Trigger off-screen lazy images and wait briefly before final DOM evaluation.
+    await cdp.send('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const imgs = Array.from(document.images || []);
+        let scrolled = false;
+        for (const img of imgs) {
+          if (img.getAttribute('src') && img.loading === 'lazy' && !img.complete) {
+            img.loading = 'eager';
+            img.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+            scrolled = true;
+          }
+        }
+        if (scrolled) {
+          window.scrollTo(0, 0);
+        }
+        const pendingImgs = imgs.filter((img) => img.getAttribute('src') && !img.complete);
+        if (pendingImgs.length > 0) {
+          await Promise.race([
+            Promise.all(pendingImgs.map((img) => new Promise((r) => {
+              img.addEventListener('load', r, { once: true });
+              img.addEventListener('error', r, { once: true });
+            }))),
+            new Promise((r) => setTimeout(r, 1500))
+          ]);
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`,
+    });
 
     // Evaluate DOM checks & post-click (or direct) assertions.
     const evalRes = await cdp.send('Runtime.evaluate', {
@@ -1096,7 +1160,7 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
           const rawSrc = img.getAttribute('src');
           const resolvedSrc = img.currentSrc || img.src || '';
           if (isIgnored(resolvedSrc) || isIgnored(rawSrc || '')) continue;
-          if (!rawSrc || !img.complete || img.naturalWidth === 0) {
+          if (!rawSrc || (img.complete && img.naturalWidth === 0) || (!img.complete && img.loading !== 'lazy')) {
             brokenImages.push({ src: rawSrc || '', resolvedSrc, alt: img.getAttribute('alt') || '' });
           }
         }
@@ -1210,6 +1274,7 @@ export async function runBrowserQa(rawOptions) {
     assertTexts: Array.isArray(rawOptions?.assertTexts) ? rawOptions.assertTexts : [],
     ignoreUrlPatterns: Array.isArray(rawOptions?.ignoreUrlPatterns) ? rawOptions.ignoreUrlPatterns : [],
     timeoutMs: rawOptions?.timeoutMs || DEFAULT_TIMEOUT_MS,
+    noSandbox: Boolean(rawOptions?.noSandbox || process.env.OPENCODE_BROWSER_NO_SANDBOX === 'true'),
   };
 
   if (Boolean(opts.url) === Boolean(opts.dir)) {
@@ -1235,12 +1300,12 @@ export async function runBrowserQa(rawOptions) {
 
     let launched;
     try {
-      launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless=new', opts.timeoutMs);
+      launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless=new', opts.timeoutMs, opts.noSandbox);
     } catch (firstErr) {
       await removeDirWithRetry(tempUserDataDir);
       tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-'));
       try {
-        launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless', opts.timeoutMs);
+        launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless', opts.timeoutMs, opts.noSandbox);
       } catch (secondErr) {
         throw new Error(`${firstErr.message}; fallback --headless failed: ${secondErr.message}`);
       }

@@ -1544,6 +1544,8 @@ assert.equal(isRetryableFallbackError({ statusCode: 401, message: "Unauthorized"
 assert.equal(isRetryableFallbackError("HTTP 401 Unauthorized", [429], ["custom-limit"]), false);
 assert.equal(isRetryableFallbackError({ status: 401, message: "provider.rate-limit" }, [429], ["custom-limit"]), false);
 assert.equal(isRetryableFallbackError({ statusCode: 503, message: "Service Unavailable" }, [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError({ error: { code: 503, message: "overloaded" } }, [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError({ error: { code: 429 } }, [429], ["custom-limit"]), true);
 assert.equal(isRetryableFallbackError("503 Service Unavailable", [429], ["custom-limit"]), false);
 assert.equal(isRetryableFallbackError({ statusCode: 429, message: "Too Many Requests" }, [429], ["custom-limit"]), true);
 assert.equal(isRetryableFallbackError("HTTP 429 Too Many Requests", [429], ["custom-limit"]), true);
@@ -1994,7 +1996,7 @@ try {
   fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", "secrets.json"), '{"token":"secret"}', "utf8");
   fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", ".env"), "API_KEY=secret\n", "utf8");
   fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", "opencode-fallback.jsonc"), '{"enabled":true}', "utf8");
-  for (const blockedOcFile of [".opencode/secrets.json", ".opencode/.env", ".opencode/work/seera/.env", ".opencode/service.json"]) {
+  for (const blockedOcFile of [".opencode/secrets.json", ".opencode/.env", ".opencode/work/seera/.env", ".opencode/work/seera/credentials.json", ".opencode/work/seera/id_rsa", ".opencode/service.json"]) {
     const absOc = path.join("$p0bRootEsc", blockedOcFile);
     await assert.rejects(
       () => toolsMap.get("read").execute({ path: absOc }, { sessionID: "sess-seera" }),
@@ -2006,6 +2008,12 @@ try {
     );
     assert.throws(
       () => evaluateShellWorkspaceAccess({ command: "cat " + blockedOcFile, launchDir: "$p0bRootEsc", activeRoot: "$p0bSeeraEsc" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+  for (const blockedSensPat of ["**/secrets.json", ".open*/secrets.json", "**/id_rsa", "**/credentials.json"]) {
+    assert.throws(
+      () => evaluateWorkspaceAccess({ toolName: "grep", input: { pattern: blockedSensPat }, launchDir: "$p0bRootEsc", activeRoot: "$p0bSeeraEsc" }),
       (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
     );
   }
@@ -2914,6 +2922,8 @@ const disposeP1 = await factoryRouterPlugin.setup({
   },
 });
 
+const savedEffortEnv = process.env.OPENCODE_EXECUTOR_EFFORT;
+delete process.env.OPENCODE_EXECUTOR_EFFORT;
 try {
   // Standard prompt on pinned #medium stays at #medium without unnecessary switch
   await hooks.prompt({ sessionID: "p1-std-sess", prompt: { text: "Build responsive pricing card component" } });
@@ -2953,6 +2963,11 @@ try {
   );
   assert.ok(adaptEntry, "Expected adaptive_effort log entry for statically pinned executor switch");
 } finally {
+  if (savedEffortEnv === undefined) {
+    delete process.env.OPENCODE_EXECUTOR_EFFORT;
+  } else {
+    process.env.OPENCODE_EXECUTOR_EFFORT = savedEffortEnv;
+  }
   if (typeof disposeP1 === "function") {
     await disposeP1();
   }
@@ -3022,6 +3037,8 @@ assert.deepEqual(parsedUrl.viewports.map((v) => v.label), ["1280x720"]);
 assert.deepEqual(parsedUrl.assertSelectors, ["#app"]);
 assert.deepEqual(parsedUrl.ignoreUrlPatterns, ["analytics\\.js"]);
 assert.equal(parsedUrl.timeoutMs, 8000);
+assert.equal(parsedUrl.noSandbox, false);
+assert.equal(parseCliArgs(["--dir", "./dist", "--no-sandbox"]).noSandbox, true);
 
 assert.throws(() => parseCliArgs(["--url", "http://127.0.0.1:3000", "--dir", "./dist"]));
 assert.throws(() => parseCliArgs([]));
@@ -3033,6 +3050,7 @@ const workRoot = "$bqaWorkEsc";
 const staticRoot = path.join(workRoot, "static-root");
 fs.mkdirSync(staticRoot, { recursive: true });
 fs.writeFileSync(path.join(staticRoot, "index.html"), "<!doctype html><html><body>STATIC_INDEX_OK</body></html>", "utf8");
+fs.writeFileSync(path.join(staticRoot, "app.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
 fs.writeFileSync(path.join(workRoot, "secret.txt"), "TOP_SECRET_MUST_NOT_LEAK", "utf8");
 
 function rawHttpGet(port, reqPath) {
@@ -3040,7 +3058,7 @@ function rawHttpGet(port, reqPath) {
     const req = http.request({ host: "127.0.0.1", port, path: reqPath, method: "GET" }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
     });
     req.on("error", reject);
     req.end();
@@ -3052,6 +3070,10 @@ try {
   const okResp = await rawHttpGet(srv.port, "/");
   assert.equal(okResp.status, 200);
   assert.match(okResp.body, /STATIC_INDEX_OK/);
+
+  const wasmResp = await rawHttpGet(srv.port, "/app.wasm");
+  assert.equal(wasmResp.status, 200);
+  assert.equal(wasmResp.headers["content-type"], "application/wasm");
 
   const notFoundResp = await rawHttpGet(srv.port, "/missing-page.html");
   assert.equal(notFoundResp.status, 404);
@@ -3178,7 +3200,44 @@ if (!browserBin) {
   assert.ok(invalidCheck.errors.some((m) => /Horizontal overflow/i.test(m)));
   assert.ok(invalidCheck.errors.some((m) => /Missing text: NON_EXISTENT_TEXT/.test(m)));
 
-  // 3.6 Zero leftover temp browser-qa-* user-data dirs remain after exit
+  // 3.6 Async click (>250ms), AbortController canceled fetch, and off-screen lazy image must all pass
+  const asyncDir = path.join(workRoot, "fix-async-lazy-abort");
+  fs.mkdirSync(asyncDir, { recursive: true });
+  const tinySvg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#16a34a"/></svg>';
+  fs.writeFileSync(path.join(asyncDir, "ok.svg"), tinySvg, "utf8");
+  fs.writeFileSync(
+    path.join(asyncDir, "index.html"),
+    [
+      '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body>',
+      '<button id="async-btn" type="button">Load</button><div id="async-out">WAIT</div>',
+      '<div style="height:4000px;">SPACER</div>',
+      '<img loading="lazy" src="/ok.svg" alt="lazy-ok" width="8" height="8">',
+      '<script>',
+      '  document.getElementById("async-btn").addEventListener("click", () => {',
+      '    const ac = new AbortController();',
+      '    fetch("/ok.svg", { signal: ac.signal }).catch(() => {});',
+      '    ac.abort();',
+      '    setTimeout(() => { document.getElementById("async-out").textContent = "ASYNC_DONE"; }, 260);',
+      '  });',
+      '</script>',
+      '</body></html>',
+    ].join(""),
+    "utf8"
+  );
+  const asyncRes = runCli([
+    "--dir", asyncDir,
+    "--viewports", "1280x720",
+    "--click", "#async-btn",
+    "--assert-text", "ASYNC_DONE",
+    "--json"
+  ]);
+  assert.equal(asyncRes.status, 0, "Async click + AbortController + lazy img must exit 0. stdout=" + asyncRes.stdout);
+  const asyncJson = JSON.parse(asyncRes.stdout);
+  assert.equal(asyncJson.ok, true);
+  assert.equal(asyncJson.checks[0].networkFailures.length, 0);
+  assert.equal(asyncJson.checks[0].brokenImages.length, 0);
+
+  // 3.7 Zero leftover temp browser-qa-* user-data dirs remain after exit
   const leftoverTmp = fs.readdirSync(isolatedTmp).filter((name) => name.includes("browser-qa-"));
   assert.equal(leftoverTmp.length, 0, "Expected zero leftover browser-qa-* temp dirs, found: " + leftoverTmp.join(", "));
   console.log("BROWSER_QA_E2E_OK:" + browserBin);
