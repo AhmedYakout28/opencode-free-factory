@@ -76,9 +76,9 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
 | Rank | Model ID | Provider | Provenance Class | Role Weight *(Heuristic)* | Notes |
 |---:|---|---|---|---:|---|
 | **Primary** | `opencode/flint-40b-free#medium` *(adaptive `#high` on fix/security/complex)* | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
-| 2 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **93** | Sustained **421** messages at `$0.00` during multi-phase stress build (`6207ms`) |
-| 3 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **93** | OpenRouter Flint mirror (`cost=0`) |
-| 4 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **92** | Strong coding + tool execution; sustained **338** messages at `$0.00` (`2613ms`) |
+| 2 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **93** | Strong coding + tool execution; **9.7s** avg / **0** errors across 100 Stress Test #3 turns (`$0.00`) |
+| 3 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **91** | Demoted below TokenHarbor after `55.9s` avg / `623.9s` max latency spikes across 345 turns in Stress Test #3 |
+| 4 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **91** | OpenRouter Flint mirror (`cost=0`) |
 | 5 | `kilo/nvidia/nemotron-3.5-super-vl:free` | `kilo` | `Published + Heuristic` | **90** | Structured concise output (`1641ms` `cost=0`) |
 | 6 | `nvidia/mistralai/mistral-large-4-1t-a52b` | `nvidia` | `Published + Heuristic` | **90** | Complex multi-file refactors |
 | 7 | `inferx/Qwen3-Coder-Next-FP8` | `inferx` | `Published + Heuristic` | **89** | Verified `read`+`edit` (`5465ms`); hit `tenant quota exceeded` 14x under sustained load -> ranked below Kilo/TokenHarbor |
