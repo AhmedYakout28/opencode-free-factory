@@ -33,6 +33,8 @@ import {
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
   evaluateShellWorkspaceAccess,
+  patternHasParentEscape,
+  expandPatternBraces,
 } from "../lib/workspace-guard.js";
 import {
   ExecutorConcurrencyError,
@@ -75,6 +77,8 @@ export {
   resolveActiveProjectRoot,
   evaluateWorkspaceAccess,
   evaluateShellWorkspaceAccess,
+  patternHasParentEscape,
+  expandPatternBraces,
   ExecutorConcurrencyError,
   isWriteCapableAgent,
   isTempQaArtifactPath,
@@ -538,9 +542,12 @@ export default {
           location: projectDir ? { directory: projectDir } : undefined,
         });
         const list = res && Array.isArray(res.data) ? res.data : Array.isArray(res) ? res : null;
-        if (!list) return;
+        if (!Array.isArray(list)) return;
+
+        const nextModels = new Map();
         for (const model of list) {
           if (!model || !model.enabled) continue;
+          if (!model.providerID || !model.modelID) continue;
           const baseId = `${model.providerID}/${model.modelID}`;
           if (baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
           const variants = new Set(
@@ -548,10 +555,15 @@ export default {
               ? model.variants.map((v) => (v && v.id ? String(v.id) : "")).filter(Boolean)
               : []
           );
+          nextModels.set(baseId, variants);
+        }
+
+        availableModels.clear();
+        for (const [baseId, variants] of nextModels.entries()) {
           availableModels.set(baseId, variants);
         }
       } catch {
-        // Ignore transient inventory failures cleanly
+        // Ignore transient inventory failures cleanly and preserve previous availableModels
       }
     };
 
@@ -1305,6 +1317,12 @@ export default {
         "write_file",
         "edit_file",
         "list_dir",
+        "list",
+        "ls",
+        "patch",
+        "apply_patch",
+        "multiedit",
+        "multi_edit",
       ]);
       const guardedShellTools = new Set(["shell", "bash", "execute", "run_command"]);
       registrations.push(
@@ -1343,8 +1361,18 @@ export default {
                     }
                     throw err;
                   }
+                  let existedBefore = false;
+                  if (access && access.targetPath) {
+                    existedBefore = fs.existsSync(access.targetPath);
+                    if (!existedBefore) {
+                      try {
+                        fs.lstatSync(access.targetPath);
+                        existedBefore = true;
+                      } catch {}
+                    }
+                  }
                   const res = await nativeExecute(input, context);
-                  if ((toolName === "write" || toolName === "write_file") && access && access.targetPath) {
+                  if ((toolName === "write" || toolName === "write_file") && !existedBefore && access && access.targetPath) {
                     executorGuard.trackCreatedArtifact(sessId, access.targetPath, activeRoot, workDir);
                   }
                   return res;
