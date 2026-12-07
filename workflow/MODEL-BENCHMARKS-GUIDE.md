@@ -75,7 +75,7 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
 
 | Rank | Model ID | Provider | Provenance Class | Role Weight *(Heuristic)* | Notes |
 |---:|---|---|---|---:|---|
-| **Primary** | `opencode/flint-40b-free#high` | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
+| **Primary** | `opencode/flint-40b-free#medium` *(adaptive `#high` on fix/security/complex)* | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
 | 2 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **93** | Sustained **421** messages at `$0.00` during multi-phase stress build (`6207ms`) |
 | 3 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **93** | OpenRouter Flint mirror (`cost=0`) |
 | 4 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **92** | Strong coding + tool execution; sustained **338** messages at `$0.00` (`2613ms`) |

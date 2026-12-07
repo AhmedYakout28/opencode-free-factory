@@ -3398,8 +3398,397 @@ console.log("BROWSER_QA_HARNESS_TESTS_OK");
         Assert-True ($bqaOut -match 'BROWSER_QA_E2E_OK') 'Real headless Chromium/Chrome/Edge browser-qa.mjs E2E checks (RTL, click, console error, broken img, overflow, temp cleanup) passed'
     }
 
+    # 30. v2.3.2 Subagent Fallback Recovery, Deduplication, Null-Sink/Regex Shell Guard & Consistency Suite
+    $preset90Cfg = Join-Path $tempRoot 'v232-preset-check'
+    New-Item -ItemType Directory -Path (Join-Path $preset90Cfg 'agents') -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode.json') -Destination (Join-Path $preset90Cfg 'opencode.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $preset90Cfg 'agents') -Force
+    $generated90Path = New-PresetFallbackConfig -ConfigRoot $preset90Cfg -Allowlist (Get-Allowlist -ConfigRoot $SourceRoot) -PresetName 'strict-free-no-copilot'
+    $generated90Cfg = Read-JsoncFile -Path $generated90Path
+    Assert-True ([int]$generated90Cfg.timeout_seconds -eq 90) "New-PresetFallbackConfig generates timeout_seconds=90 (got: $($generated90Cfg.timeout_seconds))"
+    $liveRepoFb = Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')
+    Assert-True ([int]$liveRepoFb.timeout_seconds -eq 90) "Repo opencode-fallback.jsonc sets timeout_seconds=90 (got: $($liveRepoFb.timeout_seconds))"
+
+    $bareTildeHits = @()
+    foreach ($relCheck in @('agents\maestro.md', 'agents\executor.md', 'agents\auditor.md', 'commands\build.md', 'workflow\README.md')) {
+        $rawMd = [System.IO.File]::ReadAllText((Join-Path $SourceRoot $relCheck), [System.Text.Encoding]::UTF8)
+        if ($rawMd -match 'node\s+~/\.config/opencode/workflow/browser-qa\.mjs') {
+            $bareTildeHits += $relCheck
+        }
+    }
+    Assert-True ($bareTildeHits.Count -eq 0) ("Zero bare node ~/.config/.../browser-qa.mjs references across agent/command/workflow docs (hits: $($bareTildeHits -join ', '))")
+
+    $v232CfgRoot = Join-Path $tempRoot 'v232-cfg'
+    $v232LibDir = Join-Path $v232CfgRoot 'lib'
+    $v232PluginsDir = Join-Path $v232CfgRoot 'plugins'
+    $v232WorkflowDir = Join-Path $v232CfgRoot 'workflow'
+    $v232ParentDir = Join-Path $tempRoot 'v232-parent'
+    $v232ProjDir = Join-Path $v232ParentDir 'noor-dental'
+    $v232SiblingDir = Join-Path $v232ParentDir 'other-site'
+    New-Item -ItemType Directory -Path $v232LibDir, $v232PluginsDir, $v232WorkflowDir, (Join-Path $v232ProjDir '.git'), (Join-Path $v232ProjDir '.opencode\work'), (Join-Path $v232SiblingDir '.git') -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v232CfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v232LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v232PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v232WorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $v232CfgRoot 'opencode-fallback.jsonc') -Force
+
+    $v232PluginUri = ([System.Uri]::new((Join-Path $v232PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $v232LibUri = ([System.Uri]::new((Join-Path $v232LibDir 'cooldown-fallback.js'))).AbsoluteUri
+    $v232GuardUri = ([System.Uri]::new((Join-Path $v232LibDir 'workspace-guard.js'))).AbsoluteUri
+    $v232CfgEsc = $v232CfgRoot.Replace('\', '\\')
+    $v232ProjEsc = $v232ProjDir.Replace('\', '\\')
+    $v232ParentEsc = $v232ParentDir.Replace('\', '\\')
+    $testV232Mjs = Join-Path $tempRoot 'test-v232.mjs'
+
+    $v232MjsBody = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import factoryRouterPlugin, {
+  DEFAULT_TIMEOUT_SECONDS,
+  ExecutorConcurrencyError,
+  readFallbackConfig,
+} from "__V232_PLUGIN_URI__";
+import { evaluateShellWorkspaceAccess, WorkspaceContainmentError } from "__V232_GUARD_URI__";
+
+const cfgRoot = "__V232_CFG_ESC__";
+const projRoot = "__V232_PROJ_ESC__";
+const parentRoot = "__V232_PARENT_ESC__";
+
+// 1. Default timeout constant & readFallbackConfig default parity
+assert.equal(DEFAULT_TIMEOUT_SECONDS, 90);
+assert.equal(readFallbackConfig(null, null).timeout_seconds, 90);
+
+// 2. Shell containment: /dev/null, NUL, and JS regex literals vs real traversal escapes
+for (const safeCmd of [
+  'grep -rn "foo" src/ 2>/dev/null',
+  "echo ok > /dev/null",
+  "dir > NUL 2>&1",
+  "node -e 'function lum(hex){return hex.match(/../g);}'",
+  "node -e 'const s = raw.replace(/\\.\\.\\//g, \"\");'",
+]) {
+  const res = evaluateShellWorkspaceAccess({
+    command: safeCmd,
+    launchDir: projRoot,
+    activeRoot: projRoot,
+    configRoot: cfgRoot,
+  });
+  assert.equal(res.allowed, true, "Expected shell command to be allowed: " + safeCmd);
+}
+
+for (const blockedCmd of [
+  "cat /../g",
+  "cat ../other-site/package.json",
+  "node -e 'fs.readFileSync(\"/../g\")'",
+  "echo bad > " + path.join(parentRoot, "outside_root_file.txt"),
+]) {
+  assert.throws(
+    () =>
+      evaluateShellWorkspaceAccess({
+        command: blockedCmd,
+        launchDir: projRoot,
+        activeRoot: projRoot,
+        configRoot: cfgRoot,
+      }),
+    (err) => err instanceof WorkspaceContainmentError,
+    "Expected shell command to remain blocked: " + blockedCmd
+  );
+}
+
+// Helper to create an isolated mock runtime for plugin setup + event pumping
+function makeRuntime({ toolsMap = new Map(), onPrompt = null, onSwitch = null, contextMap = new Map() } = {}) {
+  const hooks = {};
+  const queue = [];
+  let listener = null;
+  const pushEvent = (evt) => {
+    if (listener) {
+      const fn = listener;
+      listener = null;
+      fn({ done: false, value: evt });
+    } else {
+      queue.push(evt);
+    }
+  };
+  const editor = {
+    list: () => Array.from(toolsMap.values()),
+    update: (id, fn) => fn(toolsMap.get(id)),
+  };
+  const ctx = {
+    location: { directory: projRoot },
+    tool: {
+      transform: async (fn) => {
+        fn(editor);
+        return { dispose: async () => {} };
+      },
+    },
+    session: {
+      hook: async (n, fn) => {
+        hooks[n] = fn;
+        return { dispose: async () => {} };
+      },
+      get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free", variant: "medium" }, agent: "executor" }),
+      wait: async () => {},
+      switchModel: async (arg) => {
+        if (onSwitch) onSwitch(arg);
+      },
+      prompt: async (arg) => {
+        if (onPrompt) await onPrompt(arg);
+      },
+      context: async ({ sessionID }) => contextMap.get(sessionID) || [],
+      interrupt: async () => ({ interrupted: true }),
+    },
+    event: {
+      subscribe: ({ signal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+            if (queue.length > 0) return Promise.resolve({ done: false, value: queue.shift() });
+            return new Promise((resolve) => {
+              listener = resolve;
+              if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+            });
+          },
+        }),
+      }),
+    },
+  };
+  return { ctx, hooks, pushEvent };
+}
+
+// Write focused project fallback config
+const projFbPath = path.join(projRoot, ".opencode", "opencode-fallback.jsonc");
+fs.writeFileSync(
+  projFbPath,
+  JSON.stringify({
+    enabled: true,
+    cooldown_seconds: 180,
+    timeout_seconds: 90,
+    retry_on_errors: [429, 503],
+    retryable_error_patterns: ["free usage limit", "quota"],
+    fallback_models: ["kilo/recursive/flint-v1.1:free", "openrouter/recursive/flint-v1.1:free"],
+  }),
+  "utf8"
+);
+
+const logPath = path.join(cfgRoot, "factory-auto-router.log");
+const cdPath = path.join(cfgRoot, "factory-auto-cooldown.state.json");
+const readNewLogs = (fromLine) => {
+  if (!fs.existsSync(logPath)) return [];
+  return fs
+    .readFileSync(logPath, "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .slice(fromLine)
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+};
+
+// 3. Reload singleton guard + duplicate cooldown & dispatch dedupe + stale trailing event
+if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+if (fs.existsSync(logPath)) fs.unlinkSync(logPath);
+const rt1 = makeRuntime();
+await factoryRouterPlugin.setup(rt1.ctx); // Intentionally NOT manually disposed -> reload setup below must dispose rt1!
+const rt2Switches = [];
+const rt2Prompts = [];
+const rt2 = makeRuntime({
+  onSwitch: (arg) => rt2Switches.push(arg),
+  onPrompt: async (arg) => {
+    rt2Prompts.push(arg);
+    // Simulate trailing delayed execution.failed for old model arriving right after prompt switch
+    rt2.pushEvent({
+      type: "session.execution.failed",
+      data: {
+        sessionID: "ses-dedupe-1",
+        model: { providerID: "opencode", id: "flint-40b-free" },
+        error: { message: "Free usage limit reached", retryAfterMs: 3600000 },
+      },
+    });
+  },
+});
+const disposeRt2 = await factoryRouterPlugin.setup(rt2.ctx);
+try {
+  await rt2.hooks.context({ sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  const quotaErr = { type: "provider.free-limit", message: "Free usage limit reached", retryAfterMs: 3600000 };
+  const retryEvt = { sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: quotaErr };
+  // Fire old rt1 + active rt2 hooks; only rt2 must emit logs/switches!
+  rt1.hooks.retry(retryEvt);
+  rt2.hooks.retry(retryEvt);
+  rt2.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-dedupe-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: quotaErr } });
+  await new Promise((r) => setTimeout(r, 120));
+
+  const logs3 = readNewLogs(0);
+  const cdLogs = logs3.filter((e) => e.event === "cooldown_recorded" && e.sessionID === "ses-dedupe-1");
+  const fbLogs = logs3.filter((e) => e.event === "fallback_dispatched" && e.sessionID === "ses-dedupe-1");
+  assert.equal(cdLogs.length, 1, "Expected exactly 1 deduplicated cooldown_recorded log, got " + cdLogs.length);
+  assert.equal(fbLogs.length, 1, "Expected exactly 1 deduplicated fallback_dispatched log, got " + fbLogs.length);
+  assert.equal(rt2Switches.length, 1);
+  assert.equal(rt2Prompts.length, 1);
+} finally {
+  await disposeRt2();
+}
+
+// 4. Synchronous subagent.execute recovery across st.active (both throwing AND non-throwing failed return) + follow-up reuse
+if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+const baseLogCount = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").trim().split(/\r?\n/).filter(Boolean).length : 0;
+let subMode = "throw_with_delayed_event";
+let seqChild = 0;
+const ctxMsgs = new Map();
+let syncHooks;
+let syncPush;
+const syncTools = new Map([
+  [
+    "subagent",
+    {
+      id: "subagent",
+      name: "subagent",
+      execute: async (input, ctxArg) => {
+        if (subMode === "follow_up_ok") {
+          return { output: { sessionID: input.sessionID, status: "running" }, metadata: { sessionID: input.sessionID, status: "running" } };
+        }
+        seqChild++;
+        const cid = input.sessionID || "child-sync-" + seqChild;
+        if (ctxArg && ctxArg.progress) await ctxArg.progress({ sessionID: cid });
+        if (subMode === "bg_start") {
+          await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+          return { output: { sessionID: cid, status: "running" }, metadata: { sessionID: cid, status: "running" } };
+        }
+        await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+        setTimeout(() => {
+          syncPush({
+            type: "session.execution.failed",
+            data: { sessionID: cid, model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached", retryAfterMs: 3600000 } },
+          });
+        }, 35);
+        if (subMode === "non_throwing_fail") {
+          return {
+            output: { sessionID: cid, status: "failed", error: "Free usage limit reached" },
+            metadata: { sessionID: cid, status: "failed" },
+          };
+        }
+        throw new Error("Free usage limit reached. Switch models.");
+      },
+    },
+  ],
+]);
+
+const rtSync = makeRuntime({
+  toolsMap: syncTools,
+  contextMap: ctxMsgs,
+  onPrompt: async (arg) => {
+    // When fallback prompt arrives on child, simulate context hook setting st.active = true (awaitingExecution -> false) and running 120ms!
+    await syncHooks.context({ sessionID: arg.sessionID, agent: "executor", model: { providerID: "kilo", id: "recursive/flint-v1.1:free" } });
+    setTimeout(async () => {
+      // During active recovery, another executor launch MUST still be blocked by single-executor lock!
+      await assert.rejects(
+        () => syncTools.get("subagent").execute({ agent: "executor", description: "dup during recovery" }, { sessionID: "parent-maestro" }),
+        (err) => err instanceof ExecutorConcurrencyError && err.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+      );
+      ctxMsgs.set(arg.sessionID, [
+        { type: "assistant", content: [{ type: "text", text: "RECOVERED_SYNC_OUTPUT_" + arg.sessionID }] },
+      ]);
+      syncPush({ type: "session.idle", data: { sessionID: arg.sessionID } });
+    }, 120);
+  },
+});
+syncHooks = rtSync.hooks;
+syncPush = rtSync.pushEvent;
+
+const disposeSync = await factoryRouterPlugin.setup(rtSync.ctx);
+try {
+  // 4a. Throwing nativeExecute with 35ms delayed session.execution.failed + 120ms active fallback
+  subMode = "throw_with_delayed_event";
+  const rThrow = await syncTools.get("subagent").execute({ agent: "executor", description: "sync throw recovery" }, { sessionID: "parent-maestro" });
+  assert.equal(rThrow.output.status, "completed");
+  assert.match(rThrow.output.output, /RECOVERED_SYNC_OUTPUT_child-sync-1/);
+
+  // 4b. Non-throwing failed result recovery + verify lease is released afterwards so next test starts cleanly
+  if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+  subMode = "non_throwing_fail";
+  const rNonThrow = await syncTools.get("subagent").execute({ agent: "executor", description: "sync nonthrow recovery" }, { sessionID: "parent-maestro" });
+  assert.equal(rNonThrow.output.status, "completed");
+  assert.match(rNonThrow.output.output, /RECOVERED_SYNC_OUTPUT_child-sync-2/);
+
+  // 5. Background <background-result state="error"> interception in maestro prompt hook
+  if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+  subMode = "bg_start";
+  const bgStart = await syncTools.get("subagent").execute({ agent: "executor", background: true, description: "bg task" }, { sessionID: "parent-maestro" });
+  const bgCid = bgStart.output.sessionID;
+  // Different executor STILL blocked while bgCid runs
+  await assert.rejects(
+    () => syncTools.get("subagent").execute({ agent: "executor", description: "other exec" }, { sessionID: "parent-maestro" }),
+    (err) => err instanceof ExecutorConcurrencyError && err.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+  );
+  // Follow-up targeting SAME bgCid IS allowed!
+  subMode = "follow_up_ok";
+  const followRes = await syncTools.get("subagent").execute({ agent: "executor", sessionID: bgCid, description: "follow up" }, { sessionID: "parent-maestro" });
+  assert.equal(followRes.output.status, "running");
+
+  // Trigger delayed failure on bgCid while maestro prompt receives raw <background-result state="error">
+  setTimeout(() => {
+    syncPush({
+      type: "session.execution.failed",
+      data: { sessionID: bgCid, model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached" } },
+    });
+  }, 40);
+  const bgNoticePrompt = {
+    sessionID: "parent-maestro",
+    metadata: { source: "subagent", childID: bgCid, agent: "executor", state: "error", description: "bg task" },
+    prompt: {
+      text: '<background-result kind="subagent" sessionID="' + bgCid + '" state="error" description="bg task">\nFree usage limit reached.\n</background-result>',
+    },
+  };
+  await syncHooks.prompt(bgNoticePrompt);
+  assert.match(bgNoticePrompt.prompt.text, /state="running" recovered="true"/);
+  assert.match(bgNoticePrompt.prompt.text, /\[factory-auto-router\]/);
+  assert.equal(bgNoticePrompt.metadata.state, "running");
+  assert.equal(bgNoticePrompt.metadata.recoveredByFactoryRouter, true);
+
+  // When all candidates are exhausted (recoveryFailed = true), error MUST NOT be masked!
+  const exhCid = "child-exhausted-1";
+  fs.writeFileSync(
+    projFbPath,
+    JSON.stringify({ enabled: true, retry_on_errors: [429], retryable_error_patterns: ["free usage limit"], fallback_models: [] }),
+    "utf8"
+  );
+  syncHooks.retry({ sessionID: exhCid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached" } });
+  const unmaskedPrompt = {
+    sessionID: "parent-maestro",
+    metadata: { source: "subagent", childID: exhCid, agent: "executor", state: "error" },
+    prompt: { text: '<background-result kind="subagent" sessionID="' + exhCid + '" state="error">\nFree usage limit reached.\n</background-result>' },
+  };
+  await syncHooks.prompt(unmaskedPrompt);
+  assert.match(unmaskedPrompt.prompt.text, /state="error"/);
+  assert.equal(unmaskedPrompt.metadata.state, "error");
+
+  // Wait for bgCid mock completion so lease cleans up cleanly before dispose
+  await new Promise((r) => setTimeout(r, 180));
+  const logsAfter = readNewLogs(baseLogCount);
+  assert.ok(logsAfter.some((e) => e.event === "subagent_error_intercepted" && e.childSessionID === bgCid));
+} finally {
+  await disposeSync();
+}
+
+console.log("V232_SUITE30_TESTS_OK");
+'@
+    $v232MjsBody = $v232MjsBody.
+        Replace('__V232_PLUGIN_URI__', $v232PluginUri).
+        Replace('__V232_GUARD_URI__', $v232GuardUri).
+        Replace('__V232_CFG_ESC__', $v232CfgEsc).
+        Replace('__V232_PROJ_ESC__', $v232ProjEsc).
+        Replace('__V232_PARENT_ESC__', $v232ParentEsc)
+    Write-Utf8NoBom -Path $testV232Mjs -Content $v232MjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v232Out = (& $nodeCmd.Source $testV232Mjs 2>&1 | Out-String)
+        $v232Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v232Exit -eq 0) -and ($v232Out -match 'V232_SUITE30_TESTS_OK')) ("v2.3.2 subagent fallback recovery, deduplication, null-sink/regex shell guard, and timeout parity tests passed ($($v232Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 29 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, and P1 browser-qa assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 30 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, and v2.3.2 subagent-recovery assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

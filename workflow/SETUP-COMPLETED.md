@@ -1,5 +1,7 @@
 # OpenCode Free Factory Setup Complete
 
+> **Historical Snapshot (`v2.1`, `2026-12-05`)**: This log records an initial host onboarding run. For current `v2.3+` defaults (`strict-free-no-copilot`, `opencode/flint-40b-free#medium` with adaptive `#high`, and `factory-auto-router`), see [Workflow Operations Guide](./README.md).
+
 **Status**: ✅ All providers connected and configured
 **Date**: 2026-12-05
 **Preset**: free-plus-dev-tiers
@@ -22,9 +24,9 @@ Successfully completed OpenCode Free Factory v2.1 setup:
    ```powershell
    $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
    ```
-2. Test individual agent capabilities with:
+2. Test individual agent capabilities and fallback chains with:
    ```powershell
-   .\workflow\smoke-test.ps1 -SingleAgent maestro
+   .\workflow\smoke-test.ps1
    ```
 3. Start production workflow:
    ```powershell

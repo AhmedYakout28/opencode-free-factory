@@ -801,7 +801,7 @@ function New-PresetFallbackConfig {
         enabled                = $true
         active_preset          = $PresetName
         cooldown_seconds       = 180
-        timeout_seconds        = 45
+        timeout_seconds        = 90
         max_fallback_attempts  = [Math]::Max(10, $maxLen)
         notify_on_fallback     = $true
         retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)
