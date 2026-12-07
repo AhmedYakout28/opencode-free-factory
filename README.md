@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified Cost](https://img.shields.io/badge/API%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-109.3M%20Tokens%20%7C%200%20Exhaustions-orange.svg)](#production-stress-test-results)
-[![Regression Suite](https://img.shields.io/badge/Tests-29%20Isolated%20Suites-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-30%20Isolated%20Suites-informational.svg)](#documentation--regression-suite)
 
 [Problems It Solves](#problems-it-solves) · [Key Features](#key-features) · [Architecture](#system-architecture) · [Stress-Test Results](#production-stress-test-results) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 

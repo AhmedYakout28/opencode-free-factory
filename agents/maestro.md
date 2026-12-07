@@ -69,12 +69,12 @@ Read the user request and inspect only the relevant entry files using `read` / `
 Then classify immediately:
 
 1. **FAST-TRACK** (1-2 files, clear bug/config fix, low risk, no architectural ambiguity):
-   - Write `.opencode/work/<slug>/01-plan.md` (`<= 150` lines) + `STATE.md`. Every phase MUST declare an explicit **`Acceptance Checks`** block of real executable commands (including `node ~/.config/opencode/workflow/browser-qa.mjs` for web UI phases); avoid fake or overly literal checks.
+   - Write `.opencode/work/<slug>/01-plan.md` (`<= 150` lines) + `STATE.md`. Every phase MUST declare an explicit **`Acceptance Checks`** block of real executable commands (including `node "$HOME/.config/opencode/workflow/browser-qa.mjs"` for web UI phases); avoid fake or overly literal checks.
    - Skip `02-plan-audit.md`.
    - Run **Execute** (`executor` -> `phase-1-report.md`) then **Phase Audit** (`auditor` -> `phase-1-audit.md`).
 2. **FULL-2-GATE** (3+ files, new feature, architecture/security/cost/deployment changes):
    - **Gate 1 — Research, Capped Plan & 1-Pass Plan Audit**:
-     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node ~/.config/opencode/workflow/browser-qa.mjs --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks). Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
+     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks). Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
      - Launch `auditor` **once** (`Mode: PLAN_AUDIT`) with `01-plan.md` path and repo root -> writes `02-plan-audit.md`.
      - If `auditor` says `APPROVE` with notes or `REVISE` with clear fixes, update `01-plan.md` directly and proceed (never loop back to `auditor` on the plan; ask the user ONE concise question only if an architectural trade-off requires a human choice).
    - **Gate 2 — Execute + 1-Pass Audit per Phase**:
@@ -84,7 +84,7 @@ Then classify immediately:
 
 # Context & Quota Rules
 
-- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` subagents for the same phase.
+- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` or `auditor` subagents for the same phase or audit gate. If a subagent notice arrives with `recovered="true"` reporting `factory-auto-router` already switched providers and resumed it in the background, do NOT mark `STATE.md` paused/blocked or launch a second subagent — wait for its final completion notice.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
 - Update `STATE.md` after every step (`plan / plan-audit / execute / phase-audit`).
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.

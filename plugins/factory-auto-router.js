@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_COOLDOWN_MS,
+  DEFAULT_TIMEOUT_SECONDS,
   MAX_COOLDOWN_MS,
   FALLBACK_CONTINUATION_PROMPT,
   CooldownPersistenceError,
@@ -52,6 +53,7 @@ import {
 } from "../lib/executor-guard.js";
 
 export {
+  DEFAULT_TIMEOUT_SECONDS,
   CooldownPersistenceError,
   NoHealthyRouteError,
   stripJsoncComments,
@@ -455,7 +457,7 @@ function readFactoryState(configRoot, projectDir = null) {
     : 180;
   const timeoutSeconds = Number.isFinite(Number(fallbackConfig.timeout_seconds))
     ? Number(fallbackConfig.timeout_seconds)
-    : 45;
+    : DEFAULT_TIMEOUT_SECONDS;
 
   return {
     allowlist,
@@ -501,8 +503,20 @@ export default {
     const cooldownStatePath = path.join(configRoot, "factory-auto-cooldown.state.json");
     const executorLockPath = path.join(configRoot, "factory-executor-lock.state.json");
     const projectDir = ctx.location && ctx.location.directory ? ctx.location.directory : null;
+    const instanceKey = `${normalizeFsPath(configRoot)}::${projectDir ? normalizeFsPath(projectDir) : ""}`;
+    if (!globalThis.__OPENCODE_FACTORY_AUTO_ROUTER_INSTANCES__) {
+      globalThis.__OPENCODE_FACTORY_AUTO_ROUTER_INSTANCES__ = new Map();
+    }
+    const instanceRegistry = globalThis.__OPENCODE_FACTORY_AUTO_ROUTER_INSTANCES__;
+    const prevCleanup = instanceRegistry.get(instanceKey);
+    if (typeof prevCleanup === "function") {
+      try {
+        await prevCleanup();
+      } catch {}
+    }
     const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
     const backgroundExecutorLeases = new Map();
+    const recentCooldownRecords = new Map();
 
     const availableModels = new Map();
     const cooldownMap = new Map();
@@ -627,12 +641,211 @@ export default {
           recoveryFailed: false,
           expectedInterrupts: 0,
           messageID: undefined,
+          lastDispatchKey: "",
         };
         fallbackSessions.set(sessionID, st);
       }
       if (agent) st.agent = agent;
       if (modelRef) st.currentModel = modelRef;
       return st;
+    };
+
+    const recordCooldownDeduplicated = ({
+      sessionID = undefined,
+      target,
+      errorObj = "",
+      defaultCooldownMs = DEFAULT_COOLDOWN_MS,
+      forceDurationMs = 0,
+      nowMs = Date.now(),
+      reason = undefined,
+    }) => {
+      if (!target) return null;
+      let parts;
+      try {
+        parts = parseModelRef(target);
+      } catch {
+        return null;
+      }
+
+      let preview = null;
+      if (Number(forceDurationMs) > 0) {
+        preview = {
+          durationMs: Math.min(MAX_COOLDOWN_MS, Math.max(1000, Number(forceDurationMs))),
+          providerWide: false,
+        };
+      } else {
+        preview = parseCooldownFromError(errorObj, defaultCooldownMs);
+      }
+      if (!preview) return null;
+
+      const dedupeKey = `${sessionID || ""}::${parts.baseId}`;
+      const prev = recentCooldownRecords.get(dedupeKey);
+      const activeExp = getEffectiveCooldownExpiry(parts.baseId, cooldownMap, nowMs);
+      const incomingExp = nowMs + preview.durationMs;
+      if (
+        prev &&
+        nowMs - prev.recordedAtMs < 1500 &&
+        activeExp > nowMs &&
+        (!preview.providerWide || prev.providerWide) &&
+        incomingExp <= prev.expiresAtMs + 2000
+      ) {
+        return null;
+      }
+
+      const rec = recordCooldown({
+        statePath: cooldownStatePath,
+        cooldownMap,
+        target,
+        errorObj,
+        defaultCooldownMs,
+        forceDurationMs,
+        nowMs,
+      });
+      if (!rec) return null;
+
+      recentCooldownRecords.set(dedupeKey, {
+        recordedAtMs: nowMs,
+        expiresAtMs: rec.expiresAtMs,
+        providerWide: Boolean(rec.providerWide),
+      });
+      if (recentCooldownRecords.size > 128) {
+        for (const [k, v] of recentCooldownRecords.entries()) {
+          if (!v || nowMs - v.recordedAtMs > 60000) {
+            recentCooldownRecords.delete(k);
+          }
+        }
+      }
+
+      const entry = {
+        event: "cooldown_recorded",
+        sessionID,
+        target: rec.target,
+        durationMs: rec.durationMs,
+        providerWide: rec.providerWide,
+      };
+      if (reason) entry.reason = reason;
+      appendAutoLog(configRoot, entry);
+      return rec;
+    };
+
+    const isChildRecovering = (childSt) =>
+      Boolean(
+        childSt &&
+          !childSt.cancelled &&
+          !childSt.recoveryFailed &&
+          (childSt.pending || childSt.dispatch || childSt.awaitingExecution || childSt.active)
+      );
+
+    const parseBackgroundSubagentError = (promptObj, metadata) => {
+      const { text } = extractPromptText(promptObj);
+      if (!text && !(metadata && metadata.source === "subagent" && metadata.state === "error")) {
+        return null;
+      }
+      const tagMatch = text.match(/<background-result\b([^>]*)>([\s\S]*?)<\/background-result>/i);
+      const attrs = tagMatch ? tagMatch[1] : "";
+      const kindMatch = attrs.match(/\bkind\s*=\s*["']([^"']+)["']/i);
+      const stateMatch = attrs.match(/\bstate\s*=\s*["']([^"']+)["']/i);
+      const sessMatch = attrs.match(/\bsessionID\s*=\s*["']([^"']+)["']/i);
+      const descMatch = attrs.match(/\bdescription\s*=\s*["']([^"']*)["']/i);
+
+      const isSubagentTagErr =
+        kindMatch &&
+        kindMatch[1].toLowerCase() === "subagent" &&
+        stateMatch &&
+        stateMatch[1].toLowerCase() === "error";
+      const isMetaErr = Boolean(metadata && metadata.source === "subagent" && metadata.state === "error");
+      if (!isSubagentTagErr && !isMetaErr) {
+        return null;
+      }
+
+      const childID =
+        (metadata && typeof metadata.childID === "string" && metadata.childID.trim()) ||
+        (sessMatch && sessMatch[1].trim()) ||
+        "";
+      if (!childID) return null;
+
+      const description =
+        (descMatch && descMatch[1]) ||
+        (metadata && typeof metadata.description === "string" ? metadata.description : "");
+      const errorBody = tagMatch ? tagMatch[2].trim() : text.trim();
+      return { childID, description, errorBody };
+    };
+
+    const buildRecoveredBackgroundNotice = (childID, childSt, description = "") => {
+      const targetModel =
+        (childSt && childSt.pending && childSt.pending.newModel) ||
+        (childSt && childSt.currentModel) ||
+        "fallback-provider";
+      const attemptNum = Math.max(1, (childSt && Number(childSt.attemptCount)) || 1);
+      const descAttr = description ? ` description="${String(description).replace(/"/g, "&quot;")}"` : "";
+      return `<background-result kind="subagent" sessionID="${childID}" state="running" recovered="true"${descAttr}>\n[factory-auto-router] Transient provider/quota error was intercepted automatically. Subagent session ${childID} has already failed over to ${targetModel} (attempt ${attemptNum}) and is actively continuing in the background. DO NOT mark STATE.md paused/blocked, DO NOT ask the user to switch models, and DO NOT spawn a duplicate subagent; wait for the final <background-result state="idle"> completion message from ${childID}.\n</background-result>`;
+    };
+
+    const replaceBackgroundResultText = (rawText, notice) => {
+      const str = String(rawText || "");
+      if (/<background-result\b[^>]*>[\s\S]*?<\/background-result>/i.test(str)) {
+        return str.replace(/<background-result\b[^>]*>[\s\S]*?<\/background-result>/i, notice);
+      }
+      return notice;
+    };
+
+    const mutatePromptWithNotice = (input, notice) => {
+      if (!input || typeof input !== "object") return;
+      if (typeof input.prompt === "string") {
+        input.prompt = replaceBackgroundResultText(input.prompt, notice);
+      } else if (input.prompt && typeof input.prompt === "object") {
+        if (typeof input.prompt.text === "string") {
+          input.prompt.text = replaceBackgroundResultText(input.prompt.text, notice);
+        }
+        if (Array.isArray(input.prompt.parts)) {
+          let replaced = false;
+          for (const part of input.prompt.parts) {
+            if (part && typeof part.text === "string") {
+              if (!replaced) {
+                part.text = replaceBackgroundResultText(part.text, notice);
+                replaced = true;
+              } else if (/<background-result\b/i.test(part.text)) {
+                part.text = "";
+              }
+            }
+          }
+          if (!replaced) {
+            input.prompt.parts.push({ type: "text", text: notice });
+          }
+        }
+      }
+      if (input.metadata && typeof input.metadata === "object") {
+        input.metadata.state = "running";
+        input.metadata.recoveredByFactoryRouter = true;
+      }
+    };
+
+    const extractAssistantText = (msgs) => {
+      if (!Array.isArray(msgs)) return "";
+      const rev = [...msgs].reverse();
+      for (const m of rev) {
+        if (!m || m.type !== "assistant" || m.error) continue;
+        if (Array.isArray(m.content)) {
+          const txt = m.content
+            .filter((p) => p && p.type === "text" && typeof p.text === "string")
+            .map((p) => p.text)
+            .join("\n")
+            .trim();
+          if (txt) return txt;
+        }
+        if (Array.isArray(m.parts)) {
+          const txt = m.parts
+            .filter((p) => p && p.type === "text" && typeof p.text === "string")
+            .map((p) => p.text)
+            .join("\n")
+            .trim();
+          if (txt) return txt;
+        }
+        if (typeof m.text === "string" && m.text.trim()) {
+          return m.text.trim();
+        }
+      }
+      return "";
     };
 
     const clearSessionTimer = (st) => {
@@ -748,6 +961,13 @@ export default {
           }
 
           const chosen = st.pending;
+          const nextAttempt = st.attemptCount + 1;
+          const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${chosen.newModel}`;
+          if (st.lastDispatchKey === dispatchKey) {
+            st.pending = null;
+            return;
+          }
+
           const targetObj = chosen.variant
             ? { providerID: chosen.providerID, id: chosen.id, variant: chosen.variant }
             : { providerID: chosen.providerID, id: chosen.id };
@@ -770,6 +990,7 @@ export default {
           }
           if (disposed || st.cancelled) return;
 
+          st.lastDispatchKey = dispatchKey;
           st.attemptCount++;
           st.triedBaseIds.add(parseModelRef(chosen.failedModel || st.currentModel).baseId);
           st.currentModel = chosen.newModel;
@@ -829,7 +1050,7 @@ export default {
     const armFirstTokenTimer = (sessionID, st) => {
       clearSessionTimer(st);
       if (disposed || st.cancelled) return;
-      let timeoutMs = 45000;
+      let timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000;
       try {
         timeoutMs = readFactoryState(configRoot, projectDir).timeoutMs;
       } catch {}
@@ -863,23 +1084,13 @@ export default {
         if (st.currentModel) {
           try {
             st.triedBaseIds.add(parseModelRef(st.currentModel).baseId);
-            const rec = recordCooldown({
-              statePath: cooldownStatePath,
-              cooldownMap,
+            recordCooldownDeduplicated({
+              sessionID,
               target: st.currentModel,
               forceDurationMs: stateCfg.cooldownMs,
               nowMs,
+              reason: "first_token_timeout",
             });
-            if (rec) {
-              appendAutoLog(configRoot, {
-                event: "cooldown_recorded",
-                sessionID,
-                target: rec.target,
-                durationMs: rec.durationMs,
-                providerWide: false,
-                reason: "first_token_timeout",
-              });
-            }
           } catch {}
         }
 
@@ -956,6 +1167,7 @@ export default {
 
     registrations.push(
       await ctx.session.hook("retry", (input) => {
+        if (disposed) return;
         try {
           const nowMs = Date.now();
           syncDiskCooldowns(nowMs);
@@ -967,23 +1179,13 @@ export default {
             ? `${input.model.providerID}/${input.model.id}`
             : "";
 
-          const rec = recordCooldown({
-            statePath: cooldownStatePath,
-            cooldownMap,
+          recordCooldownDeduplicated({
+            sessionID: input && input.sessionID,
             target: curBase,
             errorObj: input && input.error ? input.error : "",
             defaultCooldownMs: cooldownMs,
             nowMs,
           });
-          if (rec) {
-            appendAutoLog(configRoot, {
-              event: "cooldown_recorded",
-              sessionID: input.sessionID,
-              target: rec.target,
-              durationMs: rec.durationMs,
-              providerWide: rec.providerWide,
-            });
-          }
 
           if (isProjectFallbackDisabled(projectDir) || fallbackConfig.enabled === false) {
             return;
@@ -1051,8 +1253,48 @@ export default {
 
     registrations.push(
       await ctx.session.hook("prompt", async (input) => {
+        if (disposed) return;
         if (input && input.metadata && input.metadata[PLUGIN_ID]) {
           return;
+        }
+
+        const bgErr = parseBackgroundSubagentError(input && input.prompt, input && input.metadata);
+        if (bgErr && bgErr.childID) {
+          let childSt = fallbackSessions.get(bgErr.childID);
+          if (!isChildRecovering(childSt) && !(childSt && (childSt.cancelled || childSt.recoveryFailed))) {
+            let canWaitForFallback = false;
+            try {
+              const stateCfg = readFactoryState(configRoot, projectDir);
+              if (!isProjectFallbackDisabled(projectDir) && stateCfg.fallbackConfig.enabled !== false) {
+                canWaitForFallback = isRetryableFallbackError(
+                  bgErr.errorBody,
+                  stateCfg.fallbackConfig.retry_on_errors,
+                  stateCfg.fallbackConfig.retryable_error_patterns
+                );
+              }
+            } catch {}
+            if (canWaitForFallback) {
+              for (let w = 0; w < 8 && !disposed; w++) {
+                await new Promise((r) => setTimeout(r, 25));
+                childSt = fallbackSessions.get(bgErr.childID);
+                if (isChildRecovering(childSt) || (childSt && (childSt.cancelled || childSt.recoveryFailed))) {
+                  break;
+                }
+              }
+            }
+          }
+          childSt = fallbackSessions.get(bgErr.childID);
+          if (isChildRecovering(childSt)) {
+            const notice = buildRecoveredBackgroundNotice(bgErr.childID, childSt, bgErr.description);
+            mutatePromptWithNotice(input, notice);
+            appendAutoLog(configRoot, {
+              event: "subagent_error_intercepted",
+              sessionID: input && input.sessionID,
+              childSessionID: bgErr.childID,
+              target: (childSt.pending && childSt.pending.newModel) || childSt.currentModel,
+              attempt: Math.max(1, Number(childSt.attemptCount) || 1),
+            });
+          }
         }
 
         let curBase = "";
@@ -1067,6 +1309,11 @@ export default {
               ? `${curModel.providerID}/${curModel.id}`
               : "";
 
+          const cdPrefix = `${input.sessionID}::`;
+          for (const key of [...recentCooldownRecords.keys()]) {
+            if (key.startsWith(cdPrefix)) recentCooldownRecords.delete(key);
+          }
+
           const st = fallbackSessions.get(input.sessionID);
           if (st) {
             clearSessionTimer(st);
@@ -1075,6 +1322,7 @@ export default {
             st.attemptCount = 0;
             st.triedBaseIds.clear();
             st.recoveryFailed = false;
+            st.lastDispatchKey = "";
             if (curModel) st.currentModel = formatModelRef(curModel);
             if (session && session.agent) st.agent = session.agent;
           }
@@ -1218,6 +1466,46 @@ export default {
     registrations.push(
       await ctx.session.hook("context", async (event) => {
         if (disposed || !event || !event.sessionID) return;
+        if (Array.isArray(event.messages)) {
+          for (const msg of event.messages) {
+            if (!msg || typeof msg !== "object") continue;
+            const scanStrings = [];
+            if (typeof msg.content === "string") {
+              scanStrings.push({ get: () => msg.content, set: (v) => { msg.content = v; } });
+            } else if (Array.isArray(msg.content)) {
+              for (const part of msg.content) {
+                if (part && typeof part.text === "string") {
+                  scanStrings.push({ get: () => part.text, set: (v) => { part.text = v; } });
+                }
+              }
+            }
+            if (Array.isArray(msg.parts)) {
+              for (const part of msg.parts) {
+                if (part && typeof part.text === "string") {
+                  scanStrings.push({ get: () => part.text, set: (v) => { part.text = v; } });
+                }
+              }
+            }
+            if (typeof msg.text === "string") {
+              scanStrings.push({ get: () => msg.text, set: (v) => { msg.text = v; } });
+            }
+            for (const slot of scanStrings) {
+              const rawStr = slot.get();
+              const parsedErr = parseBackgroundSubagentError(rawStr, msg.metadata);
+              if (parsedErr && parsedErr.childID) {
+                const cSt = fallbackSessions.get(parsedErr.childID);
+                if (isChildRecovering(cSt)) {
+                  slot.set(
+                    replaceBackgroundResultText(
+                      rawStr,
+                      buildRecoveredBackgroundNotice(parsedErr.childID, cSt, parsedErr.description)
+                    )
+                  );
+                }
+              }
+            }
+          }
+        }
         const st = getSessionState(
           event.sessionID,
           event.agent || "build",
@@ -1234,7 +1522,7 @@ export default {
 
     registrations.push(
       await ctx.session.hook("model.request", (event) => {
-        if (!event || !event.sessionID) return;
+        if (disposed || !event || !event.sessionID) return;
         const st = fallbackSessions.get(event.sessionID);
         if (!st) return;
         st.requestKind = event.kind || "primary";
@@ -1296,6 +1584,7 @@ export default {
         while (!disposed) {
           try {
             for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+              if (disposed) break;
               if (!event || !event.data || !event.data.sessionID) {
                 if (event && (event.type === "model.updated" || event.type === "provider.updated")) {
                   void refreshInventoryIfSupported();
@@ -1303,7 +1592,7 @@ export default {
                 continue;
               }
               const sessionID = event.data.sessionID;
-              const st = fallbackSessions.get(sessionID);
+              let st = fallbackSessions.get(sessionID);
               if (event.type === "session.step.started") {
                 const sState = getSessionState(
                   sessionID,
@@ -1317,16 +1606,20 @@ export default {
               }
               if (!st) {
                 const bgLeaseOnly = backgroundExecutorLeases.get(sessionID);
-                if (bgLeaseOnly) {
-                  if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
-                    finalizeLease(bgLeaseOnly, [sessionID], "interrupted");
-                  } else if (event.type === "session.execution.failed") {
-                    finalizeLease(bgLeaseOnly, [sessionID], "failure");
-                  } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
-                    finalizeLease(bgLeaseOnly, [sessionID], "success");
+                if (event.type === "session.execution.failed" && event.data && event.data.error) {
+                  const inferredAgent = event.data.agent || (bgLeaseOnly && bgLeaseOnly.agent) || "build";
+                  const inferredModel = event.data.model ? formatModelRef(event.data.model) : "";
+                  st = getSessionState(sessionID, inferredAgent, inferredModel);
+                } else {
+                  if (bgLeaseOnly) {
+                    if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
+                      finalizeLease(bgLeaseOnly, [sessionID], "interrupted");
+                    } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+                      finalizeLease(bgLeaseOnly, [sessionID], "success");
+                    }
                   }
+                  continue;
                 }
-                continue;
               }
 
               if (
@@ -1341,6 +1634,19 @@ export default {
               ) {
                 clearSessionTimer(st);
               } else if (event.type === "session.execution.failed") {
+                if ((st.dispatch || st.awaitingExecution) && event.data && event.data.model) {
+                  let evtBase = "";
+                  let curStBase = "";
+                  try {
+                    evtBase = parseModelRef(formatModelRef(event.data.model)).baseId;
+                  } catch {}
+                  try {
+                    curStBase = st.currentModel ? parseModelRef(st.currentModel).baseId : "";
+                  } catch {}
+                  if (evtBase && curStBase && evtBase !== curStBase) {
+                    continue;
+                  }
+                }
                 clearSessionTimer(st);
                 st.active = false;
                 st.awaitingExecution = false;
@@ -1353,23 +1659,13 @@ export default {
                   const stateCfg = readFactoryState(configRoot, projectDir);
                   try {
                     syncDiskCooldowns(nowMs);
-                    const rec = recordCooldown({
-                      statePath: cooldownStatePath,
-                      cooldownMap,
+                    recordCooldownDeduplicated({
+                      sessionID,
                       target: st.currentModel,
                       errorObj: event.data.error,
                       defaultCooldownMs: stateCfg.cooldownMs,
                       nowMs,
                     });
-                    if (rec) {
-                      appendAutoLog(configRoot, {
-                        event: "cooldown_recorded",
-                        sessionID,
-                        target: rec.target,
-                        durationMs: rec.durationMs,
-                        providerWide: rec.providerWide,
-                      });
-                    }
                   } catch (cdErr) {
                     st.recoveryFailed = true;
                     appendAutoLog(configRoot, {
@@ -1590,6 +1886,8 @@ export default {
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
                   const sessId = context && context.sessionID ? context.sessionID : "";
+                  const requestedChildId =
+                    input && typeof input.sessionID === "string" ? input.sessionID.trim() : "";
                   const subScope = resolveSessionScope(sessId, "subagent", input);
                   const launchDir = subScope.launchDir;
                   const deliverableRoot = subScope.activeRoot;
@@ -1599,6 +1897,7 @@ export default {
                     lease = executorGuard.acquire({
                       sessionID: sessId,
                       parentSessionID: sessId,
+                      targetChildSessionID: requestedChildId,
                       agent: input && input.agent ? input.agent : "",
                       description: input && input.description ? input.description : "",
                       lockPath: executorLockPath,
@@ -1618,14 +1917,33 @@ export default {
                     throw err;
                   }
 
-                  let childSessionID = "";
-                  let handedOffBackground = false;
+                  let childSessionID = requestedChildId;
+                  let handedOffBackground = Boolean(
+                    lease && lease.isFollowUp && childSessionID && backgroundExecutorLeases.has(childSessionID)
+                  );
                   let exitReason = "success";
                   let abortFinalizePromise = null;
 
+                  const bindChildIfKnown = (cid) => {
+                    if (!cid) return;
+                    childSessionID = cid;
+                    if (subScope.workSlug || subScope.activeRoot) {
+                      sessionBindings.set(childSessionID, {
+                        workSlug: subScope.workSlug || null,
+                        activeRoot: subScope.activeRoot || null,
+                      });
+                    }
+                    if (lease && !lease.isFollowUp) {
+                      executorGuard.bindChildSession(lease.leaseId, childSessionID);
+                    }
+                  };
+                  if (childSessionID) {
+                    bindChildIfKnown(childSessionID);
+                  }
+
                   const abortHandler = () => {
                     exitReason = "cancelled";
-                    if (lease) {
+                    if (lease && !lease.isFollowUp) {
                       abortFinalizePromise = finalizeLease(lease, [childSessionID], "cancelled");
                     }
                   };
@@ -1644,16 +1962,7 @@ export default {
                           ...context,
                           async progress(update) {
                             if (update && typeof update.sessionID === "string") {
-                              childSessionID = update.sessionID;
-                              if (subScope.workSlug || subScope.activeRoot) {
-                                sessionBindings.set(childSessionID, {
-                                  workSlug: subScope.workSlug || null,
-                                  activeRoot: subScope.activeRoot || null,
-                                });
-                              }
-                              if (lease) {
-                                executorGuard.bindChildSession(lease.leaseId, childSessionID);
-                              }
+                              bindChildIfKnown(update.sessionID);
                             }
                             if (typeof context.progress === "function") {
                               await context.progress(update);
@@ -1662,41 +1971,116 @@ export default {
                         }
                       : context;
 
+                  const awaitSubagentFallbackRecovery = async (cid, errPayload) => {
+                    if (!cid || disposed) return null;
+                    let st = fallbackSessions.get(cid);
+                    const baselineAttempts = st ? Number(st.attemptCount) || 0 : 0;
+
+                    if (!(st && (st.pending || st.dispatch || st.awaitingExecution))) {
+                      let retryableErr = false;
+                      try {
+                        const stateCfg = readFactoryState(configRoot, projectDir);
+                        if (!isProjectFallbackDisabled(projectDir) && stateCfg.fallbackConfig.enabled !== false) {
+                          retryableErr = isRetryableFallbackError(
+                            errPayload,
+                            stateCfg.fallbackConfig.retry_on_errors,
+                            stateCfg.fallbackConfig.retryable_error_patterns
+                          );
+                        }
+                      } catch {}
+
+                      if (retryableErr) {
+                        for (let w = 0; w < 10 && !disposed; w++) {
+                          if (context && context.signal && context.signal.aborted) break;
+                          st = fallbackSessions.get(cid);
+                          if (
+                            st &&
+                            (st.cancelled ||
+                              st.recoveryFailed ||
+                              st.pending ||
+                              st.dispatch ||
+                              st.awaitingExecution ||
+                              st.attemptCount > baselineAttempts)
+                          ) {
+                            break;
+                          }
+                          await new Promise((r) => setTimeout(r, 25));
+                        }
+                      }
+                    }
+
+                    st = fallbackSessions.get(cid);
+                    if (!st || st.cancelled || st.recoveryFailed) return null;
+                    if (!(st.pending || st.dispatch || st.awaitingExecution || st.attemptCount > baselineAttempts)) {
+                      return null;
+                    }
+
+                    while (
+                      (st.pending || st.dispatch || st.awaitingExecution || st.active) &&
+                      !st.cancelled &&
+                      !st.recoveryFailed &&
+                      !disposed
+                    ) {
+                      if (context && context.signal && context.signal.aborted) break;
+                      await new Promise((r) => setTimeout(r, 50));
+                    }
+
+                    if (
+                      !st.recoveryFailed &&
+                      !st.cancelled &&
+                      !(context && context.signal && context.signal.aborted) &&
+                      ctx.session &&
+                      typeof ctx.session.context === "function"
+                    ) {
+                      const msgs = await ctx.session.context({ sessionID: cid });
+                      const output = extractAssistantText(msgs);
+                      if (output) {
+                        return {
+                          output: { sessionID: cid, status: "completed", output },
+                          content: `<subagent sessionID="${cid}" state="completed">\n${output}\n</subagent>`,
+                          metadata: { sessionID: cid, status: "completed", recoveredByFactoryRouter: true },
+                        };
+                      }
+                    }
+                    return null;
+                  };
+
                   try {
                     const result = await nativeExecute(input, wrappedContext);
+                    const resultSid =
+                      (result && result.metadata && typeof result.metadata.sessionID === "string" && result.metadata.sessionID) ||
+                      (result && result.output && typeof result.output.sessionID === "string" && result.output.sessionID) ||
+                      "";
+                    if (resultSid && !childSessionID) {
+                      bindChildIfKnown(resultSid);
+                    }
+                    const resStatus = String(
+                      (result && result.output && result.output.status) ||
+                        (result && result.metadata && result.metadata.status) ||
+                        ""
+                    ).toLowerCase();
+                    if ((resStatus === "failed" || resStatus === "error") && childSessionID) {
+                      const recovered = await awaitSubagentFallbackRecovery(childSessionID, result);
+                      if (recovered) {
+                        return recovered;
+                      }
+                      exitReason = "failure";
+                    }
                     const isBgRunning =
                       Boolean(input && input.background === true) ||
-                      (result && result.output && result.output.status === "running") ||
-                      (result && result.metadata && result.metadata.status === "running");
+                      resStatus === "running";
 
                     if (lease && isBgRunning && childSessionID) {
                       handedOffBackground = true;
-                      backgroundExecutorLeases.set(childSessionID, lease);
+                      if (!lease.isFollowUp) {
+                        backgroundExecutorLeases.set(childSessionID, lease);
+                      }
                     }
                     return result;
                   } catch (err) {
-                    const st = childSessionID ? fallbackSessions.get(childSessionID) : null;
-                    if (st && (st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !disposed) {
-                      while ((st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !st.recoveryFailed && !disposed) {
-                        if (context && context.signal && context.signal.aborted) break;
-                        await new Promise((r) => setTimeout(r, 50));
-                      }
-                      if (!st.recoveryFailed && !st.cancelled && ctx.session && typeof ctx.session.context === "function") {
-                        const msgs = await ctx.session.context({ sessionID: childSessionID });
-                        const assistant = Array.isArray(msgs)
-                          ? [...msgs].reverse().find((m) => m && m.type === "assistant" && !m.error)
-                          : null;
-                        const output = assistant && Array.isArray(assistant.content)
-                          ? assistant.content.filter((p) => p && p.type === "text").map((p) => p.text).join("\n")
-                          : "";
-                        if (output.trim()) {
-                          return {
-                            output: { sessionID: childSessionID, status: "completed", output },
-                            content: `<subagent sessionID="${childSessionID}" state="completed">\n${output}\n</subagent>`,
-                            metadata: { sessionID: childSessionID, status: "completed" },
-                          };
-                        }
-                      }
+                    const recovered = await awaitSubagentFallbackRecovery(childSessionID, err);
+                    if (recovered) {
+                      return recovered;
                     }
                     if (exitReason === "success") {
                       exitReason =
@@ -1711,7 +2095,7 @@ export default {
                     }
                     if (abortFinalizePromise) {
                       await abortFinalizePromise;
-                    } else if (lease && !handedOffBackground) {
+                    } else if (lease && !lease.isFollowUp && !handedOffBackground) {
                       await finalizeLease(lease, [childSessionID], exitReason);
                     }
                   }
@@ -1723,8 +2107,12 @@ export default {
       );
     }
 
-    return async () => {
+    const cleanup = async () => {
+      if (disposed) return;
       disposed = true;
+      if (instanceRegistry.get(instanceKey) === cleanup) {
+        instanceRegistry.delete(instanceKey);
+      }
       controller.abort();
       for (const lease of [...backgroundExecutorLeases.values()]) {
         await finalizeLease(lease, [], "interrupted");
@@ -1741,7 +2129,10 @@ export default {
       sessionBindings.clear();
       cooldownMap.clear();
       availableModels.clear();
+      recentCooldownRecords.clear();
       await Promise.all(registrations.map((reg) => reg.dispose()));
     };
+    instanceRegistry.set(instanceKey, cleanup);
+    return cleanup;
   },
 };
