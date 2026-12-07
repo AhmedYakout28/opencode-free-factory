@@ -520,7 +520,7 @@ assert.equal(rAuditorFallback.variant, "medium");
 
 // 4. Fail-safe variants
 assert.equal(resolveSafeVariant("high", new Set([])), undefined);
-assert.equal(resolveSafeVariant("medium", new Set(["low", "high", "max"])), "low");
+assert.equal(resolveSafeVariant("medium", new Set(["low", "high", "max"])), undefined);
 assert.equal(resolveSafeVariant("low", new Set(["none", "medium", "high"])), "none");
 
 // 5. Billing gate fail-closed even if preset requested without env confirmation
@@ -2698,8 +2698,488 @@ console.log("P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK");
         }
     }
 
+    # 28. P1 Adaptive Executor Effort & Contract-First Verification
+    $maestroP1Raw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\maestro.md'), [System.Text.Encoding]::UTF8)
+    $executorP1Raw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\executor.md'), [System.Text.Encoding]::UTF8)
+    $auditorP1Raw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\auditor.md'), [System.Text.Encoding]::UTF8)
+    $opencodeJsonRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'opencode.json'), [System.Text.Encoding]::UTF8)
+    $opencodeJsonObj = Read-JsonFile -Path (Join-Path $SourceRoot 'opencode.json')
+
+    $maestroModelMatch = [regex]::Match($maestroP1Raw, '(?m)^model:\s*(\S+)')
+    $executorModelMatch = [regex]::Match($executorP1Raw, '(?m)^model:\s*(\S+)')
+    $auditorModelMatch = [regex]::Match($auditorP1Raw, '(?m)^model:\s*(\S+)')
+    $maestroPrimary = $maestroModelMatch.Groups[1].Value.Trim()
+    $executorPrimary = $executorModelMatch.Groups[1].Value.Trim()
+    $auditorPrimary = $auditorModelMatch.Groups[1].Value.Trim()
+
+    Assert-True ($executorPrimary -eq 'opencode/flint-40b-free#medium') "agents/executor.md pins opencode/flint-40b-free#medium (got: $executorPrimary)"
+    Assert-True (($maestroPrimary -match 'deepseek') -and ($executorPrimary -match 'flint') -and ($auditorPrimary -match 'iceman') -and ($maestroPrimary -ne $executorPrimary) -and ($executorPrimary -ne $auditorPrimary) -and ($maestroPrimary -ne $auditorPrimary)) "Cross-family primary models remain distinct (maestro=$maestroPrimary, executor=$executorPrimary, auditor=$auditorPrimary)"
+
+    Assert-True (($maestroP1Raw -match 'Acceptance Checks') -and ($maestroP1Raw -match 'browser-qa\.mjs')) 'agents/maestro.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
+    Assert-True (($executorP1Raw -match 'Acceptance Checks') -and ($executorP1Raw -match 'browser-qa\.mjs')) 'agents/executor.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
+    Assert-True (($auditorP1Raw -match 'Acceptance Checks') -and ($auditorP1Raw -match 'browser-qa\.mjs')) 'agents/auditor.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
+
+    $dcpPluginEntry = @($opencodeJsonObj.plugins | Where-Object { $_.package -eq 'opencode-dcp' })
+    Assert-True (($dcpPluginEntry.Count -eq 1) -and ($dcpPluginEntry[0].options.maxContextLimit -eq '65%') -and ($opencodeJsonRaw -match '"maxContextLimit"\s*:\s*"65%"')) 'opencode.json preserves maxContextLimit 65% untouched'
+
+    $p1CfgRoot = Join-Path $tempRoot 'p1-cfg'
+    $p1LibDir = Join-Path $p1CfgRoot 'lib'
+    $p1PluginsDir = Join-Path $p1CfgRoot 'plugins'
+    $p1WorkflowDir = Join-Path $p1CfgRoot 'workflow'
+    $p1ProjDir = Join-Path $tempRoot 'p1-proj'
+    New-Item -ItemType Directory -Path $p1LibDir, $p1PluginsDir, $p1WorkflowDir, (Join-Path $p1ProjDir '.opencode') -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $p1ProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":true}'
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $p1CfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $p1LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $p1PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $p1WorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $p1CfgRoot 'opencode-fallback.jsonc') -Force
+
+    $p1PluginUri = ([System.Uri]::new((Join-Path $p1PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $p1CfgEsc = $p1CfgRoot.Replace('\', '\\')
+    $p1ProjEsc = $p1ProjDir.Replace('\', '\\')
+    $testP1Mjs = Join-Path $tempRoot 'test-p1-adaptive-effort.mjs'
+    $p1MjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import factoryRouterPlugin, { resolveAdaptiveExecutorEffort } from "$p1PluginUri";
+
+const supported = new Set(["low", "medium", "high"]);
+const pinnedMedium = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
+const pinnedHigh = { providerID: "opencode", id: "flint-40b-free", variant: "high" };
+
+// 1. Standard UI/feature prompt -> #medium (default_medium)
+const stdFromHigh = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Implement responsive hero section with RTL layout",
+  fileCount: 1,
+  currentModel: pinnedHigh,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(stdFromHigh.shouldSwitch, true);
+assert.equal(stdFromHigh.desiredVariant, "medium");
+assert.equal(stdFromHigh.reason, "default_medium");
+
+const stdAlreadyMed = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Implement responsive hero section with RTL layout",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(stdAlreadyMed.shouldSwitch, false);
+assert.equal(stdAlreadyMed.desiredVariant, "medium");
+assert.equal(stdAlreadyMed.reason, "already_at_target");
+
+// 2. Fix / error / failed verification prompt -> #high (fix_escalation)
+const fixRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Fix failed verification and exit code 1 regression in phase-1-audit",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(fixRes.shouldSwitch, true);
+assert.equal(fixRes.desiredVariant, "high");
+assert.equal(fixRes.reason, "fix_escalation");
+
+// 3. Security prompt -> #high (security_escalation)
+const secRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Harden OAuth JWT verification and prevent CSRF injection",
+  fileCount: 1,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(secRes.shouldSwitch, true);
+assert.equal(secRes.desiredVariant, "high");
+assert.equal(secRes.reason, "security_escalation");
+
+// 4. Complex / architecture / 4+ files -> #high (complex_escalation)
+const archRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Design new module architecture and refactor state machine",
+  fileCount: 2,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(archRes.shouldSwitch, true);
+assert.equal(archRes.desiredVariant, "high");
+assert.equal(archRes.reason, "complex_escalation");
+
+const multiFileRes = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Update footer labels across pages",
+  fileCount: 4,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: {},
+});
+assert.equal(multiFileRes.shouldSwitch, true);
+assert.equal(multiFileRes.desiredVariant, "high");
+assert.equal(multiFileRes.reason, "complex_escalation");
+
+// 5. OPENCODE_EXECUTOR_EFFORT=high / medium overrides
+const envHigh = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Update button color",
+  fileCount: 0,
+  currentModel: pinnedMedium,
+  supportedVariants: supported,
+  env: { OPENCODE_EXECUTOR_EFFORT: "high" },
+});
+assert.equal(envHigh.shouldSwitch, true);
+assert.equal(envHigh.desiredVariant, "high");
+assert.equal(envHigh.reason, "env_override_high");
+assert.equal(envHigh.mode, "high");
+
+const envMedium = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Fix critical security auth regression across 5 files",
+  fileCount: 5,
+  currentModel: pinnedHigh,
+  supportedVariants: supported,
+  env: { OPENCODE_EXECUTOR_EFFORT: "medium" },
+});
+assert.equal(envMedium.shouldSwitch, true);
+assert.equal(envMedium.desiredVariant, "medium");
+assert.equal(envMedium.reason, "env_override_medium");
+assert.equal(envMedium.mode, "medium");
+
+// 6. Does NOT override maestro, auditor, or plan
+for (const nonExec of ["maestro", "auditor", "plan"]) {
+  const rNon = resolveAdaptiveExecutorEffort({
+    agent: nonExec,
+    promptText: "Fix security regression across 5 files",
+    fileCount: 5,
+    currentModel: pinnedMedium,
+    supportedVariants: supported,
+    env: { OPENCODE_EXECUTOR_EFFORT: "high" },
+  });
+  assert.equal(rNon.shouldSwitch, false);
+  assert.equal(rNon.desiredVariant, undefined);
+  assert.equal(rNon.reason, "non_executor");
+}
+
+// 7. Skips switch when target variant is not in supportedVariants
+const unsup = resolveAdaptiveExecutorEffort({
+  agent: "executor",
+  promptText: "Fix failing test",
+  currentModel: pinnedMedium,
+  supportedVariants: new Set(["low", "medium"]),
+  env: {},
+});
+assert.equal(unsup.shouldSwitch, false);
+assert.equal(unsup.desiredVariant, undefined);
+assert.equal(unsup.reason, "unsupported_variant");
+
+// 8. Live prompt hook emits adaptive_effort log entry when switching statically pinned executor
+const hooks = {};
+const switchCalls = [];
+let activeAgent = "executor";
+let activeModel = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
+const fakeModels = new Map([
+  ["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+  ["deepseek-v4.1-flash-free", { id: "deepseek-v4.1-flash-free", cost: [], variants: [{ id: "low" }, { id: "high" }] }],
+  ["iceman-free", { id: "iceman-free", cost: [], variants: [] }],
+]);
+const fakeEditor = {
+  list: () => [{ provider: { id: "opencode" }, models: fakeModels }],
+  get: (pid) => (pid === "opencode" ? { id: "opencode", models: fakeModels } : undefined),
+  models: { set: () => {} },
+};
+const disposeP1 = await factoryRouterPlugin.setup({
+  location: { directory: "$p1ProjEsc" },
+  provider: {
+    transform: async (fn) => {
+      fn(fakeEditor);
+      return { dispose: async () => {} };
+    },
+  },
+  session: {
+    hook: async (name, fn) => {
+      hooks[name] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: activeModel, agent: activeAgent }),
+    switchModel: async (arg) => {
+      switchCalls.push(arg);
+    },
+  },
+});
+
+try {
+  // Standard prompt on pinned #medium stays at #medium without unnecessary switch
+  await hooks.prompt({ sessionID: "p1-std-sess", prompt: { text: "Build responsive pricing card component" } });
+  assert.equal(switchCalls.length, 0);
+
+  // Non-executor pinned agents are never overridden
+  activeAgent = "maestro";
+  activeModel = { providerID: "opencode", id: "deepseek-v4.1-flash-free", variant: "high" };
+  await hooks.prompt({ sessionID: "p1-maestro-sess", prompt: { text: "Fix build error" } });
+  activeAgent = "auditor";
+  activeModel = { providerID: "opencode", id: "iceman-free" };
+  await hooks.prompt({ sessionID: "p1-auditor-sess", prompt: { text: "Fix security regression" } });
+  assert.equal(switchCalls.length, 0);
+
+  // Fix prompt on statically pinned executor switches #medium -> #high and logs adaptive_effort
+  activeAgent = "executor";
+  activeModel = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
+  await hooks.prompt({ sessionID: "p1-fix-sess", prompt: { text: "Fix failed unit test and exit code 1 error" } });
+  assert.equal(switchCalls.length, 1);
+  assert.equal(switchCalls[0].sessionID, "p1-fix-sess");
+  assert.deepEqual(switchCalls[0].model, { providerID: "opencode", id: "flint-40b-free", variant: "high" });
+
+  const logPath = path.join("$p1CfgEsc", "factory-auto-router.log");
+  const logLines = fs
+    .readFileSync(logPath, "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => JSON.parse(l));
+  const adaptEntry = logLines.find(
+    (e) =>
+      e.event === "adaptive_effort" &&
+      e.sessionID === "p1-fix-sess" &&
+      e.agent === "executor" &&
+      e.from === "opencode/flint-40b-free#medium" &&
+      e.target === "opencode/flint-40b-free#high" &&
+      e.reason === "fix_escalation"
+  );
+  assert.ok(adaptEntry, "Expected adaptive_effort log entry for statically pinned executor switch");
+} finally {
+  if (typeof disposeP1 === "function") {
+    await disposeP1();
+  }
+}
+console.log("P1_ADAPTIVE_EFFORT_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testP1Mjs -Content $p1MjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $p1Out = (& $nodeCmd.Source $testP1Mjs 2>&1 | Out-String)
+        $p1Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($p1Exit -eq 0) -and ($p1Out -match 'P1_ADAPTIVE_EFFORT_TESTS_OK')) ("P1 adaptive executor effort unit and live prompt hook tests passed ($($p1Out.Trim()))")
+
+    # 29. P1 Reusable Deterministic Browser QA Harness
+    $browserQaPath = Join-Path $SourceRoot 'workflow\browser-qa.mjs'
+    Assert-True (Test-Path $browserQaPath) 'workflow/browser-qa.mjs exists'
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $bqaCheckOut = (& $nodeCmd.Source --check $browserQaPath 2>&1 | Out-String)
+        $bqaCheckExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True ($bqaCheckExit -eq 0) ("node --check workflow/browser-qa.mjs exited 0 ($($bqaCheckOut.Trim()))")
+
+    $browserQaUri = ([System.Uri]::new($browserQaPath)).AbsoluteUri
+    $browserQaEsc = $browserQaPath.Replace('\', '\\')
+    $bqaWorkRoot = Join-Path $tempRoot 'bqa-work'
+    New-Item -ItemType Directory -Path $bqaWorkRoot -Force | Out-Null
+    $bqaWorkEsc = $bqaWorkRoot.Replace('\', '\\')
+    $testBqaMjs = Join-Path $tempRoot 'test-browser-qa.mjs'
+    $bqaMjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { parseCliArgs, discoverBrowserBinary, startStaticServer } from "$browserQaUri";
+
+// 1. parseCliArgs validation & defaults
+const parsedDir = parseCliArgs(["--dir", "./dist", "--expect-rtl", "--click", "#btn", "--assert-text", "CLICKED_OK", "--json"]);
+assert.equal(parsedDir.dir, "./dist");
+assert.equal(parsedDir.url, null);
+assert.equal(parsedDir.expectRtl, true);
+assert.deepEqual(parsedDir.clicks, ["#btn"]);
+assert.deepEqual(parsedDir.assertTexts, ["CLICKED_OK"]);
+assert.equal(parsedDir.json, true);
+assert.deepEqual(parsedDir.routes, ["/"]);
+assert.deepEqual(parsedDir.viewports.map((v) => v.label), ["1440x900", "390x844"]);
+
+const parsedUrl = parseCliArgs([
+  "--url", "http://127.0.0.1:4321",
+  "--routes", "/,/about",
+  "--viewports", "1280x720",
+  "--assert-selector", "#app",
+  "--ignore-url-pattern", "analytics\\.js",
+  "--timeout-ms", "8000"
+]);
+assert.equal(parsedUrl.url, "http://127.0.0.1:4321");
+assert.deepEqual(parsedUrl.routes, ["/", "/about"]);
+assert.deepEqual(parsedUrl.viewports.map((v) => v.label), ["1280x720"]);
+assert.deepEqual(parsedUrl.assertSelectors, ["#app"]);
+assert.deepEqual(parsedUrl.ignoreUrlPatterns, ["analytics\\.js"]);
+assert.equal(parsedUrl.timeoutMs, 8000);
+
+assert.throws(() => parseCliArgs(["--url", "http://127.0.0.1:3000", "--dir", "./dist"]));
+assert.throws(() => parseCliArgs([]));
+assert.throws(() => parseCliArgs(["--url", "file:///etc/passwd"]));
+assert.throws(() => parseCliArgs(["--dir", "./dist", "--unknown-flag"]));
+
+// 2. startStaticServer + HTTP 403 path traversal rejection
+const workRoot = "$bqaWorkEsc";
+const staticRoot = path.join(workRoot, "static-root");
+fs.mkdirSync(staticRoot, { recursive: true });
+fs.writeFileSync(path.join(staticRoot, "index.html"), "<!doctype html><html><body>STATIC_INDEX_OK</body></html>", "utf8");
+fs.writeFileSync(path.join(workRoot, "secret.txt"), "TOP_SECRET_MUST_NOT_LEAK", "utf8");
+
+function rawHttpGet(port, reqPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: reqPath, method: "GET" }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+const srv = await startStaticServer(staticRoot);
+try {
+  const okResp = await rawHttpGet(srv.port, "/");
+  assert.equal(okResp.status, 200);
+  assert.match(okResp.body, /STATIC_INDEX_OK/);
+
+  const notFoundResp = await rawHttpGet(srv.port, "/missing-page.html");
+  assert.equal(notFoundResp.status, 404);
+
+  for (const traversalPath of ["/../secret.txt", "/%2e%2e/secret.txt", "/%2e%2e%5csecret.txt"]) {
+    const travResp = await rawHttpGet(srv.port, traversalPath);
+    assert.equal(travResp.status, 403, "Expected 403 for traversal path: " + traversalPath);
+    assert.equal(travResp.body.includes("TOP_SECRET_MUST_NOT_LEAK"), false);
+  }
+} finally {
+  await srv.close();
+}
+
+// 3. Real browser E2E checks if Chrome/Edge/Chromium is available
+let browserBin = null;
+try {
+  browserBin = discoverBrowserBinary();
+} catch {
+  browserBin = null;
+}
+
+if (!browserBin) {
+  console.log("BROWSER_QA_SKIPPED_NO_BINARY");
+} else {
+  const isolatedTmp = path.join(workRoot, "qa-tmp");
+  fs.mkdirSync(isolatedTmp, { recursive: true });
+  const childEnv = { ...process.env, TEMP: isolatedTmp, TMP: isolatedTmp, TMPDIR: isolatedTmp };
+
+  const runCli = (args) =>
+    spawnSync(process.execPath, ["$browserQaEsc", ...args], {
+      env: childEnv,
+      encoding: "utf8",
+      timeout: 60000,
+    });
+
+  // 3.1 Clean RTL page + click + assert-text + expect-rtl -> exit 0 (ok: true)
+  const cleanDir = path.join(workRoot, "fix-clean-rtl");
+  fs.mkdirSync(cleanDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(cleanDir, "index.html"),
+    '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>body{margin:0;direction:rtl;font-family:sans-serif;}</style></head><body><h1>RTL_HERO_TITLE</h1><button id="btn" type="button" onclick="document.getElementById(\'out\').textContent=\'CLICKED_OK\'">Go</button><div id="out">IDLE</div></body></html>',
+    "utf8"
+  );
+  const cleanRes = runCli([
+    "--dir", cleanDir,
+    "--expect-rtl",
+    "--click", "#btn",
+    "--assert-text", "CLICKED_OK",
+    "--json"
+  ]);
+  assert.equal(cleanRes.status, 0, "Clean RTL page must exit 0. stderr=" + cleanRes.stderr + " stdout=" + cleanRes.stdout);
+  const cleanJson = JSON.parse(cleanRes.stdout);
+  assert.equal(cleanJson.ok, true);
+  assert.equal(cleanJson.summary.failed, 0);
+  assert.ok(cleanJson.checks.every((c) => c.ok === true && c.rtlOk === true));
+
+  // 3.2 Console error page -> exit 1 reporting console error
+  const consoleDir = path.join(workRoot, "fix-console-err");
+  fs.mkdirSync(consoleDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(consoleDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><script>console.error("QA_CONSOLE_BOOM");</script><p>ERR</p></body></html>',
+    "utf8"
+  );
+  const consoleRes = runCli(["--dir", consoleDir, "--viewports", "1280x720", "--json"]);
+  assert.equal(consoleRes.status, 1);
+  const consoleJson = JSON.parse(consoleRes.stdout);
+  assert.equal(consoleJson.ok, false);
+  assert.ok(consoleJson.checks[0].consoleErrors.some((m) => m.includes("QA_CONSOLE_BOOM")));
+  assert.ok(consoleJson.checks[0].errors.some((m) => /Console error/i.test(m)));
+
+  // 3.3 Broken <img> page -> exit 1 reporting broken image
+  const imgDir = path.join(workRoot, "fix-broken-img");
+  fs.mkdirSync(imgDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(imgDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><img src="/missing-image.png" alt="missing"></body></html>',
+    "utf8"
+  );
+  const imgRes = runCli(["--dir", imgDir, "--viewports", "1280x720", "--json"]);
+  assert.equal(imgRes.status, 1);
+  const imgJson = JSON.parse(imgRes.stdout);
+  assert.equal(imgJson.ok, false);
+  assert.ok(imgJson.checks[0].brokenImages.length >= 1);
+  assert.ok(imgJson.checks[0].errors.some((m) => /Broken image/i.test(m)));
+
+  // 3.4 RTL horizontal overflow page (width: 2400px) -> exit 1 reporting overflow
+  const overflowDir = path.join(workRoot, "fix-rtl-overflow");
+  fs.mkdirSync(overflowDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(overflowDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body style="margin:0;"><div style="width:2400px;height:40px;">WIDE_RTL_BOX</div></body></html>',
+    "utf8"
+  );
+  const overflowRes = runCli(["--dir", overflowDir, "--expect-rtl", "--viewports", "1280x720", "--json"]);
+  assert.equal(overflowRes.status, 1);
+  const overflowJson = JSON.parse(overflowRes.stdout);
+  assert.equal(overflowJson.ok, false);
+  assert.equal(overflowJson.checks[0].overflow.overflow, true);
+  assert.ok(overflowJson.checks[0].overflow.scrollWidth >= 2400);
+  assert.ok(overflowJson.checks[0].errors.some((m) => /Horizontal overflow/i.test(m)));
+
+  // 3.5 Zero leftover temp browser-qa-* user-data dirs remain after exit
+  const leftoverTmp = fs.readdirSync(isolatedTmp).filter((name) => name.includes("browser-qa-"));
+  assert.equal(leftoverTmp.length, 0, "Expected zero leftover browser-qa-* temp dirs, found: " + leftoverTmp.join(", "));
+  console.log("BROWSER_QA_E2E_OK:" + browserBin);
+}
+
+console.log("BROWSER_QA_HARNESS_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testBqaMjs -Content $bqaMjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $bqaOut = (& $nodeCmd.Source $testBqaMjs 2>&1 | Out-String)
+        $bqaExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($bqaExit -eq 0) -and ($bqaOut -match 'BROWSER_QA_HARNESS_TESTS_OK')) ("P1 browser-qa.mjs CLI/static-server/E2E tests passed ($($bqaOut.Trim()))")
+    if ($bqaOut -match 'BROWSER_QA_SKIPPED_NO_BINARY') {
+        Write-Host '[WARN] No Chromium/Chrome/Edge binary available in this environment; browser E2E checks skipped.' -ForegroundColor Yellow
+    } else {
+        Assert-True ($bqaOut -match 'BROWSER_QA_E2E_OK') 'Real headless Chromium/Chrome/Edge browser-qa.mjs E2E checks (RTL, click, console error, broken img, overflow, temp cleanup) passed'
+    }
+
     Write-Host ''
-    Write-Host '[PASS] All 27 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, and docs-boundary assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 29 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, and P1 browser-qa assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
