@@ -103,6 +103,18 @@ Captured over a continuous `588.8m` (`~9h 49m`) autonomous build window ([full f
 | **Static `#high` Latency & `#low` Pre-Emption Bug** | Phase 4 pre-empted `flint-40b-free#high` onto `deepseek-v4-flash:free#low`; `resolveSafeVariant("medium", ...)` downgraded to `#low` | **Adaptive Executor Effort (`PR #4`)**: switched default to `opencode/flint-40b-free#medium`, fixed `"medium"` variant preservation, and added auto `#high` escalation on fix/security/complex prompts ([routing audit](./ai-collab/rounds/005/p1-routing-audit.md)) |
 | **Fragmented Browser CLI Churn** | `163` tool calls (`121` browser CLI calls) and `16+` ad-hoc scripts generated piecemeal | **Deterministic CDP Harness & Contracts (`PR #4`)**: added zero-dep [`workflow/browser-qa.mjs`](./workflow/browser-qa.mjs) and Contract-First `Acceptance Checks` across `agents/*.md` |
 
+### Stress Test #3 — `noor-dental` Arabic RTL Clinic Site (`v2.3.1 -> v2.3.3` Live Hardening)
+Verified end-to-end across all `4` build phases (`React 18 + Vite 5 + strict TypeScript + Tailwind 3 + Vitest + Playwright`) on `strict-free-no-copilot` ([full forensic report](./ai-collab/rounds/006/noor-dental-stress-test-report.md)).
+
+| Metric | Observed Result | Notes & Verification |
+|---|---|---|
+| **Final Deliverable Verification** | **24/24 Vitest + 22/22 Playwright QA + Clean Build** | `npm test` (`999ms`), `npm run build` (`1.35s`), `npm run qa:clicks -- --only all` (`0` console/net errors), `4/4` independent phase audits `PASS` |
+| **Sessions & Assistant Turns** | **14 sessions / 988 turns** | `15.05M` input, `480.4K` output, `243.3K` reasoning tokens (`$0.0000` DB-recorded cost; external provider billing `UNVERIFIED`) |
+| **Post-`v2.3.3` Guardrail Cutover** | **`61 -> 6` blocks (`0` false positives)** | `v2.3.3` (`PR #8`) stopped `executor_cleanup` from deleting `scripts/qa-clicks.mjs` (`3 -> 0` accidental deletions), allowed inline CSS `/* ... */` comments & Playwright cache checks |
+| **Post-`v2.3.3` Speedup (Same Workload)** | **`42.8s–104.8s` avg -> `3.9s–14.6s` avg** | Promoting `tokenharbor/deepseek-v4.1-flash:free` (`9.7s` avg, `0` errors) ahead of `kilo/recursive/flint-v1.1:free#high` (`55.9s` avg, `623.9s` max) closed Phase 3 + Phase 4 in `10.2m` with `0` cooldown/fallback retries |
+
+- **Live fixes shipped (`PR #6`, `PR #7`, `PR #8`)**: Workspace Guard read-only runtime asset allowlist (`v2.3.1`), Layer 1/2 silent subagent quota failover & `Error` stringification (`v2.3.2`), plus `scripts/` + `package.json` QA preservation, fast DeepSeek executor priority, adaptive `#medium` preempt effort, `session.step.started` lease unlock, and multiline CSS comment guard (`v2.3.3`).
+
 ---
 
 ## Fail-Closed Billing Gates & `NoHealthyRouteError`
