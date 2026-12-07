@@ -4,15 +4,16 @@
 
 ---
 
-## 1. Active Plugins Inside OpenCode (`opencode.json`)
+## 1. Active Plugins Inside OpenCode (`plugins/` + `opencode.json`)
 
-| Plugin Package | Installed Version / Source | Purpose | Config Notes |
+| Plugin | Source / Location | Purpose | Config Notes |
 |---|---|---|---|
-| **`opencode-runtime-fallback`** | `youngbinkim0/opencode-fallback` (`0.3.1`) | Automatic rate-limit (`429`) and HTTP (`401/402/408/500/502/503/504/529`) failover across `opencode-fallback.jsonc` | `max_fallback_attempts: 10+`, `cooldown_seconds: 180`, provider round-robin |
-| **`opencode-dcp`** *(Dynamic Context Pruning)* | `arafays/opencode-dcp` (`2.0.6`) | Prunes stale tool outputs & bloated turns dynamically so sessions don't choke free context windows | `allowSubAgents: true`, `maxContextLimit: "65%"`, protects `.opencode/work/**` |
-| **`factory-auto-router`** *(auto-discovered)* | Local [`plugins/factory-auto-router.js`](../plugins/factory-auto-router.js) | Exposes `opencode/auto` Smart Role & Effort picker, persists server `retryAfterMs` cooldowns, and pre-empts subagents off rate-limited providers | Auto-loaded from `~/.config/opencode/plugins/` with zero `opencode.json` schema noise |
+| **`factory-auto-router`** *(auto-discovered local plugin)* | Local [`plugins/factory-auto-router.js`](../plugins/factory-auto-router.js) + `lib/*.js` | Single active router & unified round-robin failover engine (`opencode-fallback.jsonc`), `opencode/auto` Smart Role & Effort picker, persisted `retryAfterMs` cooldowns, subagent pre-emption, Workspace Guard, and Executor Guard | Auto-loaded from `~/.config/opencode/plugins/` with zero `opencode.json` schema noise *(replaces legacy `opencode-runtime-fallback`, removed in v2.3)* |
+| **`opencode-dcp`** *(Dynamic Context Pruning)* | `arafays/opencode-dcp` (`2.0.6` in [`opencode.json`](../opencode.json)) | Prunes stale tool outputs & bloated turns dynamically so sessions don't choke free context windows | `allowSubAgents: true`, `maxContextLimit: "65%"`, protects `.opencode/work/**` |
 
-> **Important Note on Adding Extra OpenCode Plugins**: `workflow/health-check.ps1` enforces an explicit plugin allowlist (`opencode-runtime-fallback`, `opencode-dcp`) to prevent broken/conflicting routers. If you intentionally install an extra OpenCode plugin, add its package name to `$allowedPlugins` in [`health-check.ps1`](./health-check.ps1) — or better yet for skills, install only the curated skills you need into `~/.config/opencode/skills/` with zero plugin bloat!
+> **Important Note on Plugin Allowlist & Dual-Router Prevention**: `workflow/health-check.ps1` enforces an explicit npm plugin allowlist in `opencode.json` (`opencode-dcp` only) alongside local `plugins/factory-auto-router.js`, and **fails closed** if `opencode-runtime-fallback` is configured (to prevent dual fallback ownership). Never install, configure, or allowlist `opencode-runtime-fallback`. If you intentionally install another non-routing npm plugin, add its package name to `$allowedPlugins` in [`health-check.ps1`](./health-check.ps1) — or better yet for skills, install only the curated skills you need into `~/.config/opencode/skills/` with zero plugin bloat!
+>
+> **Workspace Guard Boundary**: The built-in Workspace Guard in `factory-auto-router` + `lib/workspace-guard.js` provides application-layer defense-in-depth inside OpenCode file, search, and shell tool hooks; it is **not** an OS/kernel/container sandbox while host shell execution remains OS-unrestricted. See [workflow/README.md](./README.md#workspace-guard-boundary-application-layer-defense-in-depth) for details.
 
 ---
 

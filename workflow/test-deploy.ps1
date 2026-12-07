@@ -76,7 +76,7 @@ try {
     foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
         Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'workflow\install-community-skills.ps1', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'workflow\install-community-skills.ps1', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
         Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
@@ -551,11 +551,14 @@ console.log("AUTO_ROUTER_UNIT_TESTS_OK");
     $disabledProjDir = Join-Path $tempRoot 'disabled-proj'
     $enabledProjDir = Join-Path $tempRoot 'enabled-proj'
     $hookCfgRoot = Join-Path $tempRoot 'hook-cfg'
+    $hookLibDir = Join-Path $hookCfgRoot 'lib'
     $hookPluginsDir = Join-Path $hookCfgRoot 'plugins'
     $hookWorkflowDir = Join-Path $hookCfgRoot 'workflow'
-    New-Item -ItemType Directory -Path (Join-Path $disabledProjDir '.opencode'), (Join-Path $enabledProjDir '.opencode'), $hookPluginsDir, $hookWorkflowDir -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $disabledProjDir '.opencode'), (Join-Path $enabledProjDir '.opencode'), $hookLibDir, $hookPluginsDir, $hookWorkflowDir -Force | Out-Null
     Write-Utf8NoBom -Path (Join-Path $disabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":false}'
     Write-Utf8NoBom -Path (Join-Path $enabledProjDir '.opencode\opencode-fallback.jsonc') -Content '{"enabled":true}'
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $hookCfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $hookLibDir -Force
     Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $hookPluginsDir 'factory-auto-router.js') -Force
     Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $hookWorkflowDir 'allowlist.json') -Force
     Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $hookCfgRoot 'opencode-fallback.jsonc') -Force
@@ -1003,8 +1006,1700 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $ciRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot '.github\workflows\ci.yml'), [System.Text.Encoding]::UTF8)
     Assert-True (($ciRaw -match 'shell:\s*powershell') -and ($ciRaw -match 'PSVersion\.Major -ne 5') -and ($ciRaw -match 'shell:\s*pwsh') -and ($ciRaw -match 'validate-and-test-pwsh7')) 'CI workflow preserves Windows PowerShell 5.1 job and runs PowerShell 7 regression job'
 
+    # 24. P0-A: Unified fallback & persisted cooldown engine + 10.2h zero ping-pong replay + dual-plugin Check 03 guard
+    $dualPluginRepo = Join-Path $tempRoot 'dual-plugin-repo'
+    Copy-Item -Path $SourceRoot -Destination $dualPluginRepo -Recurse -Force -Exclude '.git'
+    $dualOcPath = Join-Path $dualPluginRepo 'opencode.json'
+    $dualOcObj = Read-JsonFile -Path $dualOcPath
+    $dualOcObj.plugins = @('opencode-runtime-fallback') + @($dualOcObj.plugins)
+    Write-Utf8NoBom -Path $dualOcPath -Content (($dualOcObj | ConvertTo-Json -Depth 10) + "`n")
+    $dualHcOut = (& $psExe @psBaseArgs -File (Join-Path $dualPluginRepo 'workflow\health-check.ps1') -ConfigRoot $dualPluginRepo -OfflineCatalogOnly 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -ne 0) -and ($dualHcOut -match 'Dual fallback ownership detected')) 'health-check.ps1 Check 03 fails closed if opencode-runtime-fallback is re-added'
+
+    $p0aCfgRoot = Join-Path $tempRoot 'p0a-cfg'
+    New-Item -ItemType Directory -Path (Join-Path $p0aCfgRoot 'lib'), (Join-Path $p0aCfgRoot 'plugins'), (Join-Path $p0aCfgRoot 'workflow'), (Join-Path $p0aCfgRoot 'proj') -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $p0aCfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $p0aCfgRoot 'lib') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $p0aCfgRoot 'plugins\factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $p0aCfgRoot 'workflow\allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $p0aCfgRoot 'opencode-fallback.jsonc') -Force
+    $p0aPluginUri = ([System.Uri]::new((Join-Path $p0aCfgRoot 'plugins\factory-auto-router.js'))).AbsoluteUri
+    $p0aLibUri = ([System.Uri]::new((Join-Path $p0aCfgRoot 'lib\cooldown-fallback.js'))).AbsoluteUri
+    $p0aExecLibUri = ([System.Uri]::new((Join-Path $p0aCfgRoot 'lib\executor-guard.js'))).AbsoluteUri
+    $p0aCfgEsc = $p0aCfgRoot.Replace('\', '\\')
+    $p0aProjEsc = (Join-Path $p0aCfgRoot 'proj').Replace('\', '\\')
+    $testP0aMjs = Join-Path $tempRoot 'test-p0a.mjs'
+    $p0aMjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  CooldownPersistenceError,
+  planUnifiedFallback,
+  recordCooldown,
+  loadCooldownState,
+  saveCooldownState,
+  isModelInActiveCooldown,
+  isRetryableFallbackError,
+  FALLBACK_CONTINUATION_PROMPT,
+} from "$p0aLibUri";
+import { spawn } from "node:child_process";
+import factoryRouterPlugin from "$p0aPluginUri";
+
+const fbCfg = {
+  enabled: true,
+  cooldown_seconds: 180,
+  timeout_seconds: 45,
+  max_fallback_attempts: 19,
+  retry_on_errors: [429, 503],
+  retryable_error_patterns: ["quota", "free-models-per-day"],
+  agents: {
+    executor: {
+      model: "opencode/flint-40b-free#high",
+      fallback_models: [
+        "kilo/recursive/flint-v1.1:free",
+        "openrouter/recursive/flint-v1.1:free",
+        "opencode/deepseek-v4.1-flash-free",
+        "tokenharbor/deepseek-v4.1-flash:free",
+      ],
+    },
+  },
+};
+
+const now = 1796560000000;
+const statePath = path.join("$p0aCfgEsc", "atomic-cd.json");
+
+// 1. Model-level vs provider-wide cooldown + concurrent atomic save merge + restart reload
+const cdA = new Map();
+recordCooldown({ statePath, cooldownMap: cdA, target: "opencode/flint-40b-free", forceDurationMs: 60000, nowMs: now });
+const cdB = new Map([["openrouter/recursive/flint-v1.1:free", now + 90000]]);
+saveCooldownState(statePath, cdB, now);
+const reloaded = loadCooldownState(statePath, now);
+assert.equal(reloaded.has("opencode/flint-40b-free"), true);
+assert.equal(reloaded.has("openrouter/recursive/flint-v1.1:free"), true);
+
+const pModelOnly = planUnifiedFallback({
+  currentModel: "kilo/recursive/flint-v1.1:free",
+  agent: "executor",
+  fallbackConfig: fbCfg,
+  cooldownMap: reloaded,
+  nowMs: now,
+});
+assert.equal(pModelOnly.success, true);
+assert.equal(pModelOnly.baseId, "opencode/deepseek-v4.1-flash-free");
+
+// 2. Full 10.2h Seera Coffee replay: 0 ping-pong bounces to cooled opencode/flint-40b-free#high across 180s, 2h, 8h
+const tenTwoHoursMs = 36875000;
+const cdSeera = new Map();
+recordCooldown({
+  statePath,
+  cooldownMap: cdSeera,
+  target: "opencode/flint-40b-free",
+  errorObj: { type: "provider.free-limit", message: "FreeUsageLimitError", retryAfterMs: tenTwoHoursMs },
+  defaultCooldownMs: 180000,
+  nowMs: now,
+});
+recordCooldown({
+  statePath,
+  cooldownMap: cdSeera,
+  target: "openrouter/recursive/flint-v1.1:free",
+  errorObj: { type: "provider.rate-limit", message: "free-models-per-day", retryAfterMs: tenTwoHoursMs },
+  defaultCooldownMs: 180000,
+  nowMs: now,
+});
+assert.equal(cdSeera.get("provider:opencode"), now + tenTwoHoursMs);
+assert.equal(cdSeera.get("provider:openrouter"), now + tenTwoHoursMs);
+
+for (const offsetMs of [1000, 180000, 181000, 2 * 3600 * 1000, 8 * 3600 * 1000, tenTwoHoursMs - 1]) {
+  assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + offsetMs), true);
+  assert.equal(isModelInActiveCooldown("opencode/deepseek-v4.1-flash-free", cdSeera, now + offsetMs), true);
+  const hop = planUnifiedFallback({
+    currentModel: "kilo/recursive/flint-v1.1:free",
+    agent: "executor",
+    fallbackConfig: fbCfg,
+    cooldownMap: cdSeera,
+    nowMs: now + offsetMs,
+  });
+  assert.equal(hop.success, true);
+  assert.notEqual(hop.providerID, "opencode");
+  assert.equal(hop.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+}
+
+// Expiry recovery boundary check
+const recoveredMap = loadCooldownState(statePath, now + tenTwoHoursMs);
+assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", recoveredMap, now + tenTwoHoursMs), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + tenTwoHoursMs), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + tenTwoHoursMs + 1), false);
+
+// 3. All candidates cooled -> deterministic earliest retry metadata
+const allCooledMap = new Map([
+  ["provider:opencode", now + 300000],
+  ["kilo/recursive/flint-v1.1:free", now + 240000],
+  ["openrouter/recursive/flint-v1.1:free", now + 120000],
+  ["tokenharbor/deepseek-v4.1-flash:free", now + 450000],
+]);
+const allCooledPlan = planUnifiedFallback({
+  currentModel: "opencode/flint-40b-free",
+  agent: "executor",
+  fallbackConfig: fbCfg,
+  cooldownMap: allCooledMap,
+  nowMs: now,
+});
+assert.equal(allCooledPlan.success, false);
+assert.equal(allCooledPlan.reason, "all_candidates_cooled");
+assert.equal(allCooledPlan.cooledCount, 4);
+assert.equal(allCooledPlan.earliestRetryAtMs, now + 120000);
+assert.equal(allCooledPlan.retryAfterMs, 120000);
+assert.equal(allCooledPlan.earliestCandidate, "openrouter/recursive/flint-v1.1:free");
+
+// 4. End-to-end plugin lifecycle (restart persistence + retry -> session.execution.failed -> switchModel + continuation prompt)
+const liveCdPath = path.join("$p0aCfgEsc", "factory-auto-cooldown.state.json");
+const tNow = Date.now();
+saveCooldownState(liveCdPath, new Map([["provider:opencode", tNow + 600000]]), tNow);
+
+const hooks = {};
+const switches = [];
+const prompts = [];
+let eventListener = null;
+const eventQueue = [];
+const ctxMock = {
+  location: { directory: "$p0aProjEsc" },
+  session: {
+    hook: async (name, fn) => {
+      hooks[name] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "kilo", id: "recursive/flint-v1.1:free" }, agent: "executor" }),
+    wait: async () => {},
+    switchModel: async (arg) => { switches.push(arg); },
+    prompt: async (arg) => { prompts.push(arg); },
+    interrupt: async () => ({ interrupted: true }),
+  },
+  event: {
+    subscribe: ({ signal }) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+          if (eventQueue.length > 0) return Promise.resolve({ done: false, value: eventQueue.shift() });
+          return new Promise((resolve) => {
+            eventListener = resolve;
+            if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+          });
+        },
+      }),
+    }),
+  },
+};
+
+const disposePlugin = await factoryRouterPlugin.setup(ctxMock);
+try {
+  await hooks.context({ sessionID: "ses-e2e-1", agent: "executor", model: { providerID: "kilo", id: "recursive/flint-v1.1:free" } });
+  const retryEvt = {
+    sessionID: "ses-e2e-1",
+    agent: "executor",
+    model: { providerID: "kilo", id: "recursive/flint-v1.1:free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  hooks.retry(retryEvt);
+  assert.deepEqual(retryEvt.decision, { retry: false });
+
+  const failEvt = { type: "session.execution.failed", data: { sessionID: "ses-e2e-1", error: retryEvt.error } };
+  if (eventListener) {
+    const res = eventListener;
+    eventListener = null;
+    res({ done: false, value: failEvt });
+  } else {
+    eventQueue.push(failEvt);
+  }
+  await new Promise((r) => setTimeout(r, 80));
+
+  assert.equal(switches.length, 1);
+  assert.notEqual(switches[0].model.providerID, "opencode");
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].text, FALLBACK_CONTINUATION_PROMPT);
+  assert.equal(prompts[0].metadata["factory-auto-router"], true);
+  const logText = fs.readFileSync(path.join("$p0aCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(logText, /"event":"fallback_dispatched"/);
+} finally {
+  await disposePlugin();
+}
+
+// 5. BLOCKER 4: Fail-closed cooldown persistence (corrupt JSON, bad schema, read/write/rename failures, 6 concurrent child writers)
+const badJsonPath = path.join("$p0aCfgEsc", "corrupt.json");
+fs.writeFileSync(badJsonPath, "{corrupt-json", "utf8");
+assert.throws(
+  () => loadCooldownState(badJsonPath, now),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+);
+const badSchemaPath = path.join("$p0aCfgEsc", "bad-schema.json");
+fs.writeFileSync(badSchemaPath, JSON.stringify({ "opencode/flint-40b-free": "not-a-number" }), "utf8");
+assert.throws(
+  () => loadCooldownState(badSchemaPath, now),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+);
+
+// Injected read / write / rename failures must fail closed and preserve original file intact
+assert.throws(
+  () =>
+    loadCooldownState(badJsonPath, now, {
+      fsOps: {
+        existsSync: () => true,
+        readFileSync: () => {
+          throw new Error("EACCES read denied");
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_READ_ERROR"
+);
+
+const atomicTarget = path.join("$p0aCfgEsc", "preserve-on-fail.json");
+saveCooldownState(atomicTarget, new Map([["kilo/seed", now + 300000]]), now);
+const seededBefore = fs.readFileSync(atomicTarget, "utf8");
+
+assert.throws(
+  () =>
+    saveCooldownState(atomicTarget, new Map([["kilo/new", now + 300000]]), now, {
+      fsOps: {
+        ...fs,
+        openSync: (p, fl) => {
+          if (String(p).endsWith(".tmp")) throw new Error("ENOSPC write fail");
+          return fs.openSync(p, fl);
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_WRITE_ERROR"
+);
+assert.equal(fs.readFileSync(atomicTarget, "utf8"), seededBefore);
+
+assert.throws(
+  () =>
+    saveCooldownState(atomicTarget, new Map([["kilo/new", now + 300000]]), now, {
+      fsOps: {
+        ...fs,
+        renameSync: () => {
+          const e = new Error("EXDEV cross-device rename");
+          e.code = "EXDEV";
+          throw e;
+        },
+      },
+    }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_RENAME_ERROR"
+);
+assert.equal(fs.readFileSync(atomicTarget, "utf8"), seededBefore);
+const leftoverTmps = fs.readdirSync("$p0aCfgEsc").filter((f) => f.startsWith("preserve-on-fail.json.") && f.endsWith(".tmp"));
+assert.equal(leftoverTmps.length, 0);
+
+// Real 6-process concurrent writer test: zero lost cooldown updates
+const concCdPath = path.join("$p0aCfgEsc", "concurrent-cd.json");
+const cdWorkerPath = path.join("$p0aCfgEsc", "cd-worker.mjs");
+fs.writeFileSync(
+  cdWorkerPath,
+  [
+    'import { recordCooldown } from "$p0aLibUri";',
+    "const [,, statePath, target, nowStr] = process.argv;",
+    "const now = Number(nowStr);",
+    "recordCooldown({ statePath, cooldownMap: new Map(), target, forceDurationMs: 600000, nowMs: now });",
+  ].join("\n"),
+  "utf8"
+);
+await Promise.all(
+  [0, 1, 2, 3, 4, 5].map(
+    (idx) =>
+      new Promise((resolve, reject) => {
+        const ch = spawn(process.execPath, [cdWorkerPath, concCdPath, "prov" + idx + "/model-" + idx, String(tNow)], {
+          stdio: "pipe",
+        });
+        let errTxt = "";
+        ch.stderr.on("data", (d) => (errTxt += d.toString()));
+        ch.on("exit", (code) => (code === 0 ? resolve() : reject(new Error("cd-worker " + idx + " exit " + code + ": " + errTxt))));
+      })
+  )
+);
+const concLoaded = loadCooldownState(concCdPath, tNow);
+for (let idx = 0; idx < 6; idx++) {
+  assert.equal(concLoaded.has("prov" + idx + "/model-" + idx), true);
+}
+
+// Corrupt live disk cooldown state must fail closed in prompt and retry hooks
+fs.writeFileSync(liveCdPath, "{broken", "utf8");
+const corruptHooks = {};
+let corruptSwitches = 0;
+const corruptQueue = [];
+const disposeCorrupt = await factoryRouterPlugin.setup({
+  location: { directory: "$p0aProjEsc" },
+  session: {
+    hook: async (n, fn) => {
+      corruptHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "auto" }, agent: "executor" }),
+    switchModel: async () => {
+      corruptSwitches++;
+    },
+  },
+});
+try {
+  await assert.rejects(
+    () => corruptHooks.prompt({ sessionID: "ses-corrupt-p", prompt: { text: "Build app" } }),
+    (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
+  );
+  assert.equal(corruptSwitches, 0);
+  const corruptRetryEvt = {
+    sessionID: "ses-corrupt-r",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  corruptHooks.retry(corruptRetryEvt);
+  assert.deepEqual(corruptRetryEvt.decision, { retry: false });
+  const cErrLog = fs.readFileSync(path.join("$p0aCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(cErrLog, /"event":"cooldown_persistence_error"/);
+} finally {
+  await disposeCorrupt();
+}
+
+// 6. Retry exhaustion & dispatch failure cases (no_candidates, all_candidates_cooled, exhausted, switchModel failure, prompt failure)
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+
+const noCandProj = path.join("$p0aCfgEsc", "no-cand-proj");
+fs.mkdirSync(path.join(noCandProj, ".opencode"), { recursive: true });
+fs.writeFileSync(
+  path.join(noCandProj, ".opencode", "opencode-fallback.jsonc"),
+  JSON.stringify({ enabled: true, retry_on_errors: [429], fallback_models: [] }),
+  "utf8"
+);
+const ncHooks = {};
+let ncSwitchCount = 0;
+const disposeNc = await factoryRouterPlugin.setup({
+  location: { directory: noCandProj },
+  session: {
+    hook: async (n, fn) => {
+      ncHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async () => {
+      ncSwitchCount++;
+    },
+  },
+});
+try {
+  const ncRetry = {
+    sessionID: "ses-nc",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  ncHooks.retry(ncRetry);
+  assert.deepEqual(ncRetry.decision, { retry: false });
+  assert.equal(ncSwitchCount, 0);
+} finally {
+  await disposeNc();
+}
+
+// One-candidate project for exhausted, all_candidates_cooled, switchModel fail, prompt fail
+const oneCandProj = path.join("$p0aCfgEsc", "one-cand-proj");
+fs.mkdirSync(path.join(oneCandProj, ".opencode"), { recursive: true });
+fs.writeFileSync(
+  path.join(oneCandProj, ".opencode", "opencode-fallback.jsonc"),
+  JSON.stringify({
+    enabled: true,
+    cooldown_seconds: 180,
+    retry_on_errors: [429],
+    fallback_models: ["kilo/recursive/flint-v1.1:free"],
+  }),
+  "utf8"
+);
+
+// Check exhausted (already tried all candidates) + switchModel failure + prompt failure
+for (const failMode of ["prompt_fail", "switch_fail"]) {
+  if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+  const fHooks = {};
+  let fListener = null;
+  const fQueue = [];
+  let promptCalls = 0;
+  let switchCalls = 0;
+  const disposeF = await factoryRouterPlugin.setup({
+    location: { directory: oneCandProj },
+    session: {
+      hook: async (n, fn) => {
+        fHooks[n] = fn;
+        return { dispose: async () => {} };
+      },
+      get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+      wait: async () => {},
+      switchModel: async () => {
+        switchCalls++;
+        if (failMode === "switch_fail") throw new Error("simulated switch failure");
+      },
+      prompt: async () => {
+        promptCalls++;
+        if (failMode === "prompt_fail") throw new Error("simulated prompt failure");
+      },
+    },
+    event: {
+      subscribe: ({ signal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+            if (fQueue.length > 0) return Promise.resolve({ done: false, value: fQueue.shift() });
+            return new Promise((resolve) => {
+              fListener = resolve;
+              if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+            });
+          },
+        }),
+      }),
+    },
+  });
+  try {
+    const sid = "ses-" + failMode;
+    await fHooks.context({ sessionID: sid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+    const r1 = {
+      sessionID: sid,
+      agent: "executor",
+      model: { providerID: "opencode", id: "flint-40b-free" },
+      error: { statusCode: 429, message: "rate limit" },
+    };
+    fHooks.retry(r1);
+    assert.deepEqual(r1.decision, { retry: false });
+    const ev = { type: "session.execution.failed", data: { sessionID: sid, error: r1.error } };
+    if (fListener) {
+      const fn = fListener;
+      fListener = null;
+      fn({ done: false, value: ev });
+    } else {
+      fQueue.push(ev);
+    }
+    await new Promise((r) => setTimeout(r, 80));
+
+    if (failMode === "switch_fail") {
+      assert.equal(switchCalls, 1);
+      assert.equal(promptCalls, 0);
+    } else {
+      assert.equal(switchCalls, 1);
+      assert.equal(promptCalls, 1);
+      // Now kilo/recursive/flint-v1.1:free also fails -> exhausted must set decision { retry: false }
+      const r2 = {
+        sessionID: sid,
+        agent: "executor",
+        model: { providerID: "kilo", id: "recursive/flint-v1.1:free" },
+        error: { statusCode: 429, message: "rate limit" },
+      };
+      fHooks.retry(r2);
+      assert.deepEqual(r2.decision, { retry: false });
+    }
+  } finally {
+    await disposeF();
+  }
+}
+
+// Explicit all_candidates_cooled check on a fresh session when the only fallback candidate is cooled
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+recordCooldown({
+  statePath: liveCdPath,
+  cooldownMap: new Map(),
+  target: "kilo/recursive/flint-v1.1:free",
+  forceDurationMs: 180000,
+  nowMs: Date.now(),
+});
+const acHooks = {};
+let acSwitchCount = 0;
+const disposeAc = await factoryRouterPlugin.setup({
+  location: { directory: oneCandProj },
+  session: {
+    hook: async (n, fn) => {
+      acHooks[n] = fn;
+      return { dispose: async () => {} };
+    },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async () => {
+      acSwitchCount++;
+    },
+  },
+});
+try {
+  const acRetry = {
+    sessionID: "ses-all-cooled",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  acHooks.retry(acRetry);
+  assert.deepEqual(acRetry.decision, { retry: false });
+  assert.equal(acSwitchCount, 0);
+} finally {
+  await disposeAc();
+}
+
+const fullP0aLog = fs.readFileSync(path.join("$p0aCfgEsc", "factory-auto-router.log"), "utf8");
+assert.match(fullP0aLog, /"event":"no_candidates"/);
+assert.match(fullP0aLog, /"event":"exhausted"/);
+assert.match(fullP0aLog, /"event":"all_candidates_cooled"/);
+assert.match(fullP0aLog, /"event":"fallback_switch_failed"/);
+assert.match(fullP0aLog, /"event":"fallback_prompt_failed"/);
+
+// 7. Item 4: Authoritative retry_on_errors HTTP status matching
+assert.equal(isRetryableFallbackError({ statusCode: 401, message: "Unauthorized" }, [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError("HTTP 401 Unauthorized", [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError({ status: 401, message: "provider.rate-limit" }, [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError({ statusCode: 503, message: "Service Unavailable" }, [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError("503 Service Unavailable", [429], ["custom-limit"]), false);
+assert.equal(isRetryableFallbackError({ statusCode: 429, message: "Too Many Requests" }, [429], ["custom-limit"]), true);
+assert.equal(isRetryableFallbackError("HTTP 429 Too Many Requests", [429], ["custom-limit"]), true);
+assert.equal(isRetryableFallbackError({ type: "provider.free-limit", message: "FreeUsageLimitError" }, [429], ["custom-limit"]), true);
+assert.equal(isRetryableFallbackError("custom-limit triggered", [429], ["custom-limit"]), true);
+
+// 8. Item 2 + C1: Sidecar lock held by live child >10s (11.5s) MUST NOT be stolen; recovers after exit & honors 2.5s corrupt grace
+const sidecarStatePath = path.join("$p0aCfgEsc", "sidecar-live-hold.json");
+const sidecarLockPath = sidecarStatePath + ".lock";
+const sidecarHolderScript = path.join("$p0aCfgEsc", "sidecar-holder.mjs");
+fs.writeFileSync(
+  sidecarHolderScript,
+  [
+    'import fs from "node:fs";',
+    'import { saveCooldownState } from "$p0aLibUri";',
+    'import { syncSleepMs } from "$p0aExecLibUri";',
+    "const [,, statePath, holdMsStr] = process.argv;",
+    "const holdMs = Number(holdMsStr) || 13000;",
+    "let delayed = false;",
+    "const holdFs = {",
+    "  ...fs,",
+    "  existsSync: (p) => {",
+    "    if (!delayed && p === statePath) {",
+    "      delayed = true;",
+    '      console.log("SIDECAR_LOCK_HELD:" + process.pid);',
+    "      syncSleepMs(holdMs);",
+    "    }",
+    "    return fs.existsSync(p);",
+    "  },",
+    "};",
+    "const now = Date.now();",
+    'saveCooldownState(statePath, new Map([["prov/live-holder", now + 600000]]), now, { fsOps: holdFs });',
+    'console.log("SIDECAR_HOLDER_DONE");',
+  ].join("\n"),
+  "utf8"
+);
+
+const holderProc = spawn(process.execPath, [sidecarHolderScript, sidecarStatePath, "13000"], { stdio: "pipe" });
+let holderStdout = "";
+let holderStderr = "";
+holderProc.stderr.on("data", (d) => { holderStderr += d.toString(); });
+await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("Timed out waiting for sidecar holder start: " + holderStderr)), 10000);
+  holderProc.stdout.on("data", (d) => {
+    holderStdout += d.toString();
+    if (holderStdout.includes("SIDECAR_LOCK_HELD:")) {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+  holderProc.on("exit", (code) => {
+    clearTimeout(timer);
+    if (!holderStdout.includes("SIDECAR_LOCK_HELD:")) {
+      reject(new Error("Sidecar holder exited prematurely (" + code + "): " + holderStderr));
+    }
+  });
+});
+
+// Wait 11.5s (>10s) while holder is STILL alive
+await new Promise((r) => setTimeout(r, 11500));
+assert.equal(fs.existsSync(sidecarLockPath), true);
+const lockBeforeAttempt = JSON.parse(fs.readFileSync(sidecarLockPath, "utf8"));
+assert.equal(Number(lockBeforeAttempt.pid), holderProc.pid);
+assert.throws(
+  () => saveCooldownState(sidecarStatePath, new Map([["prov/stealer", Date.now() + 600000]]), Date.now(), { lockTimeoutMs: 400 }),
+  (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_LOCK_TIMEOUT"
+);
+const lockAfterAttempt = JSON.parse(fs.readFileSync(sidecarLockPath, "utf8"));
+assert.equal(lockAfterAttempt.nonce, lockBeforeAttempt.nonce);
+
+const holderExitCode = await new Promise((resolve) => holderProc.on("exit", resolve));
+assert.equal(holderExitCode, 0, "sidecar holder failed: " + holderStderr);
+const afterLiveHold = loadCooldownState(sidecarStatePath, Date.now());
+assert.equal(afterLiveHold.has("prov/live-holder"), true);
+assert.equal(afterLiveHold.has("prov/stealer"), false);
+
+// Dead-PID stale sidecar lock recovery
+fs.writeFileSync(
+  sidecarLockPath,
+  JSON.stringify({ pid: 99999999, nonce: "dead-sidecar-nonce", createdAt: Date.now() - 15000 }),
+  "utf8"
+);
+saveCooldownState(sidecarStatePath, new Map([["prov/recovered-dead", Date.now() + 600000]]), Date.now());
+assert.equal(loadCooldownState(sidecarStatePath, Date.now()).has("prov/recovered-dead"), true);
+
+// Empty and corrupt sidecar locks honor ~2.5s init grace, then recover once aged
+for (const badLockBody of ["", "{corrupt-lock"]) {
+  fs.writeFileSync(sidecarLockPath, badLockBody, "utf8");
+  assert.throws(
+    () => saveCooldownState(sidecarStatePath, new Map([["prov/grace-fail", Date.now() + 600000]]), Date.now(), { lockTimeoutMs: 250, initGraceMs: 2500 }),
+    (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_LOCK_TIMEOUT"
+  );
+  const oldLockDate = new Date(Date.now() - 3500);
+  fs.utimesSync(sidecarLockPath, oldLockDate, oldLockDate);
+  saveCooldownState(sidecarStatePath, new Map([["prov/grace-recovered", Date.now() + 600000]]), Date.now(), { lockTimeoutMs: 500, initGraceMs: 2500 });
+  assert.equal(loadCooldownState(sidecarStatePath, Date.now()).has("prov/grace-recovered"), true);
+}
+
+// 9. Item 6: refreshInventoryIfSupported replaces removed models & disabled providers, preserves on error
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+const invProj = path.join("$p0aCfgEsc", "inv-proj");
+fs.mkdirSync(path.join(invProj, ".opencode"), { recursive: true });
+fs.writeFileSync(
+  path.join(invProj, ".opencode", "opencode-fallback.jsonc"),
+  JSON.stringify({
+    enabled: true,
+    cooldown_seconds: 180,
+    retry_on_errors: [429],
+    fallback_models: [
+      "kilo/recursive/flint-v1.1:free",
+      "openrouter/recursive/flint-v1.1:free",
+      "tokenharbor/deepseek-v4.1-flash:free",
+    ],
+  }),
+  "utf8"
+);
+const invHooks = {};
+const invSwitches = [];
+let invListener = null;
+const invQueue = [];
+let listMode = "prune";
+const invFakeModels = new Map([["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "high" }] }]]);
+const invKiloModels = new Map([["recursive/flint-v1.1:free", { id: "recursive/flint-v1.1:free", cost: [], variants: [] }]]);
+const invOrModels = new Map([["recursive/flint-v1.1:free", { id: "recursive/flint-v1.1:free", cost: [], variants: [] }]]);
+const invThModels = new Map([["deepseek-v4.1-flash:free", { id: "deepseek-v4.1-flash:free", cost: [], variants: [] }]]);
+const invEditor = {
+  list: () => [
+    { provider: { id: "opencode" }, models: invFakeModels },
+    { provider: { id: "kilo" }, models: invKiloModels },
+    { provider: { id: "openrouter" }, models: invOrModels },
+    { provider: { id: "tokenharbor" }, models: invThModels },
+  ],
+  get: (pid) => (pid === "opencode" ? { id: "opencode", models: invFakeModels } : undefined),
+  models: { set: () => {} },
+};
+const disposeInv = await factoryRouterPlugin.setup({
+  location: { directory: invProj },
+  provider: { transform: async (fn) => { fn(invEditor); return { dispose: async () => {} }; } },
+  model: {
+    list: async () => {
+      if (listMode === "throw") throw new Error("transient inventory fetch error");
+      return {
+        data: [
+          { providerID: "opencode", modelID: "flint-40b-free", enabled: true, variants: [{ id: "high" }] },
+          // kilo/recursive/flint-v1.1:free intentionally omitted (removed)
+          { providerID: "openrouter", modelID: "recursive/flint-v1.1:free", enabled: false, variants: [] },
+          { providerID: "tokenharbor", modelID: "deepseek-v4.1-flash:free", enabled: true, variants: [] },
+        ],
+      };
+    },
+  },
+  session: {
+    hook: async (n, fn) => { invHooks[n] = fn; return { dispose: async () => {} }; },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async (arg) => { invSwitches.push(arg); },
+    prompt: async () => {},
+  },
+  event: {
+    subscribe: ({ signal }) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+          if (invQueue.length > 0) return Promise.resolve({ done: false, value: invQueue.shift() });
+          return new Promise((resolve) => {
+            invListener = resolve;
+            if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+          });
+        },
+      }),
+    }),
+  },
+});
+const pushInvEvent = (evt) => {
+  if (invListener) {
+    const res = invListener;
+    invListener = null;
+    res({ done: false, value: evt });
+  } else {
+    invQueue.push(evt);
+  }
+};
+try {
+  listMode = "prune";
+  pushInvEvent({ type: "model.updated" });
+  await new Promise((r) => setTimeout(r, 60));
+
+  const rInv1 = {
+    sessionID: "ses-inv-1",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  invHooks.retry(rInv1);
+  assert.deepEqual(rInv1.decision, { retry: false });
+  pushInvEvent({ type: "session.execution.failed", data: { sessionID: "ses-inv-1", error: rInv1.error } });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(invSwitches.length, 1);
+  assert.equal(invSwitches[0].model.providerID, "tokenharbor");
+
+  // Second refresh throws -> prior inventory MUST be preserved
+  listMode = "throw";
+  pushInvEvent({ type: "provider.updated" });
+  await new Promise((r) => setTimeout(r, 60));
+  const rInv2 = {
+    sessionID: "ses-inv-2",
+    agent: "executor",
+    model: { providerID: "opencode", id: "flint-40b-free" },
+    error: { statusCode: 429, message: "rate limit" },
+  };
+  invHooks.retry(rInv2);
+  assert.deepEqual(rInv2.decision, { retry: false });
+  pushInvEvent({ type: "session.execution.failed", data: { sessionID: "ses-inv-2", error: rInv2.error } });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(invSwitches.length, 2);
+  assert.equal(invSwitches[1].model.providerID, "tokenharbor");
+} finally {
+  await disposeInv();
+}
+
+if (fs.existsSync(liveCdPath)) fs.unlinkSync(liveCdPath);
+console.log("P0A_UNIFIED_FALLBACK_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testP0aMjs -Content $p0aMjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $p0aOut = (& $nodeCmd.Source $testP0aMjs 2>&1 | Out-String)
+        $p0aExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($p0aExit -eq 0) -and ($p0aOut -match 'P0A_UNIFIED_FALLBACK_TESTS_OK')) ("P0-A unified fallback, persisted cooldowns, all-cooled determinism, and 10.2h zero ping-pong tests passed ($($p0aOut.Trim()))")
+
+    # 25. P0-B: Workspace containment (multi-repo parent, sibling traversal block, narrow allowlist, tool.transform enforcement)
+    $p0bRoot = Join-Path $tempRoot 'p0b-multi'
+    $p0bCfg = Join-Path $tempRoot 'p0b-cfg'
+    $p0bSeera = Join-Path $p0bRoot 'seera-coffee'
+    $p0bMidad = Join-Path $p0bRoot 'midad-agency'
+    $p0bWork = Join-Path $p0bRoot '.opencode\work\seera'
+    New-Item -ItemType Directory -Path $p0bSeera, $p0bMidad, $p0bWork, (Join-Path $p0bRoot '.opencode'), (Join-Path $p0bCfg 'lib'), (Join-Path $p0bCfg 'plugins'), (Join-Path $p0bCfg 'workflow') -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $p0bSeera 'index.html') -Content '<html></html>'
+    Write-Utf8NoBom -Path (Join-Path $p0bMidad 'package.json') -Content '{"name":"midad-agency"}'
+    Write-Utf8NoBom -Path (Join-Path $p0bMidad 'secret.js') -Content 'const x = 1;'
+    Write-Utf8NoBom -Path (Join-Path $p0bMidad 'tokens.json') -Content '{"color":"#111"}'
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $p0bCfg 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $p0bCfg 'lib') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $p0bCfg 'plugins\factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $p0bCfg 'workflow\allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $p0bCfg 'opencode-fallback.jsonc') -Force
+
+    $p0bPluginUri = ([System.Uri]::new((Join-Path $p0bCfg 'plugins\factory-auto-router.js'))).AbsoluteUri
+    $p0bLibUri = ([System.Uri]::new((Join-Path $p0bCfg 'lib\workspace-guard.js'))).AbsoluteUri
+    $p0bRootEsc = $p0bRoot.Replace('\', '\\')
+    $p0bSeeraEsc = $p0bSeera.Replace('\', '\\')
+    $p0bMidadEsc = $p0bMidad.Replace('\', '\\')
+    $p0bWorkEsc = $p0bWork.Replace('\', '\\')
+    $p0bCfgEsc = $p0bCfg.Replace('\', '\\')
+    $testP0bMjs = Join-Path $tempRoot 'test-p0b.mjs'
+    $p0bMjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  WorkspaceContainmentError,
+  isMultiRepoParentDir,
+  resolveActiveProjectRoot,
+  evaluateWorkspaceAccess,
+  evaluateShellWorkspaceAccess,
+  loadCrossRepoAllowlist,
+  patternHasParentEscape,
+  inspectWorkStateRoots,
+  extractSessionContextHint,
+} from "$p0bLibUri";
+import factoryRouterPlugin from "$p0bPluginUri";
+
+// 1. Multi-repo parent detection before lock
+assert.equal(isMultiRepoParentDir("$p0bRootEsc"), true);
+assert.equal(isMultiRepoParentDir("$p0bSeeraEsc"), false);
+assert.equal(resolveActiveProjectRoot({ launchDir: "$p0bRootEsc", env: {} }), null);
+
+// Unbounded parent grep before lock must fail closed
+assert.throws(
+  () => evaluateWorkspaceAccess({ toolName: "grep", input: { pattern: "foo" }, launchDir: "$p0bRootEsc", activeRoot: null }),
+  (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+);
+
+// Setup two simultaneously active projects (seera-coffee + beta-shop) where beta-shop STATE.md has NEWER mtime
+fs.writeFileSync(path.join("$p0bWorkEsc", "STATE.md"), "# State\n- **Deliverable Root**: seera-coffee\n", "utf8");
+const betaRoot = path.join("$p0bRootEsc", "beta-shop");
+const betaWork = path.join("$p0bRootEsc", ".opencode", "work", "beta");
+fs.mkdirSync(betaRoot, { recursive: true });
+fs.mkdirSync(betaWork, { recursive: true });
+fs.writeFileSync(path.join(betaRoot, "index.html"), "<html>beta</html>", "utf8");
+fs.writeFileSync(path.join(betaRoot, "secret.js"), "const betaSecret = 1;", "utf8");
+fs.writeFileSync(path.join(betaWork, "STATE.md"), "# State\n- **Deliverable Root**: beta-shop\n", "utf8");
+const future = new Date(Date.now() + 5000);
+fs.utimesSync(path.join(betaWork, "STATE.md"), future, future);
+
+// Global auto-resolution MUST NOT guess newest beta-shop when multiple projects exist
+assert.equal(resolveActiveProjectRoot({ launchDir: "$p0bRootEsc", env: {} }), null);
+// Unbound session in ambiguous multi-project parent must fail closed on global grep
+assert.throws(
+  () => evaluateWorkspaceAccess({ toolName: "grep", input: { pattern: "foo" }, launchDir: "$p0bRootEsc", activeRoot: null }),
+  (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "ambiguous_multi_project"
+);
+
+// Setup live plugin tool.transform (FS aliases + shell)
+const toolsMap = new Map([
+  ["grep", { id: "grep", name: "grep", execute: async (inp) => ({ ok: true, inp }) }],
+  ["glob", { id: "glob", name: "glob", execute: async (inp) => ({ ok: true, inp }) }],
+  ["read", { id: "read", name: "read", execute: async (inp) => ({ ok: true, inp }) }],
+  ["read_file", { id: "read_file", name: "read_file", execute: async (inp) => ({ ok: true, inp }) }],
+  ["list_dir", { id: "list_dir", name: "list_dir", execute: async (inp) => ({ ok: true, inp }) }],
+  ["list", { id: "list", name: "list", execute: async (inp) => ({ ok: true, inp }) }],
+  ["ls", { id: "ls", name: "ls", execute: async (inp) => ({ ok: true, inp }) }],
+  ["write", { id: "write", name: "write", execute: async (inp) => ({ ok: true, inp }) }],
+  ["edit", { id: "edit", name: "edit", execute: async (inp) => ({ ok: true, inp }) }],
+  ["patch", { id: "patch", name: "patch", execute: async (inp) => ({ ok: true, inp }) }],
+  ["apply_patch", { id: "apply_patch", name: "apply_patch", execute: async (inp) => ({ ok: true, inp }) }],
+  ["multiedit", { id: "multiedit", name: "multiedit", execute: async (inp) => ({ ok: true, inp }) }],
+  ["shell", { id: "shell", name: "shell", execute: async (inp) => ({ ok: true, content: "ok" }) }],
+  ["subagent", { id: "subagent", name: "subagent", execute: async (inp, ctx) => { if (ctx && ctx.progress) await ctx.progress({ sessionID: ctx.sessionID + "-child" }); return { ok: true }; } }],
+]);
+const editor = {
+  list: () => Array.from(toolsMap.values()),
+  update: (id, fn) => { fn(toolsMap.get(id)); },
+};
+const hooks = {};
+const disposePlugin = await factoryRouterPlugin.setup({
+  location: { directory: "$p0bRootEsc" },
+  tool: { transform: async (fn) => { fn(editor); return { dispose: async () => {} }; } },
+  session: {
+    hook: async (n, fn) => { hooks[n] = fn; return { dispose: async () => {} }; },
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    switchModel: async () => {},
+  },
+});
+
+try {
+  // Bind Session A -> seera-coffee, Session B -> beta-shop simultaneously
+  await toolsMap.get("write").execute({ path: path.join("$p0bWorkEsc", "phase-1-report.md") }, { sessionID: "sess-seera" });
+  await toolsMap.get("write").execute({ path: path.join(betaWork, "phase-1-report.md") }, { sessionID: "sess-beta" });
+
+  // Session A reads seera-coffee OK, blocked from beta-shop EVEN THOUGH beta-shop STATE.md is newer
+  await toolsMap.get("read").execute({ path: path.join("$p0bSeeraEsc", "index.html") }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(betaRoot, "index.html") }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Session B reads beta-shop OK, blocked from seera-coffee
+  await toolsMap.get("read").execute({ path: path.join(betaRoot, "index.html") }, { sessionID: "sess-beta" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join("$p0bSeeraEsc", "index.html") }, { sessionID: "sess-beta" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Alternative FS tools (read_file / list_dir) blocked on sibling
+  await assert.rejects(
+    () => toolsMap.get("read_file").execute({ path: path.join("$p0bMidadEsc", "secret.js") }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("list_dir").execute({ path: "$p0bMidadEsc" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Shell sibling traversal & alternative interpreters blocked, while project-local shell allowed
+  await toolsMap.get("shell").execute({ command: "node tools/check-assets.js" }, { sessionID: "sess-seera" });
+  await toolsMap.get("shell").execute({ command: "git status --short" }, { sessionID: "sess-seera" });
+  await toolsMap.get("shell").execute({ command: "Get-ChildItem assets" }, { sessionID: "sess-seera" });
+
+  for (const badCmd of [
+    "grep -r secret ../beta-shop",
+    'find "' + betaRoot + '" -name "*.js"',
+    "python -c \"print(open('../beta-shop/secret.js').read())\"",
+    "node -e \"require('fs').readFileSync('" + betaRoot.replace(/\\/g, "\\\\") + "/secret.js')\"",
+    "cd ../midad-agency && ls",
+  ]) {
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: badCmd }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+
+  // Child subagent spawned by Session A inherits seera-coffee binding automatically
+  await toolsMap.get("subagent").execute({ agent: "auditor", prompt: "Audit .opencode/work/seera/phase-1-report.md" }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(betaRoot, "secret.js") }, { sessionID: "sess-seera-child" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Sibling repo & parent-dir grep & ../ traversal blocked for bound Session A
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ path: "$p0bRootEsc", pattern: "foo" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ path: "$p0bMidadEsc", pattern: "x" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ path: "$p0bSeeraEsc", pattern: "../midad-agency/*" }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // Explicit narrow cross-repo readOnly allowlist: allow tokens.json read, deny write, deny sibling secret.js
+  fs.writeFileSync(
+    path.join("$p0bRootEsc", ".opencode", "workspace-allowlist.json"),
+    JSON.stringify({ allowedPaths: [{ path: "midad-agency/tokens.json", readOnly: true }] }),
+    "utf8"
+  );
+  await toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "sess-seera" });
+  await assert.rejects(
+    () => toolsMap.get("write").execute({ path: path.join("$p0bMidadEsc", "tokens.json") }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "cross_repo_readonly"
+  );
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join("$p0bMidadEsc", "secret.js") }, { sessionID: "sess-seera" }),
+    (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  const bLog = fs.readFileSync(path.join("$p0bCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(bLog, /"event":"workspace_containment_blocked"/);
+
+  // Item 5 + W1-W6: Brace expansion, unbalanced braces, .opencode rules, STATE/prompt Deliverable Root rejection, capitalized keys, list/patch/multiedit, shell redirects & home env refs
+  for (const badPat of [
+    "{../sibling/**,src/**}",
+    "src/{../../outside/**,file.js}",
+    "{..,x}/secret",
+    "{src/**,lib/**",
+    "src/**}",
+  ]) {
+    assert.equal(patternHasParentEscape(badPat), true, "patternHasParentEscape must reject: " + badPat);
+    await assert.rejects(
+      () => toolsMap.get("grep").execute({ path: "$p0bSeeraEsc", pattern: badPat }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+    await assert.rejects(
+      () => toolsMap.get("glob").execute({ path: "$p0bSeeraEsc", glob: badPat }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+  assert.equal(patternHasParentEscape("{src/*.js,lib/*.js}"), false);
+
+  // Tightened .opencode access across FS tools and shell
+  fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", "secrets.json"), '{"token":"secret"}', "utf8");
+  fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", ".env"), "API_KEY=secret\n", "utf8");
+  fs.writeFileSync(path.join("$p0bRootEsc", ".opencode", "opencode-fallback.jsonc"), '{"enabled":true}', "utf8");
+  for (const blockedOcFile of [".opencode/secrets.json", ".opencode/.env", ".opencode/work/seera/.env", ".opencode/service.json"]) {
+    const absOc = path.join("$p0bRootEsc", blockedOcFile);
+    await assert.rejects(
+      () => toolsMap.get("read").execute({ path: absOc }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+    await assert.rejects(
+      () => toolsMap.get("write").execute({ path: absOc }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+    assert.throws(
+      () => evaluateShellWorkspaceAccess({ command: "cat " + blockedOcFile, launchDir: "$p0bRootEsc", activeRoot: "$p0bSeeraEsc" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+  // opencode-fallback.jsonc & workspace-allowlist.json are read-only allowed, writes blocked
+  for (const roOcFile of [".opencode/opencode-fallback.jsonc", ".opencode/workspace-allowlist.json"]) {
+    const absRo = path.join("$p0bRootEsc", roOcFile);
+    await toolsMap.get("read").execute({ path: absRo }, { sessionID: "sess-seera" });
+    evaluateShellWorkspaceAccess({ command: "cat " + roOcFile, launchDir: "$p0bRootEsc", activeRoot: "$p0bSeeraEsc" });
+    await assert.rejects(
+      () => toolsMap.get("write").execute({ path: absRo }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "opencode_readonly_config"
+    );
+    assert.throws(
+      () => evaluateShellWorkspaceAccess({ command: "echo {} > " + roOcFile, launchDir: "$p0bRootEsc", activeRoot: "$p0bSeeraEsc" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "opencode_readonly_config"
+    );
+  }
+
+  // W1 & W2: STATE.md and subagent prompt Deliverable Root outside launchDir / fs root / home rejected
+  const fsRootStr = path.parse("$p0bRootEsc").root;
+  const outsideParentStr = path.dirname("$p0bRootEsc");
+  const evilWork = path.join("$p0bRootEsc", ".opencode", "work", "evil-escape");
+  fs.mkdirSync(evilWork, { recursive: true });
+  for (const badRootVal of [fsRootStr, "/", os.homedir(), outsideParentStr]) {
+    fs.writeFileSync(path.join(evilWork, "STATE.md"), "# Evil\n- **Deliverable Root**: " + badRootVal + "\n", "utf8");
+    const validSlugs = inspectWorkStateRoots("$p0bRootEsc").map((r) => r.slug);
+    assert.equal(validSlugs.includes("evil-escape"), false);
+    assert.equal(resolveActiveProjectRoot({ launchDir: "$p0bRootEsc", workSlug: "evil-escape", env: {} }), null);
+    assert.equal(
+      extractSessionContextHint({ toolName: "subagent", input: { prompt: "Deliverable Root: " + badRootVal }, launchDir: "$p0bRootEsc" }).deliverableRoot,
+      null
+    );
+  }
+  await toolsMap.get("write").execute({ path: path.join(evilWork, "plan.md") }, { sessionID: "sess-evil-state" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(outsideParentStr, "outside-secret.txt") }, { sessionID: "sess-evil-state" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await toolsMap.get("subagent").execute({ agent: "auditor", prompt: "Deliverable Root: " + outsideParentStr }, { sessionID: "sess-prompt-esc" });
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ path: path.join(outsideParentStr, "outside-secret.txt") }, { sessionID: "sess-prompt-esc" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // W3 & W4: Capitalized keys, unknown path keys, list/ls/patch/apply_patch/multiedit guarded
+  const midadSecret = path.join("$p0bMidadEsc", "secret.js");
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ Path: midadSecret }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ AbsolutePath: midadSecret }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("write").execute({ TargetFile: midadSecret }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("grep").execute({ SearchPath: "$p0bMidadEsc", pattern: "x" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ filePaths: [path.join("$p0bSeeraEsc", "index.html"), midadSecret] }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("read").execute({ weirdCustomPath: midadSecret }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "unrecognized_path_parameter"
+  );
+  await assert.rejects(
+    () => toolsMap.get("list").execute({ path: "$p0bMidadEsc" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("ls").execute({ path: "$p0bMidadEsc" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("patch").execute({ patchText: "*** Begin Patch\n*** Update File: ../midad-agency/secret.js\n@@\n-1\n+2\n*** End Patch" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+  await assert.rejects(
+    () => toolsMap.get("apply_patch").execute({ patchText: "no file headers" }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED" && err.reason === "patch_missing_target"
+  );
+  await assert.rejects(
+    () => toolsMap.get("multiedit").execute({ edits: [{ filePath: path.join("$p0bSeeraEsc", "index.html") }, { filePath: midadSecret }] }, { sessionID: "sess-seera" }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+  );
+
+  // W6: Shell redirects (>, <) and ~ / home env var refs blocked
+  for (const w6Cmd of [
+    "echo pwn>" + betaRoot + "\\pwn.txt",
+    "echo pwn>../midad-agency/pwn.txt",
+    "type<../midad-agency/secret.js",
+    "cat < ../beta-shop/secret.js",
+    "cat ~/.ssh/id_rsa",
+    "type " + "$" + "HOME/.env",
+    "dir %USERPROFILE%\\secrets",
+    "Get-Content " + "$" + "env:USERPROFILE\\.ssh\\id_rsa",
+  ]) {
+    await assert.rejects(
+      () => toolsMap.get("shell").execute({ command: w6Cmd }, { sessionID: "sess-seera" }),
+      (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+    );
+  }
+} finally {
+  await disposePlugin();
+}
+
+// Single-repo root escape blocked cleanly
+assert.throws(
+  () => evaluateWorkspaceAccess({ toolName: "read", input: { path: path.join("$p0bMidadEsc", "secret.js") }, launchDir: "$p0bSeeraEsc", activeRoot: "$p0bSeeraEsc" }),
+  (err) => err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+);
+console.log("P0B_WORKSPACE_CONTAINMENT_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testP0bMjs -Content $p0bMjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $p0bOut = (& $nodeCmd.Source $testP0bMjs 2>&1 | Out-String)
+        $p0bExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($p0bExit -eq 0) -and ($p0bOut -match 'P0B_WORKSPACE_CONTAINMENT_TESTS_OK')) ("P0-B workspace containment tests passed ($($p0bOut.Trim()))")
+
+    # 26. P0-C: Single-executor concurrency lock + deterministic HTTP server & QA artifact cleanup (success, failure, cancellation, interruption)
+    $p0cRoot = Join-Path $tempRoot 'p0c-proj'
+    $p0cCfg = Join-Path $tempRoot 'p0c-cfg'
+    $p0cWork = Join-Path $p0cRoot '.opencode\work\demo'
+    $p0cTools = Join-Path $p0cRoot 'tools'
+    New-Item -ItemType Directory -Path $p0cWork, $p0cTools, (Join-Path $p0cCfg 'lib'), (Join-Path $p0cCfg 'plugins'), (Join-Path $p0cCfg 'workflow') -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $p0cRoot 'index.html') -Content '<html><body>protected</body></html>'
+    Write-Utf8NoBom -Path (Join-Path $p0cTools 'check-assets.js') -Content '// protected tool'
+    Write-Utf8NoBom -Path (Join-Path $p0cWork 'STATE.md') -Content "Deliverable Root: $p0cRoot`n"
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $p0cCfg 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $p0cCfg 'lib') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $p0cCfg 'plugins\factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $p0cCfg 'workflow\allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $p0cCfg 'opencode-fallback.jsonc') -Force
+
+    $p0cPluginUri = ([System.Uri]::new((Join-Path $p0cCfg 'plugins\factory-auto-router.js'))).AbsoluteUri
+    $p0cLibUri = ([System.Uri]::new((Join-Path $p0cCfg 'lib\executor-guard.js'))).AbsoluteUri
+    $p0cRootEsc = $p0cRoot.Replace('\', '\\')
+    $p0cWorkEsc = $p0cWork.Replace('\', '\\')
+    $p0cToolsEsc = $p0cTools.Replace('\', '\\')
+    $p0cCfgEsc = $p0cCfg.Replace('\', '\\')
+    $testP0cMjs = Join-Path $tempRoot 'test-p0c.mjs'
+    $p0cMjsBody = @"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import {
+  ExecutorConcurrencyError,
+  isPidAlive,
+  spawnOwnedPreviewProcess,
+  terminateOwnedProcess,
+  createExecutorGuard,
+  cleanupTempQaArtifacts,
+} from "$p0cLibUri";
+import factoryRouterPlugin from "$p0cPluginUri";
+
+// 1. BLOCKER 1: Real multi-process atomic lock contention (4 simultaneous processes -> exactly 1 acquires)
+const mpLockPath = path.join("$p0cCfgEsc", "multiprocess-lock.json");
+const lockRacerScript = path.join("$p0cCfgEsc", "lock-racer.mjs");
+fs.writeFileSync(
+  lockRacerScript,
+  [
+    'import { createExecutorGuard } from "$p0cLibUri";',
+    "const [,, lockPath, holdMsStr] = process.argv;",
+    "const holdMs = Number(holdMsStr) || 0;",
+    "const guard = createExecutorGuard({ defaultLockPath: lockPath });",
+    "try {",
+    '  const lease = guard.acquire({ sessionID: "mp-" + process.pid, agent: "executor", description: "race" });',
+    "  if (holdMs > 0) await new Promise((r) => setTimeout(r, holdMs));",
+    "  guard.release(lease.leaseId);",
+    '  console.log("ACQUIRED:" + process.pid);',
+    "} catch (err) {",
+    '  if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {',
+    '    console.log("BLOCKED:" + err.code);',
+    "    process.exit(2);",
+    "  }",
+    "  console.error(err);",
+    "  process.exit(1);",
+    "}",
+  ].join("\n"),
+  "utf8"
+);
+
+const runLockRace = async (count, holdMs) =>
+  Promise.all(
+    Array.from({ length: count }, () =>
+      new Promise((resolve) => {
+        const ch = spawn(process.execPath, [lockRacerScript, mpLockPath, String(holdMs)], { stdio: "pipe" });
+        let out = "";
+        let err = "";
+        ch.stdout.on("data", (d) => (out += d.toString()));
+        ch.stderr.on("data", (d) => (err += d.toString()));
+        ch.on("exit", (code) => resolve({ code, out: out.trim(), err: err.trim() }));
+      })
+    )
+  );
+
+const liveRaceResults = await runLockRace(4, 250);
+assert.equal(liveRaceResults.filter((r) => r.code === 0 && r.out.startsWith("ACQUIRED:")).length, 1);
+assert.equal(liveRaceResults.filter((r) => r.code === 2 && r.out === "BLOCKED:EXECUTOR_CONCURRENCY_BLOCKED").length, 3);
+assert.equal(fs.existsSync(mpLockPath), false);
+
+// 2. Real multi-process stale-lock stress test (8 concurrent processes racing over dead-PID stale lock x2 rounds -> strictly 1 wins, zero clobbering)
+for (let round = 0; round < 2; round++) {
+  fs.writeFileSync(
+    mpLockPath,
+    JSON.stringify({ leaseId: "old-" + round, nonce: "n0-" + round, pid: 99999999, agent: "executor" }),
+    "utf8"
+  );
+  const staleRaceResults = await runLockRace(8, 300);
+  assert.equal(staleRaceResults.filter((r) => r.code === 0 && r.out.startsWith("ACQUIRED:")).length, 1);
+  assert.equal(staleRaceResults.filter((r) => r.code === 2 && r.out === "BLOCKED:EXECUTOR_CONCURRENCY_BLOCKED").length, 7);
+  assert.equal(staleRaceResults.filter((r) => r.code !== 0 && r.code !== 2).length, 0);
+  assert.equal(fs.existsSync(mpLockPath), false);
+}
+
+// 2b. E2: Empty & no-pid ({}) lockfiles honor ~2.5s init grace (<2.5s not stolen; aged >2.5s recovered)
+for (const badExecLock of ["", "{}"]) {
+  fs.writeFileSync(mpLockPath, badExecLock, "utf8");
+  const gGrace = createExecutorGuard({ defaultLockPath: mpLockPath, initGraceMs: 2500 });
+  assert.throws(
+    () => gGrace.acquire({ sessionID: "grace-blocked", agent: "executor", description: "fresh bad lock" }),
+    (err) => err instanceof ExecutorConcurrencyError && err.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+  );
+  const aged = new Date(Date.now() - 3500);
+  fs.utimesSync(mpLockPath, aged, aged);
+  const recoveredLease = gGrace.acquire({ sessionID: "grace-ok", agent: "executor", description: "aged bad lock" });
+  assert.ok(recoveredLease && recoveredLease.leaseId);
+  gGrace.release(recoveredLease.leaseId);
+  assert.equal(fs.existsSync(mpLockPath), false);
+}
+
+// 3. Cross-process release protection: Process B cannot release Process A's active lockfile
+const gHolder = createExecutorGuard({ defaultLockPath: mpLockPath });
+const lHolder = gHolder.acquire({ sessionID: "holder-a", agent: "executor", description: "hold lock" });
+const crossRelScript = path.join("$p0cCfgEsc", "cross-rel.mjs");
+fs.writeFileSync(
+  crossRelScript,
+  [
+    'import { createExecutorGuard } from "$p0cLibUri";',
+    "const g = createExecutorGuard({ defaultLockPath: process.argv[2] });",
+    'try { g.acquire({ sessionID: "b", agent: "executor" }); } catch {}',
+    "g.release(process.argv[3]);",
+  ].join("\n"),
+  "utf8"
+);
+await new Promise((resolve) => spawn(process.execPath, [crossRelScript, mpLockPath, lHolder.leaseId], { stdio: "ignore" }).on("exit", resolve));
+assert.equal(fs.existsSync(mpLockPath), true);
+gHolder.release(lHolder.leaseId);
+
+// 4. BLOCKER 3: PID-reuse mismatch refusal + Unix SIGTERM grace-period escalation checks
+const fakeAliveMap = new Set([55555]);
+const sentSignals = [];
+const mismatchRes = await terminateOwnedProcess(
+  {
+    pid: 55555,
+    owned: true,
+    ownershipToken: "tok-a",
+    processCreationTime: "2026-12-06T10:00:00Z",
+    commandFingerprint: "owned-server.js",
+  },
+  {
+    identityFn: () => ({ pid: 55555, creationTime: "2026-12-06T11:00:00Z", commandLine: "unrelated.exe" }),
+    killFn: (pid, sig) => sentSignals.push([pid, sig]),
+    isAliveFn: (pid) => fakeAliveMap.has(pid),
+  }
+);
+assert.equal(mismatchRes.refused, true);
+assert.equal(sentSignals.length, 0);
+
+// Unix SIGTERM with graceful exit -> no SIGKILL
+const unixSig1 = [];
+let unixAlive1 = true;
+const unixGraceOk = await terminateOwnedProcess(
+  {
+    pid: 66666,
+    owned: true,
+    ownershipToken: "tok-b",
+    processCreationTime: "T1",
+    commandFingerprint: "preview.js",
+  },
+  {
+    platform: "linux",
+    graceMs: 120,
+    pollMs: 20,
+    identityFn: () => ({ pid: 66666, creationTime: "T1", commandLine: "node preview.js" }),
+    isAliveFn: () => unixAlive1,
+    killFn: (_pid, sig) => {
+      unixSig1.push(sig);
+      if (sig === "SIGTERM") setTimeout(() => { unixAlive1 = false; }, 35);
+    },
+  }
+);
+assert.deepEqual(unixSig1, ["SIGTERM"]);
+assert.equal(unixGraceOk.stopped, true);
+assert.equal(unixGraceOk.escalated, false);
+
+// Unix SIGTERM stubborn process -> waits full graceMs before escalating to SIGKILL
+const unixSig2 = [];
+let unixAlive2 = true;
+const tStartGrace = Date.now();
+const unixEsc = await terminateOwnedProcess(
+  {
+    pid: 77777,
+    owned: true,
+    ownershipToken: "tok-c",
+    processCreationTime: "T2",
+    commandFingerprint: "preview2.js",
+  },
+  {
+    platform: "linux",
+    graceMs: 120,
+    pollMs: 25,
+    identityFn: () => ({ pid: 77777, creationTime: "T2", commandLine: "node preview2.js" }),
+    isAliveFn: () => unixAlive2,
+    killFn: (_pid, sig) => {
+      unixSig2.push({ sig, elapsed: Date.now() - tStartGrace });
+      if (sig === "SIGKILL") unixAlive2 = false;
+    },
+  }
+);
+assert.equal(unixSig2[0].sig, "SIGTERM");
+assert.equal(unixSig2[1].sig, "SIGKILL");
+assert.ok(unixSig2[1].elapsed >= 95);
+assert.equal(unixEsc.stopped, true);
+assert.equal(unixEsc.escalated, true);
+
+// 5. Spawn an unrelated live process whose PID will appear in stdout AND untrusted metadata.pid (must NEVER be killed)
+const unrelatedProc = spawn(
+  process.execPath,
+  ["-e", "setInterval(()=>{}, 10000);"],
+  { detached: true, stdio: "ignore", windowsHide: true }
+);
+unrelatedProc.unref();
+assert.equal(isPidAlive(unrelatedProc.pid), true);
+
+function spawnOwnedServer() {
+  const rec = spawnOwnedPreviewProcess({
+    command: process.execPath,
+    args: ["-e", "require('node:http').createServer((q,s)=>s.end('ok')).listen(0,'127.0.0.1');setInterval(()=>{},10000);"],
+    cwd: "$p0cRootEsc",
+    commandFingerprint: "createServer",
+  });
+  assert.equal(rec.owned, true);
+  assert.equal(isPidAlive(rec.pid), true);
+  return rec;
+}
+
+let mode = "block_concurrent";
+let activeCount = 0;
+let eventListener = null;
+const eventQueue = [];
+const spawnedRecs = [];
+
+// Pre-seed user files matching QA/report patterns (Item 1: must survive cleanup even after read/edit/overwrite)
+const preExistingUserFiles = [
+  path.join("$p0cRootEsc", "test_parser.js"),
+  path.join("$p0cRootEsc", "qa-smoke.js"),
+  path.join("$p0cRootEsc", "apply-fixes.mjs"),
+  path.join("$p0cRootEsc", "phase-1-report.md"),
+];
+for (const pf of preExistingUserFiles) {
+  fs.writeFileSync(pf, "// pre-existing user file: " + path.basename(pf) + "\n", "utf8");
+}
+
+const toolsMap = new Map([
+  ["read", {
+    id: "read",
+    name: "read",
+    execute: async (inp) => ({ content: fs.readFileSync(inp.path, "utf8") }),
+  }],
+  ["edit", {
+    id: "edit",
+    name: "edit",
+    execute: async (inp) => {
+      fs.appendFileSync(inp.path, "// edited\n", "utf8");
+      return { ok: true };
+    },
+  }],
+  ["edit_file", {
+    id: "edit_file",
+    name: "edit_file",
+    execute: async (inp) => {
+      fs.appendFileSync(inp.path, "// edit_file\n", "utf8");
+      return { ok: true };
+    },
+  }],
+  ["write", {
+    id: "write",
+    name: "write",
+    execute: async (inp) => {
+      fs.writeFileSync(inp.path, "// temp qa", "utf8");
+      return { ok: true };
+    },
+  }],
+  ["write_file", {
+    id: "write_file",
+    name: "write_file",
+    execute: async (inp) => {
+      fs.writeFileSync(inp.path, "// temp qa write_file", "utf8");
+      return { ok: true };
+    },
+  }],
+  ["shell", {
+    id: "shell",
+    name: "shell",
+    execute: async () => {
+      const rec = spawnOwnedServer();
+      spawnedRecs.push(rec);
+      return {
+        content: "Owned pid=" + rec.pid + "; Unrelated existing service PID: " + unrelatedProc.pid,
+        metadata: {
+          pid: unrelatedProc.pid,
+          previewPid: unrelatedProc.pid,
+          ownedProcess: rec,
+        },
+      };
+    },
+  }],
+  ["subagent", {
+    id: "subagent",
+    name: "subagent",
+    execute: async (inp, ctx) => {
+      if (inp.agent === "auditor") {
+        return { output: { status: "completed", output: "audit ok" } };
+      }
+      activeCount++;
+      const childId = "child-" + activeCount;
+      if (ctx && typeof ctx.progress === "function") await ctx.progress({ sessionID: childId });
+
+      if (mode === "block_concurrent") {
+        // Attempt duplicate overlapping executor INSIDE active executor turn -> must fail closed!
+        await assert.rejects(
+          () => toolsMap.get("subagent").execute({ agent: "executor", description: "duplicate executor" }, { sessionID: "parent-1" }),
+          (err) => err instanceof ExecutorConcurrencyError && err.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+        );
+        // Concurrent read-only auditor MUST still work cleanly
+        const aud = await toolsMap.get("subagent").execute({ agent: "auditor", description: "audit ok" }, { sessionID: "parent-1" });
+        assert.equal(aud.output.status, "completed");
+        await toolsMap.get("shell").execute({ command: "python -m http.server 8123" }, { sessionID: childId });
+        // Read & edit/overwrite pre-existing QA-named files (must NOT be tracked or deleted)
+        for (const pf of preExistingUserFiles) {
+          await toolsMap.get("read").execute({ path: pf }, { sessionID: childId });
+        }
+        await toolsMap.get("edit").execute({ path: path.join("$p0cRootEsc", "test_parser.js") }, { sessionID: childId });
+        await toolsMap.get("edit").execute({ path: path.join("$p0cRootEsc", "qa-smoke.js") }, { sessionID: childId });
+        await toolsMap.get("edit_file").execute({ path: path.join("$p0cRootEsc", "apply-fixes.mjs") }, { sessionID: childId });
+        await toolsMap.get("write").execute({ path: path.join("$p0cRootEsc", "phase-1-report.md") }, { sessionID: childId });
+        // Newly created temp QA files (MUST be tracked and deleted)
+        await toolsMap.get("write").execute({ path: path.join("$p0cRootEsc", "qa-temp.mjs") }, { sessionID: childId });
+        await toolsMap.get("write_file").execute({ path: path.join("$p0cRootEsc", "verify_tmp_new.mjs") }, { sessionID: childId });
+        return { output: { status: "completed", output: "done" } };
+      }
+      if (mode === "failure") {
+        await toolsMap.get("shell").execute({ command: "npx serve ." }, { sessionID: childId });
+        await toolsMap.get("write").execute({ path: path.join("$p0cRootEsc", "test_qv.mjs") }, { sessionID: childId });
+        throw new Error("simulated executor failure");
+      }
+      if (mode === "cancellation") {
+        await toolsMap.get("shell").execute({ command: "python -m http.server 8124" }, { sessionID: childId });
+        await toolsMap.get("write").execute({ path: path.join("$p0cRootEsc", "phase-3-audit.md") }, { sessionID: childId });
+        await new Promise((resolve, reject) => {
+          if (ctx.signal.aborted) return reject(new Error("aborted"));
+          ctx.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      if (mode === "background_interrupt") {
+        await toolsMap.get("shell").execute({ command: "http-server -p 8125" }, { sessionID: childId });
+        await toolsMap.get("write").execute({ path: path.join("$p0cRootEsc", "qa-bg-interrupt.mjs") }, { sessionID: childId });
+        return { output: { sessionID: childId, status: "running" }, metadata: { sessionID: childId, status: "running" } };
+      }
+      return { output: { status: "completed" } };
+    },
+  }],
+]);
+
+const editor = {
+  list: () => Array.from(toolsMap.values()),
+  update: (id, fn) => { fn(toolsMap.get(id)); },
+};
+
+const disposePlugin = await factoryRouterPlugin.setup({
+  location: { directory: "$p0cRootEsc" },
+  tool: { transform: async (fn) => { fn(editor); return { dispose: async () => {} }; } },
+  session: {
+    hook: async () => ({ dispose: async () => {} }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "maestro" }),
+    switchModel: async () => {},
+  },
+  event: {
+    subscribe: ({ signal }) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          if (signal && signal.aborted) return Promise.resolve({ done: true, value: undefined });
+          if (eventQueue.length > 0) return Promise.resolve({ done: false, value: eventQueue.shift() });
+          return new Promise((resolve) => {
+            eventListener = resolve;
+            if (signal) signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+          });
+        },
+      }),
+    }),
+  },
+});
+
+const assertProtectedIntact = () => {
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "index.html")), true);
+  assert.equal(fs.existsSync(path.join("$p0cToolsEsc", "check-assets.js")), true);
+  assert.equal(fs.existsSync(path.join("$p0cWorkEsc", "STATE.md")), true);
+};
+
+try {
+  // Case 1: Duplicate blocked + auditor allowed + cleanup on SUCCESS + unrelated process stays alive!
+  mode = "block_concurrent";
+  await toolsMap.get("subagent").execute({ agent: "executor", description: "phase 1" }, { sessionID: "p1" });
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "qa-temp.mjs")), false);
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "verify_tmp_new.mjs")), false);
+  for (const pf of preExistingUserFiles) {
+    assert.equal(fs.existsSync(pf), true, "Pre-existing file must survive cleanup: " + pf);
+  }
+  assert.match(fs.readFileSync(path.join("$p0cRootEsc", "test_parser.js"), "utf8"), /\/\/ edited/);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
+  assertProtectedIntact();
+
+  // E3: Symlink & out-of-root QA artifact cleanup safety (never unlink symlink target or files outside deliverableRoot)
+  const outsideKeepTarget = path.join("$p0cCfgEsc", "symlink-target-keep.js");
+  fs.writeFileSync(outsideKeepTarget, "// SYMLINK_TARGET_MUST_SURVIVE\n", "utf8");
+  const outsideQaPath = path.join("$p0cCfgEsc", "qa-outside.js");
+  fs.writeFileSync(outsideQaPath, "// OUTSIDE_MUST_SURVIVE\n", "utf8");
+  assert.equal(cleanupTempQaArtifacts({ trackedPaths: [outsideQaPath], deliverableRoot: "$p0cRootEsc", workDir: "$p0cWorkEsc" }).removed.length, 0);
+  assert.equal(cleanupTempQaArtifacts({ trackedPaths: [path.join("$p0cRootEsc", "qa-smoke.js")], deliverableRoot: null, workDir: "$p0cWorkEsc" }).removed.length, 0);
+  assert.equal(fs.existsSync(outsideQaPath), true);
+
+  const symQaPath = path.join("$p0cRootEsc", "qa-symlink.js");
+  let createdOsFileSymlink = false;
+  try {
+    fs.symlinkSync(outsideKeepTarget, symQaPath, "file");
+    createdOsFileSymlink = true;
+  } catch {}
+  if (createdOsFileSymlink) {
+    const symGuard = createExecutorGuard();
+    assert.equal(symGuard.trackCreatedArtifact("sym-sess", symQaPath, "$p0cRootEsc", "$p0cWorkEsc"), false);
+    const symClean = cleanupTempQaArtifacts({ trackedPaths: [symQaPath], deliverableRoot: "$p0cRootEsc", workDir: "$p0cWorkEsc" });
+    assert.equal(symClean.removed.length, 0);
+    assert.equal(fs.existsSync(outsideKeepTarget), true);
+    try { fs.unlinkSync(symQaPath); } catch {}
+  } else {
+    // Non-admin Windows fallback: real directory junction + lstatSync symlink verification
+    const juncTargetDir = path.join("$p0cCfgEsc", "junc-target");
+    fs.mkdirSync(juncTargetDir, { recursive: true });
+    const juncTargetFile = path.join(juncTargetDir, "qa-junc.js");
+    fs.writeFileSync(juncTargetFile, "// JUNCTION_TARGET_KEEP\n", "utf8");
+    const juncLinkDir = path.join("$p0cRootEsc", "qa-junc-dir");
+    try {
+      fs.symlinkSync(juncTargetDir, juncLinkDir, "junction");
+      const juncClean = cleanupTempQaArtifacts({ trackedPaths: [path.join(juncLinkDir, "qa-junc.js")], deliverableRoot: "$p0cRootEsc", workDir: "$p0cWorkEsc" });
+      assert.equal(juncClean.removed.length, 0);
+      assert.equal(fs.existsSync(juncTargetFile), true);
+    } finally {
+      try { fs.rmdirSync(juncLinkDir); } catch {}
+    }
+    const simSymPath = path.join("$p0cRootEsc", "qa-symlink-sim.js");
+    fs.writeFileSync(simSymPath, "// SIM_SYMLINK\n", "utf8");
+    const origLstat = fs.lstatSync;
+    fs.lstatSync = (p, ...rest) => {
+      if (path.resolve(String(p)) === path.resolve(simSymPath)) {
+        return { isFile: () => true, isSymbolicLink: () => true };
+      }
+      return origLstat.call(fs, p, ...rest);
+    };
+    try {
+      const symGuard = createExecutorGuard();
+      assert.equal(symGuard.trackCreatedArtifact("sym-sess", simSymPath, "$p0cRootEsc", "$p0cWorkEsc"), false);
+      const symClean = cleanupTempQaArtifacts({ trackedPaths: [simSymPath], deliverableRoot: "$p0cRootEsc", workDir: "$p0cWorkEsc" });
+      assert.equal(symClean.removed.length, 0);
+      assert.equal(fs.existsSync(simSymPath), true);
+    } finally {
+      fs.lstatSync = origLstat;
+      try { fs.unlinkSync(simSymPath); } catch {}
+    }
+  }
+
+  // Case 2: Sequential reuse + cleanup on FAILURE
+  mode = "failure";
+  await assert.rejects(
+    () => toolsMap.get("subagent").execute({ agent: "executor", description: "phase 2 fail" }, { sessionID: "p1" }),
+    /simulated executor failure/
+  );
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "test_qv.mjs")), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
+  assertProtectedIntact();
+
+  // Case 3: Cleanup on CANCELLATION (AbortController)
+  mode = "cancellation";
+  const ac = new AbortController();
+  const cProm = toolsMap.get("subagent").execute({ agent: "executor", description: "phase 3 cancel" }, { sessionID: "p1", signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 40));
+  ac.abort();
+  await assert.rejects(() => cProm, /aborted/);
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "phase-3-audit.md")), false);
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
+  assertProtectedIntact();
+
+  // Case 4: Background executor blocks second executor + cleanup on INTERRUPTION event
+  mode = "background_interrupt";
+  await toolsMap.get("subagent").execute({ agent: "executor", background: true, description: "phase 4 bg" }, { sessionID: "p1" });
+  await assert.rejects(
+    () => toolsMap.get("subagent").execute({ agent: "executor", description: "dup while bg running" }, { sessionID: "p1" }),
+    (err) => err instanceof ExecutorConcurrencyError && err.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+  );
+  const bgChild = "child-" + activeCount;
+  const intEvt = { type: "session.execution.interrupted", data: { sessionID: bgChild } };
+  if (eventListener) {
+    const res = eventListener;
+    eventListener = null;
+    res({ done: false, value: intEvt });
+  } else {
+    eventQueue.push(intEvt);
+  }
+  for (let w = 0; w < 60 && (fs.existsSync(path.join("$p0cRootEsc", "qa-bg-interrupt.mjs")) || isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid)); w++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(fs.existsSync(path.join("$p0cRootEsc", "qa-bg-interrupt.mjs")), false);
+  for (const pf of preExistingUserFiles) {
+    assert.equal(fs.existsSync(pf), true, "Pre-existing file must survive Case 4 cleanup: " + pf);
+  }
+  assert.equal(isPidAlive(spawnedRecs[spawnedRecs.length - 1].pid), false);
+  assert.equal(isPidAlive(unrelatedProc.pid), true);
+  assertProtectedIntact();
+
+  const cLog = fs.readFileSync(path.join("$p0cCfgEsc", "factory-auto-router.log"), "utf8");
+  assert.match(cLog, /"event":"executor_concurrency_blocked"/);
+  assert.match(cLog, /"event":"executor_cleanup"/);
+} finally {
+  try {
+    process.kill(unrelatedProc.pid, "SIGKILL");
+  } catch {}
+  await disposePlugin();
+}
+console.log("P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK");
+"@
+    Write-Utf8NoBom -Path $testP0cMjs -Content $p0cMjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $p0cOut = (& $nodeCmd.Source $testP0cMjs 2>&1 | Out-String)
+        $p0cExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($p0cExit -eq 0) -and ($p0cOut -match 'P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK')) ("P0-C single-executor concurrency lock and 4-mode cleanup tests passed ($($p0cOut.Trim()))")
+
+    # 27. Documentation unification & Workspace Guard security boundary checks (Item 7)
+    $docPaths = @(
+        'README.md',
+        'workflow\README.md',
+        'workflow\SKILLS-AND-PLUGINS-GUIDE.md',
+        'workflow\MODEL-BENCHMARKS-GUIDE.md'
+    )
+    foreach ($docRel in $docPaths) {
+        $docFull = Join-Path $SourceRoot $docRel
+        $docRaw = [System.IO.File]::ReadAllText($docFull, [System.Text.Encoding]::UTF8)
+        $docLines = @($docRaw -split "`r?`n")
+        $badLegacyHits = @()
+        foreach ($line in $docLines) {
+            if ($line -match 'opencode-runtime-fallback') {
+                if (($line -match 'youngbinkim0/opencode-fallback') -or ($line -match 'opencode-runtime-fallback@') -or ($line -notmatch '(?:replaces|removed in v2\.3|Never install, configure, or allowlist)')) {
+                    $badLegacyHits += $line.Trim()
+                }
+            }
+        }
+        Assert-True ($badLegacyHits.Count -eq 0) ("$docRel contains zero instructions to install/allowlist opencode-runtime-fallback")
+        Assert-True ($docRaw -match 'factory-auto-router') ("$docRel documents factory-auto-router")
+        if ($docRel -ne 'workflow\MODEL-BENCHMARKS-GUIDE.md') {
+            Assert-True ($docRaw -match 'opencode-dcp') ("$docRel documents opencode-dcp")
+            Assert-True (($docRaw -match 'application-layer') -and ($docRaw -match '(?i)not\b[^\r\n]*(?:OS|kernel|container)')) ("$docRel documents Workspace Guard application-layer shell boundary")
+        }
+    }
+
     Write-Host ''
-    Write-Host '[PASS] All 23 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, and cross-edition PowerShell assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 27 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, and docs-boundary assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

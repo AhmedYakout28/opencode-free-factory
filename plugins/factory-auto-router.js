@@ -1,201 +1,101 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_COOLDOWN_MS,
+  MAX_COOLDOWN_MS,
+  FALLBACK_CONTINUATION_PROMPT,
+  CooldownPersistenceError,
+  NoHealthyRouteError,
+  stripJsoncComments,
+  parseModelRef,
+  formatModelRef,
+  parseCooldownFromError,
+  isRetryableFallbackError,
+  loadCooldownState,
+  saveCooldownState,
+  getEffectiveCooldownExpiry,
+  isModelInActiveCooldown,
+  recordCooldown,
+  isProjectFallbackDisabled,
+  readFallbackConfig,
+  planUnifiedFallback,
+} from "../lib/cooldown-fallback.js";
+
+import {
+  WorkspaceContainmentError,
+  normalizeFsPath,
+  isPathInsideRoot,
+  isMultiRepoParentDir,
+  loadCrossRepoAllowlist,
+  inspectWorkStateRoots,
+  extractSessionContextHint,
+  resolveActiveProjectRoot,
+  evaluateWorkspaceAccess,
+  evaluateShellWorkspaceAccess,
+  patternHasParentEscape,
+  expandPatternBraces,
+} from "../lib/workspace-guard.js";
+import {
+  ExecutorConcurrencyError,
+  isWriteCapableAgent,
+  isTempQaArtifactPath,
+  extractPreviewServerPatterns,
+  isPidAlive,
+  getProcessIdentity,
+  spawnOwnedPreviewProcess,
+  verifyOwnedProcessIdentity,
+  terminateOwnedProcess,
+  createExecutorGuard,
+  cleanupPreviewProcesses,
+  cleanupTempQaArtifacts,
+} from "../lib/executor-guard.js";
+
+export {
+  CooldownPersistenceError,
+  NoHealthyRouteError,
+  stripJsoncComments,
+  parseModelRef,
+  formatModelRef,
+  parseCooldownFromError,
+  isRetryableFallbackError,
+  loadCooldownState,
+  saveCooldownState,
+  getEffectiveCooldownExpiry,
+  isModelInActiveCooldown,
+  recordCooldown,
+  isProjectFallbackDisabled,
+  readFallbackConfig,
+  planUnifiedFallback,
+  WorkspaceContainmentError,
+  normalizeFsPath,
+  isPathInsideRoot,
+  isMultiRepoParentDir,
+  loadCrossRepoAllowlist,
+  inspectWorkStateRoots,
+  extractSessionContextHint,
+  resolveActiveProjectRoot,
+  evaluateWorkspaceAccess,
+  evaluateShellWorkspaceAccess,
+  patternHasParentEscape,
+  expandPatternBraces,
+  ExecutorConcurrencyError,
+  isWriteCapableAgent,
+  isTempQaArtifactPath,
+  extractPreviewServerPatterns,
+  isPidAlive,
+  getProcessIdentity,
+  spawnOwnedPreviewProcess,
+  verifyOwnedProcessIdentity,
+  terminateOwnedProcess,
+  createExecutorGuard,
+  cleanupPreviewProcesses,
+  cleanupTempQaArtifacts,
+};
 
 const PLUGIN_ID = "factory-auto-router";
 const AUTO_PROVIDER_ID = "opencode";
 const AUTO_MODEL_ID = "auto";
-const DEFAULT_COOLDOWN_MS = 180 * 1000;
-const MAX_COOLDOWN_MS = 12 * 60 * 60 * 1000;
-
-export class NoHealthyRouteError extends Error {
-  constructor({ preset, role, cooledCount, earliestRetryAtMs = null, retryAfterMs = 0 }) {
-    const retrySec = Math.ceil(Math.max(0, Number(retryAfterMs) || 0) / 1000);
-    const retryHint = retrySec > 0 ? `; earliest retry in ${retrySec}s` : "";
-    super(`No healthy non-cooled route available for preset '${preset}' and role '${role}' (${cooledCount} candidate(s) in cooldown${retryHint})`);
-    this.name = "NoHealthyRouteError";
-    this.code = "NO_HEALTHY_ROUTE";
-    this.preset = preset;
-    this.role = role;
-    this.cooledCount = cooledCount;
-    this.earliestRetryAtMs = earliestRetryAtMs;
-    this.retryAfterMs = Math.max(0, Number(retryAfterMs) || 0);
-  }
-}
-
-export function parseCooldownFromError(errorObj, defaultCooldownMs = DEFAULT_COOLDOWN_MS) {
-  let errStr = "";
-  try {
-    errStr = typeof errorObj === "string" ? errorObj : JSON.stringify(errorObj || "");
-  } catch {
-    errStr = String(errorObj || "");
-  }
-  const retryableRe = /(?:429|503|529|provider\.free-limit|FreeUsageLimitError|rate[_ ]limit|free usage limit|free-models-per-day|quota|tenant.*quota|unavailable|overloaded|timed? out)/i;
-  if (!retryableRe.test(errStr)) {
-    return null;
-  }
-
-  let parsedRetryMs = Number(
-    errorObj && typeof errorObj === "object"
-      ? (errorObj.retryAfterMs ?? errorObj.retry_after_ms ?? (errorObj.data && errorObj.data.retryAfterMs))
-      : NaN
-  );
-  if (!Number.isFinite(parsedRetryMs) || parsedRetryMs <= 0) {
-    const m = errStr.match(/"retryAfterMs"\s*:\s*(\d+)/);
-    if (m) parsedRetryMs = Number(m[1]);
-  }
-
-  const floorMs = Number.isFinite(Number(defaultCooldownMs)) && Number(defaultCooldownMs) > 0
-    ? Number(defaultCooldownMs)
-    : DEFAULT_COOLDOWN_MS;
-  const rawDuration = Number.isFinite(parsedRetryMs) && parsedRetryMs > 0 ? parsedRetryMs : floorMs;
-  const durationMs = Math.min(MAX_COOLDOWN_MS, Math.max(floorMs, rawDuration));
-
-  const providerWide = /(?:provider\.free-limit|FreeUsageLimitError|free usage limit reached|free-models-per-day|tenant\s+\S+\s+quota\s+exceeded)/i.test(errStr);
-  return { durationMs, providerWide };
-}
-
-export function loadCooldownState(statePath, nowMs = Date.now()) {
-  const map = new Map();
-  try {
-    if (!statePath || !fs.existsSync(statePath)) return map;
-    const raw = fs.readFileSync(statePath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      for (const [k, v] of Object.entries(parsed)) {
-        const exp = Number(v);
-        if (Number.isFinite(exp) && exp > nowMs) {
-          map.set(k, exp);
-        }
-      }
-    }
-  } catch {
-    // Corrupted or unreadable state must never break routing
-  }
-  return map;
-}
-
-export function saveCooldownState(statePath, cooldownMap, nowMs = Date.now()) {
-  try {
-    if (!statePath || !(cooldownMap instanceof Map)) return;
-    const out = {};
-    for (const [k, v] of cooldownMap.entries()) {
-      const exp = Number(v);
-      if (Number.isFinite(exp) && exp > nowMs) {
-        out[k] = exp;
-      }
-    }
-    fs.writeFileSync(statePath, JSON.stringify(out, null, 2) + "\n", "utf8");
-  } catch {
-    // Persistence errors must never break routing
-  }
-}
-
-export function isModelInActiveCooldown(baseId, cooldownMap, nowMs = Date.now()) {
-  if (!baseId || !(cooldownMap instanceof Map) || cooldownMap.size === 0) return false;
-  try {
-    const parts = parseModelRef(baseId);
-    const mExp = cooldownMap.get(parts.baseId) || 0;
-    const pExp = cooldownMap.get(`provider:${parts.providerID}`) || 0;
-    return mExp > nowMs || pExp > nowMs;
-  } catch {
-    return false;
-  }
-}
-
-export function isProjectFallbackDisabled(projectDir) {
-  try {
-    if (!projectDir) return false;
-    const fbFile = path.join(projectDir, ".opencode", "opencode-fallback.jsonc");
-    if (!fs.existsSync(fbFile)) return false;
-    const raw = fs.readFileSync(fbFile, "utf8");
-    const parsed = JSON.parse(stripJsoncComments(raw));
-    return Boolean(parsed && parsed.enabled === false);
-  } catch {
-    return false;
-  }
-}
-
-export function stripJsoncComments(text) {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    const next = i + 1 < text.length ? text[i + 1] : "";
-
-    if (inLineComment) {
-      if (ch === "\r" || ch === "\n") {
-        inLineComment = false;
-        out += ch;
-      }
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (ch === "*" && next === "/") {
-        inBlockComment = false;
-        i++;
-      } else if (ch === "\r" || ch === "\n") {
-        out += ch;
-      }
-      continue;
-    }
-
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    out += ch;
-  }
-
-  return out;
-}
-
-export function parseModelRef(ref) {
-  const trimmed = String(ref || "").trim();
-  const slashIdx = trimmed.indexOf("/");
-  if (slashIdx < 1 || slashIdx >= trimmed.length - 1) {
-    throw new Error(`Invalid model reference '${ref}'`);
-  }
-  const providerID = trimmed.slice(0, slashIdx);
-  const rest = trimmed.slice(slashIdx + 1);
-  const hashIdx = rest.indexOf("#");
-  const id = hashIdx >= 0 ? rest.slice(0, hashIdx) : rest;
-  const variant = hashIdx >= 0 ? rest.slice(hashIdx + 1) : undefined;
-  return {
-    providerID,
-    id,
-    baseId: `${providerID}/${id}`,
-    variant: variant && variant.length > 0 ? variant : undefined,
-  };
-}
 
 export function mapAgentToRole(agentId) {
   const norm = String(agentId || "").trim().toLowerCase();
@@ -212,8 +112,12 @@ export function classifyPromptComplexity(promptText, fileCount = 0) {
   if (
     files >= 2 ||
     text.length >= 320 ||
-    /\b(architect(?:ure)?|refactor|multi-?file|migrat(?:e|ion)|security|audit|design|benchmark|race[- ]?condition|concurrency|debug(?:ging)?|root[- ]?cause)\b/i.test(text) ||
-    /(?:\u0645\u0639\u0645\u0627\u0631\u064a\u0629|\u0647\u064a\u0643\u0644\u0629|\u0625\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629|\u0627\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629|\u0645\u0631\u0627\u062c\u0639\u0629|\u062a\u062f\u0642\u064a\u0642|\u062e\u0637\u0629|\u062a\u0635\u0645\u064a\u0645|\u062a\u062d\u0642\u064a\u0642|\u0639\u0637\u0644|\u062e\u0637\u0623 \u0645\u0639\u0642\u062f|\u0639\u062f\u0629 \u0645\u0644\u0641\u0627\u062a)/.test(text)
+    /\b(architect(?:ure)?|refactor|multi-?file|migrat(?:e|ion)|security|audit|design|benchmark|race[- ]?condition|concurrency|debug(?:ging)?|root[- ]?cause)\b/i.test(
+      text
+    ) ||
+    /(?:\u0645\u0639\u0645\u0627\u0631\u064a\u0629|\u0647\u064a\u0643\u0644\u0629|\u0625\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629|\u0627\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629|\u0645\u0631\u0627\u062c\u0639\u0629|\u062a\u062f\u0642\u064a\u0642|\u062e\u0637\u0629|\u062a\u0635\u0645\u064a\u0645|\u062a\u062d\u0642\u064a\u0642|\u0639\u0637\u0644|\u062e\u0637\u0623 \u0645\u0639\u0642\u062f|\u0639\u062f\u0629 \u0645\u0644\u0641\u0627\u062a)/.test(
+      text
+    )
   ) {
     return "complex";
   }
@@ -221,10 +125,10 @@ export function classifyPromptComplexity(promptText, fileCount = 0) {
   if (
     files === 0 &&
     text.length <= 120 &&
-    (
-      /\b(typo|rename|comment|format|lint|pong|hello|hi|test|status|explain briefly|reply with)\b/i.test(text) ||
-      /(?:\u062a\u0631\u062c\u0645\u0629|\u062e\u0637\u0623 \u0627\u0645\u0644\u0627\u0626\u064a|\u062a\u0639\u062f\u064a\u0644 \u0628\u0633\u064a\u0637|\u0633\u0631\u064a\u0639)/.test(text)
-    )
+    (/\b(typo|rename|comment|format|lint|pong|hello|hi|test|status|explain briefly|reply with)\b/i.test(text) ||
+      /(?:\u062a\u0631\u062c\u0645\u0629|\u062e\u0637\u0623 \u0627\u0645\u0644\u0627\u0626\u064a|\u062a\u0639\u062f\u064a\u0644 \u0628\u0633\u064a\u0637|\u0633\u0631\u064a\u0639)/.test(
+        text
+      ))
   ) {
     return "simple";
   }
@@ -239,12 +143,11 @@ export function computeDesiredEffort(role, complexity, efficiency = "high") {
   } else if (role === "maestro") {
     desired = complexity === "simple" ? "medium" : "high";
   } else if (role === "executor") {
-    desired = complexity === "complex" ? "high" : (complexity === "simple" ? "low" : "medium");
+    desired = complexity === "complex" ? "high" : complexity === "simple" ? "low" : "medium";
   } else {
     desired = complexity === "complex" ? "high" : "medium";
   }
 
-  // Quota protection: cap verbose efficiency != 'high' models at 'medium'
   if (efficiency !== "high" && desired === "high") {
     desired = "medium";
   }
@@ -253,9 +156,10 @@ export function computeDesiredEffort(role, complexity, efficiency = "high") {
 
 export function resolveSafeVariant(desiredEffort, supportedVariants) {
   if (!supportedVariants) return undefined;
-  const set = supportedVariants instanceof Set
-    ? supportedVariants
-    : new Set(Array.isArray(supportedVariants) ? supportedVariants : []);
+  const set =
+    supportedVariants instanceof Set
+      ? supportedVariants
+      : new Set(Array.isArray(supportedVariants) ? supportedVariants : []);
   if (set.size === 0) return undefined;
 
   if (desiredEffort === "high") {
@@ -308,7 +212,9 @@ function isPresetConfirmed(presetObj, env) {
   const e = env || {};
   const reqs = Array.isArray(presetObj.requires_envs)
     ? presetObj.requires_envs
-    : (presetObj.requires_env ? [presetObj.requires_env] : []);
+    : presetObj.requires_env
+      ? [presetObj.requires_env]
+      : [];
   for (const reqEnv of reqs) {
     if (reqEnv && e[reqEnv] !== "true") {
       return false;
@@ -342,9 +248,13 @@ export function selectOptimalRoute({
     throw new Error(`Preset '${presetName}' not found in allowlist`);
   }
 
-  const allowedClasses = new Set(Array.isArray(presetObj.allowed_cost_classes) ? presetObj.allowed_cost_classes : ["zero_billing"]);
+  const allowedClasses = new Set(
+    Array.isArray(presetObj.allowed_cost_classes) ? presetObj.allowed_cost_classes : ["zero_billing"]
+  );
   const excluded = allowlist.excluded_broken_models || {};
-  const forbiddenPrefixes = Array.isArray(allowlist.forbidden_runtime_prefixes) ? allowlist.forbidden_runtime_prefixes : [];
+  const forbiddenPrefixes = Array.isArray(allowlist.forbidden_runtime_prefixes)
+    ? allowlist.forbidden_runtime_prefixes
+    : [];
   const role = mapAgentToRole(agent);
   const complexity = classifyPromptComplexity(promptText, fileCount);
 
@@ -377,17 +287,11 @@ export function selectOptimalRoute({
 
   let activeCandidates = candidates;
   if (cooldownMap && cooldownMap.size > 0) {
-    activeCandidates = candidates.filter((c) => {
-      const mExp = cooldownMap.get(c.baseId) || 0;
-      const pExp = cooldownMap.get(`provider:${c.providerID}`) || 0;
-      return mExp <= nowMs && pExp <= nowMs;
-    });
+    activeCandidates = candidates.filter((c) => !isModelInActiveCooldown(c.baseId, cooldownMap, nowMs));
     if (activeCandidates.length === 0) {
       let earliestRetryAtMs = Infinity;
       for (const c of candidates) {
-        const mExp = cooldownMap.get(c.baseId) || 0;
-        const pExp = cooldownMap.get(`provider:${c.providerID}`) || 0;
-        const effectiveExp = Math.max(mExp, pExp);
+        const effectiveExp = getEffectiveCooldownExpiry(c.baseId, cooldownMap, nowMs);
         if (effectiveExp > nowMs && effectiveExp < earliestRetryAtMs) {
           earliestRetryAtMs = effectiveExp;
         }
@@ -403,7 +307,6 @@ export function selectOptimalRoute({
     }
   }
 
-  // Prefer concrete, transparent scored models over opaque external auto-routers
   const nonAutoCandidates = activeCandidates.filter((c) => !c.isAutoRouter);
   const pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : activeCandidates;
 
@@ -413,7 +316,7 @@ export function selectOptimalRoute({
     const bHigh = b.efficiency === "high" ? 1 : 0;
     if (bHigh !== aHigh) return bHigh - aHigh;
     if (a.tier !== b.tier) return a.tier - b.tier;
-    return a.baseId < b.baseId ? -1 : (a.baseId > b.baseId ? 1 : 0);
+    return a.baseId < b.baseId ? -1 : a.baseId > b.baseId ? 1 : 0;
   });
 
   const chosen = pool[0];
@@ -435,21 +338,25 @@ export function selectOptimalRoute({
   };
 }
 
-function readFactoryState(configRoot) {
+function readFactoryState(configRoot, projectDir = null) {
   const allowlistPath = path.join(configRoot, "workflow", "allowlist.json");
-  const fallbackPath = path.join(configRoot, "opencode-fallback.jsonc");
   const allowlist = JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
-  let activePreset = "strict-free-no-copilot";
-  let cooldownSeconds = 180;
-  try {
-    const fbRaw = fs.readFileSync(fallbackPath, "utf8");
-    const fbCfg = JSON.parse(stripJsoncComments(fbRaw));
-    if (fbCfg && fbCfg.active_preset) activePreset = String(fbCfg.active_preset);
-    if (fbCfg && Number.isFinite(Number(fbCfg.cooldown_seconds))) cooldownSeconds = Number(fbCfg.cooldown_seconds);
-  } catch {
-    // Fall back safely to strict-free-no-copilot
-  }
-  return { allowlist, activePreset, cooldownMs: cooldownSeconds * 1000 };
+  const fallbackConfig = readFallbackConfig(configRoot, projectDir);
+  const activePreset = fallbackConfig.active_preset ? String(fallbackConfig.active_preset) : "strict-free-no-copilot";
+  const cooldownSeconds = Number.isFinite(Number(fallbackConfig.cooldown_seconds))
+    ? Number(fallbackConfig.cooldown_seconds)
+    : 180;
+  const timeoutSeconds = Number.isFinite(Number(fallbackConfig.timeout_seconds))
+    ? Number(fallbackConfig.timeout_seconds)
+    : 45;
+
+  return {
+    allowlist,
+    fallbackConfig,
+    activePreset,
+    cooldownMs: cooldownSeconds * 1000,
+    timeoutMs: Math.max(0, timeoutSeconds * 1000),
+  };
 }
 
 function extractPromptText(prompt) {
@@ -485,101 +392,585 @@ export default {
     const pluginFile = fileURLToPath(import.meta.url);
     const configRoot = path.dirname(path.dirname(pluginFile));
     const cooldownStatePath = path.join(configRoot, "factory-auto-cooldown.state.json");
+    const executorLockPath = path.join(configRoot, "factory-executor-lock.state.json");
+    const projectDir = ctx.location && ctx.location.directory ? ctx.location.directory : null;
+    const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
+    const backgroundExecutorLeases = new Map();
 
     const availableModels = new Map();
-    const cooldownMap = loadCooldownState(cooldownStatePath, Date.now());
+    const cooldownMap = new Map();
+    try {
+      const bootCd = loadCooldownState(cooldownStatePath, Date.now());
+      for (const [k, exp] of bootCd.entries()) {
+        cooldownMap.set(k, exp);
+      }
+    } catch (err) {
+      appendAutoLog(configRoot, {
+        event: "cooldown_persistence_error",
+        phase: "startup",
+        code: err && err.code ? err.code : "COOLDOWN_READ_ERROR",
+        error: err && err.message ? err.message : String(err),
+      });
+    }
     const autoSessions = new Map();
+    const fallbackSessions = new Map();
+    const sessionBindings = new Map();
+    const controller = new AbortController();
     const registrations = [];
+    let disposed = false;
 
-    registrations.push(
-      await ctx.provider.transform((editor) => {
-        availableModels.clear();
-        for (const rec of editor.list()) {
-          const pid = rec.provider && rec.provider.id ? String(rec.provider.id) : "";
-          if (!pid || !rec.models) continue;
-          for (const [mid, info] of rec.models.entries()) {
-            const baseId = `${pid}/${mid}`;
-            if (baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
-            const variants = new Set(
-              Array.isArray(info && info.variants)
-                ? info.variants.map((v) => (v && v.id ? String(v.id) : "")).filter(Boolean)
-                : []
-            );
-            availableModels.set(baseId, variants);
+    const resolveSessionScope = (sessionID, toolName = "", input = {}) => {
+      const launchDir = projectDir || process.cwd();
+      const existing = sessionID ? sessionBindings.get(sessionID) : null;
+      const hint = extractSessionContextHint({ toolName, input, launchDir });
+      let workSlug = (existing && existing.workSlug) || hint.workSlug || null;
+      let sessionRoot = (existing && existing.activeRoot) || hint.deliverableRoot || null;
+
+      if (hint.workSlug && !sessionRoot) {
+        sessionRoot = resolveActiveProjectRoot({
+          launchDir,
+          sessionID,
+          workSlug: hint.workSlug,
+          env: process.env,
+        });
+      }
+
+      if (sessionID && (workSlug || sessionRoot)) {
+        sessionBindings.set(sessionID, { workSlug, activeRoot: sessionRoot });
+      }
+
+      const activeRoot = resolveActiveProjectRoot({
+        launchDir,
+        sessionID,
+        sessionRoot,
+        workSlug,
+        env: process.env,
+      });
+
+      if (sessionID && activeRoot && (!existing || !existing.activeRoot)) {
+        sessionBindings.set(sessionID, { workSlug, activeRoot });
+      }
+
+      return { launchDir, workSlug, activeRoot };
+    };
+
+    const finalizeLease = async (lease, sessionKeys, reason) => {
+      if (!lease) return;
+      if (lease._finalizePromise) return lease._finalizePromise;
+      lease._finalizePromise = (async () => {
+        const launchDir = projectDir || process.cwd();
+        const scope = resolveSessionScope(lease.childSessionID || lease.sessionID);
+        const deliverableRoot = lease.deliverableRoot || scope.activeRoot;
+        const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
+        try {
+          const summary = await executorGuard.runCleanup({
+            sessionKeys: [...sessionKeys, lease.childSessionID, lease.sessionID, lease.leaseId],
+            reason,
+            deliverableRoot,
+            workDir,
+          });
+          if (summary.pidsStopped.length > 0 || summary.filesRemoved.length > 0 || (summary.pidsRefused && summary.pidsRefused.length > 0)) {
+            appendAutoLog(configRoot, {
+              event: "executor_cleanup",
+              sessionID: lease.childSessionID || lease.sessionID,
+              reason,
+              pidsStopped: summary.pidsStopped.length,
+              pidsRefused: summary.pidsRefused ? summary.pidsRefused.length : 0,
+              filesRemoved: summary.filesRemoved.length,
+            });
+          }
+        } finally {
+          executorGuard.release(lease.leaseId);
+          if (lease.childSessionID) {
+            backgroundExecutorLeases.delete(lease.childSessionID);
           }
         }
+      })();
+      return lease._finalizePromise;
+    };
 
-        const oc = editor.get(AUTO_PROVIDER_ID);
-        if (!oc || !oc.models) return;
-        const existing = Array.from(oc.models.values()).filter((m) => m.id !== AUTO_MODEL_ID);
-        const sample =
-          oc.models.get("deepseek-v4.1-flash-free") ||
-          existing.find((m) => m.id.endsWith("-free") && Array.isArray(m.cost) && m.cost.length === 0) ||
-          existing[0];
-        if (!sample) return;
+    const syncDiskCooldowns = (nowMs = Date.now()) => {
+      const persisted = loadCooldownState(cooldownStatePath, nowMs);
+      for (const [k, exp] of persisted.entries()) {
+        if ((cooldownMap.get(k) || 0) < exp) {
+          cooldownMap.set(k, exp);
+        }
+      }
+      for (const [k, exp] of cooldownMap.entries()) {
+        if (exp <= nowMs) cooldownMap.delete(k);
+      }
+    };
 
-        const autoModel = {
-          ...sample,
-          id: AUTO_MODEL_ID,
-          name: "Auto (Free Factory - Best per Role & Effort)",
-          cost: [],
-          enabled: true,
-          status: "active",
-          variants: Array.isArray(sample.variants) ? [...sample.variants] : [],
+    const getSessionState = (sessionID, agent = "build", modelRef = "") => {
+      let st = fallbackSessions.get(sessionID);
+      if (!st) {
+        st = {
+          sessionID,
+          agent,
+          currentModel: modelRef,
+          attemptCount: 0,
+          triedBaseIds: new Set(),
+          pending: null,
+          dispatch: null,
+          timer: null,
+          requestKind: "primary",
+          active: false,
+          awaitingExecution: false,
+          cancelled: false,
+          recoveryFailed: false,
+          expectedInterrupts: 0,
+          messageID: undefined,
         };
-        editor.models.set(AUTO_PROVIDER_ID, [autoModel, ...existing]);
-      })
-    );
+        fallbackSessions.set(sessionID, st);
+      }
+      if (agent) st.agent = agent;
+      if (modelRef) st.currentModel = modelRef;
+      return st;
+    };
+
+    const clearSessionTimer = (st) => {
+      if (st && st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+    };
+
+    const refreshInventoryIfSupported = async () => {
+      if (!ctx.model || typeof ctx.model.list !== "function") return;
+      try {
+        const res = await ctx.model.list({
+          location: projectDir ? { directory: projectDir } : undefined,
+        });
+        const list = res && Array.isArray(res.data) ? res.data : Array.isArray(res) ? res : null;
+        if (!Array.isArray(list)) return;
+
+        const nextModels = new Map();
+        for (const model of list) {
+          if (!model || !model.enabled) continue;
+          if (!model.providerID || !model.modelID) continue;
+          const baseId = `${model.providerID}/${model.modelID}`;
+          if (baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
+          const variants = new Set(
+            Array.isArray(model.variants)
+              ? model.variants.map((v) => (v && v.id ? String(v.id) : "")).filter(Boolean)
+              : []
+          );
+          nextModels.set(baseId, variants);
+        }
+
+        availableModels.clear();
+        for (const [baseId, variants] of nextModels.entries()) {
+          availableModels.set(baseId, variants);
+        }
+      } catch {
+        // Ignore transient inventory failures cleanly and preserve previous availableModels
+      }
+    };
+
+    const dispatchPlannedFallback = (sessionID, st, interruptActive = false) => {
+      if (!st || !st.pending || st.cancelled || disposed) return;
+      if (st.dispatch) return;
+
+      const planned = st.pending;
+      st.dispatch = (async () => {
+        try {
+          if (interruptActive && ctx.session && typeof ctx.session.interrupt === "function") {
+            st.expectedInterrupts++;
+            try {
+              const intr = await ctx.session.interrupt(
+                { sessionID, resume: false },
+                { signal: controller.signal }
+              );
+              if (intr && !intr.interrupted) {
+                st.expectedInterrupts = Math.max(0, st.expectedInterrupts - 1);
+              }
+            } catch {
+              st.expectedInterrupts = Math.max(0, st.expectedInterrupts - 1);
+            }
+          }
+
+          if (ctx.session && typeof ctx.session.wait === "function") {
+            await ctx.session.wait({ sessionID }, { signal: controller.signal });
+          }
+          if (disposed || st.cancelled || st.pending !== planned) return;
+
+          const nowMs = Date.now();
+          try {
+            syncDiskCooldowns(nowMs);
+          } catch (err) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.recoveryFailed = true;
+            appendAutoLog(configRoot, {
+              event: "cooldown_persistence_error",
+              phase: "dispatch",
+              sessionID,
+              code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+              error: err && err.message ? err.message : String(err),
+            });
+            return;
+          }
+          if (isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs)) {
+            const { fallbackConfig } = readFactoryState(configRoot, projectDir);
+            const replan = planUnifiedFallback({
+              currentModel: st.currentModel || planned.failedModel,
+              agent: st.agent,
+              fallbackConfig,
+              cooldownMap,
+              availableModels: availableModels.size > 0 ? availableModels : null,
+              nowMs,
+              attemptCount: st.attemptCount,
+              triedBaseIds: st.triedBaseIds,
+            });
+            if (!replan.success) {
+              st.pending = null;
+              st.awaitingExecution = false;
+              st.recoveryFailed = true;
+              appendAutoLog(configRoot, {
+                event: replan.reason || "fallback_exhausted",
+                sessionID,
+                agent: st.agent,
+                from: st.currentModel,
+                cooledCount: replan.cooledCount,
+                retryAfterMs: replan.retryAfterMs,
+                error: replan.error,
+              });
+              return;
+            }
+            st.pending = replan;
+          }
+
+          const chosen = st.pending;
+          const targetObj = chosen.variant
+            ? { providerID: chosen.providerID, id: chosen.id, variant: chosen.variant }
+            : { providerID: chosen.providerID, id: chosen.id };
+
+          try {
+            await ctx.session.switchModel({ sessionID, model: targetObj }, { signal: controller.signal });
+          } catch (err) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.recoveryFailed = true;
+            appendAutoLog(configRoot, {
+              event: "fallback_switch_failed",
+              sessionID,
+              agent: st.agent,
+              from: chosen.failedModel,
+              model: chosen.newModel,
+              error: err && err.message ? err.message : String(err),
+            });
+            return;
+          }
+          if (disposed || st.cancelled) return;
+
+          st.attemptCount++;
+          st.triedBaseIds.add(parseModelRef(chosen.failedModel || st.currentModel).baseId);
+          st.currentModel = chosen.newModel;
+          st.pending = null;
+          st.active = false;
+          st.awaitingExecution = true;
+          st.recoveryFailed = false;
+
+          if (ctx.session && typeof ctx.session.prompt === "function") {
+            try {
+              await ctx.session.prompt(
+                {
+                  sessionID,
+                  text: FALLBACK_CONTINUATION_PROMPT,
+                  resume: true,
+                  metadata: { [PLUGIN_ID]: true },
+                },
+                { signal: controller.signal }
+              );
+            } catch (err) {
+              st.awaitingExecution = false;
+              st.recoveryFailed = true;
+              appendAutoLog(configRoot, {
+                event: "fallback_prompt_failed",
+                sessionID,
+                agent: st.agent,
+                model: chosen.newModel,
+                error: err && err.message ? err.message : String(err),
+              });
+              return;
+            }
+          }
+
+          appendAutoLog(configRoot, {
+            event: "fallback_dispatched",
+            sessionID,
+            agent: st.agent,
+            from: chosen.failedModel,
+            model: chosen.newModel,
+            attempt: st.attemptCount,
+          });
+        } catch (err) {
+          st.pending = null;
+          st.recoveryFailed = true;
+          appendAutoLog(configRoot, {
+            event: "fallback_dispatch_error",
+            sessionID,
+            error: err && err.message ? err.message : String(err),
+          });
+        } finally {
+          st.dispatch = null;
+        }
+      })();
+      return st.dispatch;
+    };
+
+    const armFirstTokenTimer = (sessionID, st) => {
+      clearSessionTimer(st);
+      if (disposed || st.cancelled) return;
+      let timeoutMs = 45000;
+      try {
+        timeoutMs = readFactoryState(configRoot, projectDir).timeoutMs;
+      } catch {}
+      if (timeoutMs <= 0) return;
+
+      st.timer = setTimeout(() => {
+        if (disposed || st.cancelled || !st.active) return;
+        const nowMs = Date.now();
+        try {
+          syncDiskCooldowns(nowMs);
+        } catch (err) {
+          st.pending = null;
+          st.recoveryFailed = true;
+          appendAutoLog(configRoot, {
+            event: "cooldown_persistence_error",
+            phase: "timeout",
+            sessionID,
+            code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+            error: err && err.message ? err.message : String(err),
+          });
+          return;
+        }
+        let stateCfg;
+        try {
+          stateCfg = readFactoryState(configRoot, projectDir);
+        } catch {
+          return;
+        }
+        if (stateCfg.fallbackConfig.enabled === false) return;
+
+        if (st.currentModel) {
+          try {
+            st.triedBaseIds.add(parseModelRef(st.currentModel).baseId);
+            const rec = recordCooldown({
+              statePath: cooldownStatePath,
+              cooldownMap,
+              target: st.currentModel,
+              forceDurationMs: stateCfg.cooldownMs,
+              nowMs,
+            });
+            if (rec) {
+              appendAutoLog(configRoot, {
+                event: "cooldown_recorded",
+                sessionID,
+                target: rec.target,
+                durationMs: rec.durationMs,
+                providerWide: false,
+                reason: "first_token_timeout",
+              });
+            }
+          } catch {}
+        }
+
+        const plan = planUnifiedFallback({
+          currentModel: st.currentModel,
+          agent: st.agent,
+          fallbackConfig: stateCfg.fallbackConfig,
+          cooldownMap,
+          availableModels: availableModels.size > 0 ? availableModels : null,
+          nowMs,
+          attemptCount: st.attemptCount,
+          triedBaseIds: st.triedBaseIds,
+        });
+
+        if (plan.success) {
+          st.pending = plan;
+          dispatchPlannedFallback(sessionID, st, true);
+        } else {
+          appendAutoLog(configRoot, {
+            event: plan.reason || "fallback_exhausted",
+            sessionID,
+            agent: st.agent,
+            from: st.currentModel,
+            cooledCount: plan.cooledCount,
+            retryAfterMs: plan.retryAfterMs,
+            error: plan.error,
+          });
+        }
+      }, timeoutMs);
+      st.timer.unref?.();
+    };
+
+    if (ctx.provider && typeof ctx.provider.transform === "function") {
+      registrations.push(
+        await ctx.provider.transform((editor) => {
+          availableModels.clear();
+          for (const rec of editor.list()) {
+            const pid = rec.provider && rec.provider.id ? String(rec.provider.id) : "";
+            if (!pid || !rec.models) continue;
+            for (const [mid, info] of rec.models.entries()) {
+              const baseId = `${pid}/${mid}`;
+              if (baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
+              const variants = new Set(
+                Array.isArray(info && info.variants)
+                  ? info.variants.map((v) => (v && v.id ? String(v.id) : "")).filter(Boolean)
+                  : []
+              );
+              availableModels.set(baseId, variants);
+            }
+          }
+
+          const oc = editor.get(AUTO_PROVIDER_ID);
+          if (!oc || !oc.models) return;
+          const existing = Array.from(oc.models.values()).filter((m) => m.id !== AUTO_MODEL_ID);
+          const sample =
+            oc.models.get("deepseek-v4.1-flash-free") ||
+            existing.find((m) => m.id.endsWith("-free") && Array.isArray(m.cost) && m.cost.length === 0) ||
+            existing[0];
+          if (!sample) return;
+
+          const autoModel = {
+            ...sample,
+            id: AUTO_MODEL_ID,
+            name: "Auto (Free Factory - Best per Role & Effort)",
+            cost: [],
+            enabled: true,
+            status: "active",
+            variants: Array.isArray(sample.variants) ? [...sample.variants] : [],
+          };
+          editor.models.set(AUTO_PROVIDER_ID, [autoModel, ...existing]);
+        })
+      );
+    }
 
     registrations.push(
       await ctx.session.hook("retry", (input) => {
         try {
-          let cdMs = DEFAULT_COOLDOWN_MS;
-          try {
-            cdMs = readFactoryState(configRoot).cooldownMs;
-          } catch {}
-          const parsedCd = parseCooldownFromError(input && input.error ? input.error : "", cdMs);
-          if (parsedCd && input && input.model && input.model.providerID && input.model.id) {
-            const nowMs = Date.now();
-            const exp = nowMs + parsedCd.durationMs;
-            const targetBase = `${input.model.providerID}/${input.model.id}`;
-            cooldownMap.set(targetBase, Math.max(cooldownMap.get(targetBase) || 0, exp));
-            if (parsedCd.providerWide) {
-              const pKey = `provider:${input.model.providerID}`;
-              cooldownMap.set(pKey, Math.max(cooldownMap.get(pKey) || 0, exp));
-            }
-            saveCooldownState(cooldownStatePath, cooldownMap, nowMs);
+          const nowMs = Date.now();
+          syncDiskCooldowns(nowMs);
+          const stateCfg = readFactoryState(configRoot, projectDir);
+          const { fallbackConfig, cooldownMs } = stateCfg;
+
+          const curModelStr = input && input.model ? formatModelRef(input.model) : "";
+          const curBase = input && input.model && input.model.providerID && input.model.id
+            ? `${input.model.providerID}/${input.model.id}`
+            : "";
+
+          const rec = recordCooldown({
+            statePath: cooldownStatePath,
+            cooldownMap,
+            target: curBase,
+            errorObj: input && input.error ? input.error : "",
+            defaultCooldownMs: cooldownMs,
+            nowMs,
+          });
+          if (rec) {
             appendAutoLog(configRoot, {
               event: "cooldown_recorded",
               sessionID: input.sessionID,
-              target: targetBase,
-              durationMs: parsedCd.durationMs,
-              providerWide: parsedCd.providerWide,
+              target: rec.target,
+              durationMs: rec.durationMs,
+              providerWide: rec.providerWide,
             });
           }
-        } catch {
-          // Never interrupt retry flow
+
+          if (isProjectFallbackDisabled(projectDir) || fallbackConfig.enabled === false) {
+            return;
+          }
+
+          const retryable = isRetryableFallbackError(
+            input && input.error ? input.error : "",
+            fallbackConfig.retry_on_errors,
+            fallbackConfig.retryable_error_patterns
+          );
+          if (!retryable || !input || !input.sessionID) return;
+
+          const st = getSessionState(input.sessionID, input.agent || "build", curModelStr);
+          if (curBase) st.triedBaseIds.add(curBase);
+
+          const plan = planUnifiedFallback({
+            currentModel: curModelStr || curBase,
+            agent: st.agent,
+            fallbackConfig,
+            cooldownMap,
+            availableModels: availableModels.size > 0 ? availableModels : null,
+            nowMs,
+            attemptCount: st.attemptCount,
+            triedBaseIds: st.triedBaseIds,
+          });
+
+          if (plan.success) {
+            clearSessionTimer(st);
+            st.pending = plan;
+            input.decision = { retry: false };
+          } else {
+            clearSessionTimer(st);
+            st.pending = null;
+            st.recoveryFailed = true;
+            input.decision = { retry: false };
+            appendAutoLog(configRoot, {
+              event: plan.reason || "fallback_exhausted",
+              sessionID: input.sessionID,
+              agent: st.agent,
+              from: curModelStr || curBase,
+              cooledCount: plan.cooledCount,
+              retryAfterMs: plan.retryAfterMs,
+              earliestCandidate: plan.earliestCandidate,
+              error: plan.error,
+            });
+          }
+        } catch (err) {
+          if (err && err.name === "CooldownPersistenceError") {
+            if (input && typeof input === "object") {
+              input.decision = { retry: false };
+            }
+            appendAutoLog(configRoot, {
+              event: "cooldown_persistence_error",
+              phase: "retry",
+              sessionID: input && input.sessionID,
+              code: err.code,
+              error: err.message,
+            });
+            return;
+          }
+          // Non-persistence internal errors must not crash host retry loop
         }
       })
     );
 
     registrations.push(
       await ctx.session.hook("prompt", async (input) => {
+        if (input && input.metadata && input.metadata[PLUGIN_ID]) {
+          return;
+        }
+
         let curBase = "";
         try {
           const nowMs = Date.now();
-          const persistedCd = loadCooldownState(cooldownStatePath, nowMs);
-          for (const [k, exp] of persistedCd.entries()) {
-            if ((cooldownMap.get(k) || 0) < exp) {
-              cooldownMap.set(k, exp);
-            }
-          }
+          syncDiskCooldowns(nowMs);
 
           const session = await ctx.session.get({ sessionID: input.sessionID });
           const curModel = session && session.model ? session.model : null;
-          curBase = curModel && curModel.providerID && curModel.id
-            ? `${curModel.providerID}/${curModel.id}`
-            : "";
+          curBase =
+            curModel && curModel.providerID && curModel.id
+              ? `${curModel.providerID}/${curModel.id}`
+              : "";
+
+          const st = fallbackSessions.get(input.sessionID);
+          if (st) {
+            clearSessionTimer(st);
+            st.cancelled = false;
+            st.pending = null;
+            st.attemptCount = 0;
+            st.triedBaseIds.clear();
+            st.recoveryFailed = false;
+            if (curModel) st.currentModel = formatModelRef(curModel);
+            if (session && session.agent) st.agent = session.agent;
+          }
 
           const isExplicitAuto = curBase === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
           const prevAutoTarget = autoSessions.get(input.sessionID);
@@ -588,7 +979,7 @@ export default {
             !isExplicitAuto &&
             !isStickyAuto &&
             Boolean(curBase) &&
-            !isProjectFallbackDisabled(ctx.location && ctx.location.directory) &&
+            !isProjectFallbackDisabled(projectDir) &&
             isModelInActiveCooldown(curBase, cooldownMap, nowMs);
 
           if (!isExplicitAuto && !isStickyAuto && !isCooledPreempt) {
@@ -596,7 +987,7 @@ export default {
             return;
           }
 
-          const { allowlist, activePreset } = readFactoryState(configRoot);
+          const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
           const { text, fileCount } = extractPromptText(input.prompt);
           const route = selectOptimalRoute({
             agent: (session && session.agent) || "build",
@@ -615,6 +1006,10 @@ export default {
             : { providerID: route.providerID, id: route.id };
 
           await ctx.session.switchModel({ sessionID: input.sessionID, model: target });
+          if (st) {
+            st.currentModel = route.variant ? `${route.baseId}#${route.variant}` : route.baseId;
+          }
+
           if (isCooledPreempt) {
             appendAutoLog(configRoot, {
               event: "cooldown_preempt",
@@ -641,13 +1036,14 @@ export default {
             });
           }
         } catch (err) {
-          if (err && err.code === "NO_HEALTHY_ROUTE") {
+          if (err && (err.code === "NO_HEALTHY_ROUTE" || err.name === "CooldownPersistenceError")) {
             appendAutoLog(configRoot, {
-              event: "no_healthy_route",
+              event: err.name === "CooldownPersistenceError" ? "cooldown_persistence_error" : "no_healthy_route",
               sessionID: input && input.sessionID,
               from: curBase,
               role: err.role,
               preset: err.preset,
+              code: err.code,
               cooledCount: err.cooledCount,
               retryAfterMs: err.retryAfterMs,
               error: err.message,
@@ -663,8 +1059,528 @@ export default {
       })
     );
 
+    registrations.push(
+      await ctx.session.hook("context", async (event) => {
+        if (disposed || !event || !event.sessionID) return;
+        const st = getSessionState(
+          event.sessionID,
+          event.agent || "build",
+          event.model ? formatModelRef(event.model) : ""
+        );
+        st.cancelled = false;
+        st.active = true;
+        st.awaitingExecution = false;
+        st.recoveryFailed = false;
+        st.requestKind = "primary";
+        armFirstTokenTimer(event.sessionID, st);
+      })
+    );
+
+    registrations.push(
+      await ctx.session.hook("model.request", (event) => {
+        if (!event || !event.sessionID) return;
+        const st = fallbackSessions.get(event.sessionID);
+        if (!st) return;
+        st.requestKind = event.kind || "primary";
+        if (event.kind === "compaction") {
+          clearSessionTimer(st);
+        }
+      })
+    );
+
+    registrations.push(
+      await ctx.session.hook("compaction", async (event) => {
+        if (disposed || !event || !event.sessionID || event.result) return;
+        const nowMs = Date.now();
+        try {
+          syncDiskCooldowns(nowMs);
+        } catch (err) {
+          appendAutoLog(configRoot, {
+            event: "cooldown_persistence_error",
+            phase: "compaction",
+            sessionID: event.sessionID,
+            code: err && err.code ? err.code : "COOLDOWN_STATE_CORRUPT",
+            error: err && err.message ? err.message : String(err),
+          });
+          throw err;
+        }
+        const curModelStr = event.model ? formatModelRef(event.model) : "";
+        if (!curModelStr || !isModelInActiveCooldown(curModelStr, cooldownMap, nowMs)) return;
+
+        try {
+          const { fallbackConfig } = readFactoryState(configRoot, projectDir);
+          const plan = planUnifiedFallback({
+            currentModel: curModelStr,
+            agent: "compaction",
+            fallbackConfig,
+            cooldownMap,
+            availableModels: availableModels.size > 0 ? availableModels : null,
+            nowMs,
+          });
+          if (plan.success && ctx.session && typeof ctx.session.switchModel === "function") {
+            const target = plan.variant
+              ? { providerID: plan.providerID, id: plan.id, variant: plan.variant }
+              : { providerID: plan.providerID, id: plan.id };
+            await ctx.session.switchModel({ sessionID: event.sessionID, model: target });
+            appendAutoLog(configRoot, {
+              event: "compaction_preempt",
+              sessionID: event.sessionID,
+              from: curModelStr,
+              target: plan.newModel,
+            });
+          }
+        } catch {
+          // Never crash compaction hook on non-fatal switch failure
+        }
+      })
+    );
+
+    if (ctx.event && typeof ctx.event.subscribe === "function") {
+      (async () => {
+        while (!disposed) {
+          try {
+            for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+              if (!event || !event.data || !event.data.sessionID) {
+                if (event && (event.type === "model.updated" || event.type === "provider.updated")) {
+                  void refreshInventoryIfSupported();
+                }
+                continue;
+              }
+              const sessionID = event.data.sessionID;
+              const st = fallbackSessions.get(sessionID);
+              if (event.type === "session.step.started") {
+                const sState = getSessionState(
+                  sessionID,
+                  event.data.agent || "build",
+                  event.data.model ? formatModelRef(event.data.model) : ""
+                );
+                sState.messageID = event.data.assistantMessageID;
+                sState.active = true;
+                armFirstTokenTimer(sessionID, sState);
+                continue;
+              }
+              if (!st) {
+                const bgLeaseOnly = backgroundExecutorLeases.get(sessionID);
+                if (bgLeaseOnly) {
+                  if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "interrupted");
+                  } else if (event.type === "session.execution.failed") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "failure");
+                  } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+                    finalizeLease(bgLeaseOnly, [sessionID], "success");
+                  }
+                }
+                continue;
+              }
+
+              if (
+                event.type === "session.text.delta" ||
+                event.type === "session.reasoning.delta" ||
+                event.type === "session.tool.input.delta" ||
+                event.type === "session.text.started" ||
+                event.type === "session.reasoning.started" ||
+                event.type === "session.tool.input.started" ||
+                event.type === "session.tool.called" ||
+                event.type === "session.step.ended"
+              ) {
+                clearSessionTimer(st);
+              } else if (event.type === "session.execution.failed") {
+                clearSessionTimer(st);
+                st.active = false;
+                st.awaitingExecution = false;
+                let dispatched = false;
+                if (st.pending) {
+                  dispatched = true;
+                  void dispatchPlannedFallback(sessionID, st, false);
+                } else if (event.data.error) {
+                  const nowMs = Date.now();
+                  const stateCfg = readFactoryState(configRoot, projectDir);
+                  try {
+                    syncDiskCooldowns(nowMs);
+                    const rec = recordCooldown({
+                      statePath: cooldownStatePath,
+                      cooldownMap,
+                      target: st.currentModel,
+                      errorObj: event.data.error,
+                      defaultCooldownMs: stateCfg.cooldownMs,
+                      nowMs,
+                    });
+                    if (rec) {
+                      appendAutoLog(configRoot, {
+                        event: "cooldown_recorded",
+                        sessionID,
+                        target: rec.target,
+                        durationMs: rec.durationMs,
+                        providerWide: rec.providerWide,
+                      });
+                    }
+                  } catch (cdErr) {
+                    st.recoveryFailed = true;
+                    appendAutoLog(configRoot, {
+                      event: "cooldown_persistence_error",
+                      phase: "execution_failed",
+                      sessionID,
+                      code: cdErr && cdErr.code ? cdErr.code : "COOLDOWN_STATE_CORRUPT",
+                      error: cdErr && cdErr.message ? cdErr.message : String(cdErr),
+                    });
+                    const bgLeaseCd = backgroundExecutorLeases.get(sessionID);
+                    if (bgLeaseCd) {
+                      finalizeLease(bgLeaseCd, [sessionID], "failure");
+                    }
+                    continue;
+                  }
+                  if (
+                    !isProjectFallbackDisabled(projectDir) &&
+                    stateCfg.fallbackConfig.enabled !== false &&
+                    isRetryableFallbackError(
+                      event.data.error,
+                      stateCfg.fallbackConfig.retry_on_errors,
+                      stateCfg.fallbackConfig.retryable_error_patterns
+                    )
+                  ) {
+                    const plan = planUnifiedFallback({
+                      currentModel: st.currentModel,
+                      agent: st.agent,
+                      fallbackConfig: stateCfg.fallbackConfig,
+                      cooldownMap,
+                      availableModels: availableModels.size > 0 ? availableModels : null,
+                      nowMs,
+                      attemptCount: st.attemptCount,
+                      triedBaseIds: st.triedBaseIds,
+                    });
+                    if (plan.success) {
+                      st.pending = plan;
+                      dispatched = true;
+                      void dispatchPlannedFallback(sessionID, st, false);
+                    }
+                  }
+                }
+                if (!dispatched) {
+                  const bgLease = backgroundExecutorLeases.get(sessionID);
+                  if (bgLease) {
+                    finalizeLease(bgLease, [sessionID], "failure");
+                  }
+                }
+              } else if (
+                event.type === "session.execution.interrupted" ||
+                event.type === "session.deleted"
+              ) {
+                if (event.type === "session.execution.interrupted" && st.expectedInterrupts > 0) {
+                  st.expectedInterrupts--;
+                  continue;
+                }
+                clearSessionTimer(st);
+                st.active = false;
+                st.cancelled = true;
+                st.awaitingExecution = false;
+                st.pending = null;
+                const bgLease = backgroundExecutorLeases.get(sessionID);
+                if (bgLease) {
+                  finalizeLease(bgLease, [sessionID], "interrupted");
+                }
+                if (event.type === "session.deleted") {
+                  fallbackSessions.delete(sessionID);
+                  autoSessions.delete(sessionID);
+                  sessionBindings.delete(sessionID);
+                }
+              } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+                if (st.dispatch || st.awaitingExecution) continue;
+                clearSessionTimer(st);
+                st.active = false;
+                st.pending = null;
+                st.expectedInterrupts = 0;
+                const bgLease = backgroundExecutorLeases.get(sessionID);
+                if (bgLease) {
+                  finalizeLease(bgLease, [sessionID], "success");
+                }
+              }
+            }
+          } catch {
+            if (!disposed) {
+              await new Promise((r) => setTimeout(r, 250));
+            }
+          }
+        }
+      })();
+    }
+
+    if (ctx.tool && typeof ctx.tool.transform === "function") {
+      const guardedFsTools = new Set([
+        "grep",
+        "glob",
+        "read",
+        "write",
+        "edit",
+        "find_by_name",
+        "grep_search",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "list",
+        "ls",
+        "patch",
+        "apply_patch",
+        "multiedit",
+        "multi_edit",
+      ]);
+      const guardedShellTools = new Set(["shell", "bash", "execute", "run_command"]);
+      registrations.push(
+        await ctx.tool.transform((editor) => {
+          for (const tool of editor.list()) {
+            const toolName = String((tool && (tool.name || tool.id)) || "").trim().toLowerCase();
+
+            if (guardedFsTools.has(toolName)) {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const sessId = context && context.sessionID ? context.sessionID : undefined;
+                  const { launchDir, activeRoot } = resolveSessionScope(sessId, toolName, input);
+                  const workDir = path.join(launchDir, ".opencode", "work");
+                  const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                  let access;
+                  try {
+                    access = evaluateWorkspaceAccess({
+                      toolName,
+                      input,
+                      launchDir,
+                      activeRoot,
+                      crossRepoAllowlist,
+                    });
+                  } catch (err) {
+                    if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "workspace_containment_blocked",
+                        sessionID: sessId,
+                        tool: toolName,
+                        targetPath: err.targetPath,
+                        activeRoot: err.activeRoot,
+                        reason: err.reason,
+                      });
+                    }
+                    throw err;
+                  }
+                  let existedBefore = false;
+                  if (access && access.targetPath) {
+                    existedBefore = fs.existsSync(access.targetPath);
+                    if (!existedBefore) {
+                      try {
+                        fs.lstatSync(access.targetPath);
+                        existedBefore = true;
+                      } catch {}
+                    }
+                  }
+                  const res = await nativeExecute(input, context);
+                  if ((toolName === "write" || toolName === "write_file") && !existedBefore && access && access.targetPath) {
+                    executorGuard.trackCreatedArtifact(sessId, access.targetPath, activeRoot, workDir);
+                  }
+                  return res;
+                };
+              });
+              continue;
+            }
+
+            if (guardedShellTools.has(toolName)) {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const sessId = context && context.sessionID ? context.sessionID : undefined;
+                  const { launchDir, activeRoot } = resolveSessionScope(sessId, toolName, input);
+                  const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                  const cmd = String((input && (input.command || input.cmd || input.CommandLine)) || "");
+                  const workdir = (input && (input.workdir || input.cwd || input.Cwd)) || null;
+                  try {
+                    evaluateShellWorkspaceAccess({
+                      command: cmd,
+                      workdir,
+                      launchDir,
+                      activeRoot,
+                      crossRepoAllowlist,
+                    });
+                  } catch (err) {
+                    if (err && err.code === "WORKSPACE_CONTAINMENT_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "workspace_containment_blocked",
+                        sessionID: sessId,
+                        tool: toolName,
+                        targetPath: err.targetPath,
+                        activeRoot: err.activeRoot,
+                        reason: err.reason,
+                      });
+                    }
+                    throw err;
+                  }
+
+                  const res = await nativeExecute(input, context);
+                  // Security: NEVER scrape PIDs from stdout text or trust bare metadata.pid.
+                  // Only register processes with cryptographically/OS-verified ownership metadata.
+                  const ownedProc = res && res.metadata ? res.metadata.ownedProcess : null;
+                  if (ownedProc && typeof ownedProc === "object") {
+                    executorGuard.registerOwnedProcess(sessId, ownedProc);
+                  }
+                  return res;
+                };
+              });
+              continue;
+            }
+
+            if (toolName === "subagent") {
+              editor.update(tool.id, (t) => {
+                const nativeExecute = t.execute;
+                if (typeof nativeExecute !== "function") return;
+                t.execute = async (input, context) => {
+                  const sessId = context && context.sessionID ? context.sessionID : "";
+                  const subScope = resolveSessionScope(sessId, "subagent", input);
+                  const launchDir = subScope.launchDir;
+                  const deliverableRoot = subScope.activeRoot;
+                  const workDir = path.join(launchDir, ".opencode", "work");
+                  let lease = null;
+                  try {
+                    lease = executorGuard.acquire({
+                      sessionID: sessId,
+                      parentSessionID: sessId,
+                      agent: input && input.agent ? input.agent : "",
+                      description: input && input.description ? input.description : "",
+                      lockPath: executorLockPath,
+                      workDir,
+                      deliverableRoot,
+                    });
+                  } catch (err) {
+                    if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {
+                      appendAutoLog(configRoot, {
+                        event: "executor_concurrency_blocked",
+                        sessionID: sessId || undefined,
+                        agent: input && input.agent ? input.agent : "executor",
+                        activeSessionID: err.activeSessionID,
+                        activeDescription: err.activeDescription,
+                      });
+                    }
+                    throw err;
+                  }
+
+                  let childSessionID = "";
+                  let handedOffBackground = false;
+                  let exitReason = "success";
+                  let abortFinalizePromise = null;
+
+                  const abortHandler = () => {
+                    exitReason = "cancelled";
+                    if (lease) {
+                      abortFinalizePromise = finalizeLease(lease, [childSessionID], "cancelled");
+                    }
+                  };
+                  if (context && context.signal) {
+                    if (context.signal.aborted) {
+                      abortHandler();
+                      if (abortFinalizePromise) await abortFinalizePromise;
+                      throw new DOMException("Subagent cancelled", "AbortError");
+                    }
+                    context.signal.addEventListener("abort", abortHandler, { once: true });
+                  }
+
+                  const wrappedContext =
+                    context && typeof context === "object"
+                      ? {
+                          ...context,
+                          async progress(update) {
+                            if (update && typeof update.sessionID === "string") {
+                              childSessionID = update.sessionID;
+                              if (subScope.workSlug || subScope.activeRoot) {
+                                sessionBindings.set(childSessionID, {
+                                  workSlug: subScope.workSlug || null,
+                                  activeRoot: subScope.activeRoot || null,
+                                });
+                              }
+                              if (lease) {
+                                executorGuard.bindChildSession(lease.leaseId, childSessionID);
+                              }
+                            }
+                            if (typeof context.progress === "function") {
+                              await context.progress(update);
+                            }
+                          },
+                        }
+                      : context;
+
+                  try {
+                    const result = await nativeExecute(input, wrappedContext);
+                    const isBgRunning =
+                      Boolean(input && input.background === true) ||
+                      (result && result.output && result.output.status === "running") ||
+                      (result && result.metadata && result.metadata.status === "running");
+
+                    if (lease && isBgRunning && childSessionID) {
+                      handedOffBackground = true;
+                      backgroundExecutorLeases.set(childSessionID, lease);
+                    }
+                    return result;
+                  } catch (err) {
+                    const st = childSessionID ? fallbackSessions.get(childSessionID) : null;
+                    if (st && (st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !disposed) {
+                      while ((st.pending || st.dispatch || st.awaitingExecution) && !st.cancelled && !st.recoveryFailed && !disposed) {
+                        if (context && context.signal && context.signal.aborted) break;
+                        await new Promise((r) => setTimeout(r, 50));
+                      }
+                      if (!st.recoveryFailed && !st.cancelled && ctx.session && typeof ctx.session.context === "function") {
+                        const msgs = await ctx.session.context({ sessionID: childSessionID });
+                        const assistant = Array.isArray(msgs)
+                          ? [...msgs].reverse().find((m) => m && m.type === "assistant" && !m.error)
+                          : null;
+                        const output = assistant && Array.isArray(assistant.content)
+                          ? assistant.content.filter((p) => p && p.type === "text").map((p) => p.text).join("\n")
+                          : "";
+                        if (output.trim()) {
+                          return {
+                            output: { sessionID: childSessionID, status: "completed", output },
+                            content: `<subagent sessionID="${childSessionID}" state="completed">\n${output}\n</subagent>`,
+                            metadata: { sessionID: childSessionID, status: "completed" },
+                          };
+                        }
+                      }
+                    }
+                    if (exitReason === "success") {
+                      exitReason =
+                        err && (err.name === "AbortError" || /interrupt/i.test(String(err.message || "")))
+                          ? "cancelled"
+                          : "failure";
+                    }
+                    throw err;
+                  } finally {
+                    if (context && context.signal) {
+                      context.signal.removeEventListener("abort", abortHandler);
+                    }
+                    if (abortFinalizePromise) {
+                      await abortFinalizePromise;
+                    } else if (lease && !handedOffBackground) {
+                      await finalizeLease(lease, [childSessionID], exitReason);
+                    }
+                  }
+                };
+              });
+            }
+          }
+        })
+      );
+    }
+
     return async () => {
+      disposed = true;
+      controller.abort();
+      for (const lease of [...backgroundExecutorLeases.values()]) {
+        await finalizeLease(lease, [], "interrupted");
+      }
+      const active = executorGuard.getActiveLease();
+      if (active) {
+        await finalizeLease(active, [], "interrupted");
+      }
+      for (const st of fallbackSessions.values()) {
+        clearSessionTimer(st);
+      }
+      fallbackSessions.clear();
       autoSessions.clear();
+      sessionBindings.clear();
       cooldownMap.clear();
       availableModels.clear();
       await Promise.all(registrations.map((reg) => reg.dispose()));

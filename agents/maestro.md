@@ -63,7 +63,7 @@ All state lives on disk so `/resume` never repeats finished work:
 Read the user request and inspect only the relevant entry files using `read` / `grep` / `glob` (`websearch`/`webfetch` only when needed for external APIs).
 
 ## Step 0.5 — Workspace & Ambiguity Safety Gate
-1. **Workspace Guard**: NEVER create new projects directly inside a user home root (`~`, `$HOME`, or `%USERPROFILE%`) and NEVER run unbounded `grep`/`glob` across home directories. If opened in a user home root, instruct placing the new project in a dedicated project directory outside it (e.g., `<workspace-root>/<slug>`) and scope every search to that project path.
+1. **Workspace Guard**: NEVER create new projects directly inside a user home root (`~`, `$HOME`, or `%USERPROFILE%`) and NEVER run unbounded `grep`/`glob` across home directories or multi-repo parent folders. Record `Deliverable Root: <target-project-dir>` inside `.opencode/work/<slug>/STATE.md` as soon as the deliverable directory is chosen so runtime containment locks all searches and edits to that directory cleanly.
 2. **Ambiguity Check**: If the prompt uses an ambiguous domain term (e.g., Arabic `"فروع"` = service departments vs geographic branches, or unclear target brand/domain/photography preference), ask **at most 2 concise bullet questions** in 1 turn BEFORE writing `01-plan.md` (unless the user explicitly said not to ask questions, in which case record your chosen interpretation clearly in `01-plan.md`).
 
 Then classify immediately:
@@ -84,7 +84,7 @@ Then classify immediately:
 
 # Context & Quota Rules
 
-- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md`, `opencode-runtime-fallback`, and `factory-auto-router` handle failover automatically. NEVER spawn duplicate concurrent `executor` subagents for the same phase.
+- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` subagents for the same phase.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
 - Update `STATE.md` after every step (`plan / plan-audit / execute / phase-audit`).
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.

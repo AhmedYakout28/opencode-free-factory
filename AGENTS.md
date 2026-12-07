@@ -4,7 +4,7 @@ You operate inside **OpenCode Free Factory v2**. These rules apply to **every mo
 
 ## Workspace, Quota & Context Hygiene
 - **Project Location**: Place every new project inside a dedicated project directory outside the user home root (NEVER directly inside `~`, `$HOME`, or `%USERPROFILE%`). Never run unbounded searches over user home directories.
-- **Failover & Zero-Cost**: `opencode-runtime-fallback` and `factory-auto-router` handle provider failover and cooldowns automatically. NEVER pass manual `model` overrides to subagents.
+- **Failover & Zero-Cost**: `factory-auto-router` handles unified provider failover, persisted cooldowns, workspace containment, and single-executor concurrency automatically. NEVER pass manual `model` overrides to subagents.
 - **Context Pruning (`opencode-dcp`)**: Call `prune` proactively every 6-8 tool calls or after completing a phase to purge stale outputs; keep `.opencode/work/**` artifacts intact on disk.
 - **Language**: Reply concisely in the user's language (Arabic if they write Arabic); keep code, file paths, and identifiers verbatim in English.
 
