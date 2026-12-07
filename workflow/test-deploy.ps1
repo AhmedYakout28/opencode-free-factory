@@ -3154,7 +3154,31 @@ if (!browserBin) {
   assert.ok(overflowJson.checks[0].overflow.scrollWidth >= 2400);
   assert.ok(overflowJson.checks[0].errors.some((m) => /Horizontal overflow/i.test(m)));
 
-  // 3.5 Zero leftover temp browser-qa-* user-data dirs remain after exit
+  // 3.5 Invalid CSS selector in --assert-selector and --click must fail closed without aborting overflow/text checks
+  const invalidSelRes = runCli([
+    "--dir", overflowDir,
+    "--expect-rtl",
+    "--viewports", "1280x720",
+    "--click", 'button:has-text("Go")',
+    "--assert-selector", 'button:has-text("Go")',
+    "--assert-text", "NON_EXISTENT_TEXT",
+    "--json"
+  ]);
+  assert.equal(invalidSelRes.status, 1, "Invalid selector must exit 1, not silently pass. stdout=" + invalidSelRes.stdout);
+  const invalidSelJson = JSON.parse(invalidSelRes.stdout);
+  assert.equal(invalidSelJson.ok, false);
+  const invalidCheck = invalidSelJson.checks[0];
+  assert.equal(invalidCheck.overflow.overflow, true);
+  assert.ok(invalidCheck.overflow.scrollWidth >= 2400);
+  assert.ok(invalidCheck.interactionErrors.some((m) => /Invalid click selector/i.test(m) && m.includes('button:has-text("Go")')));
+  assert.ok(invalidCheck.assertionErrors.some((m) => /Invalid selector/i.test(m) && m.includes('button:has-text("Go")')));
+  assert.ok(invalidCheck.assertionErrors.some((m) => /Missing text: NON_EXISTENT_TEXT/.test(m)));
+  assert.ok(invalidCheck.errors.some((m) => /Invalid click selector/i.test(m)));
+  assert.ok(invalidCheck.errors.some((m) => /Invalid selector/i.test(m)));
+  assert.ok(invalidCheck.errors.some((m) => /Horizontal overflow/i.test(m)));
+  assert.ok(invalidCheck.errors.some((m) => /Missing text: NON_EXISTENT_TEXT/.test(m)));
+
+  // 3.6 Zero leftover temp browser-qa-* user-data dirs remain after exit
   const leftoverTmp = fs.readdirSync(isolatedTmp).filter((name) => name.includes("browser-qa-"));
   assert.equal(leftoverTmp.length, 0, "Expected zero leftover browser-qa-* temp dirs, found: " + leftoverTmp.join(", "));
   console.log("BROWSER_QA_E2E_OK:" + browserBin);

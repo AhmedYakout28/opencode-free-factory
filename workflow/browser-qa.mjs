@@ -755,7 +755,7 @@ async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, time
   args.push('about:blank');
 
   const child = spawn(browserBin, args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
@@ -764,7 +764,11 @@ async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, time
   let exitCode = null;
   let exitSignal = null;
   let exited = false;
+  let spawnError = null;
 
+  child.on('error', (err) => {
+    spawnError = err;
+  });
   child.stderr.on('data', (chunk) => {
     stderrBuffer += chunk.toString('utf8');
   });
@@ -776,29 +780,36 @@ async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, time
 
   const deadline = Date.now() + timeoutMs;
   let wsEndpoint = null;
-  while (Date.now() < deadline) {
-    const match = /DevTools listening on (ws:\/\/[^\s]+)/i.exec(stderrBuffer);
-    if (match) {
-      const parsed = new URL(match[1]);
-      wsEndpoint = { port: Number.parseInt(parsed.port, 10), wsUrl: match[1] };
-      break;
+  try {
+    while (Date.now() < deadline) {
+      if (spawnError) {
+        throw new Error(`Failed to launch browser (${headlessFlag}): ${spawnError.message}`);
+      }
+      const match = /DevTools listening on (ws:\/\/[^\s]+)/i.exec(stderrBuffer);
+      if (match) {
+        const parsed = new URL(match[1]);
+        wsEndpoint = { port: Number.parseInt(parsed.port, 10), wsUrl: match[1] };
+        break;
+      }
+      const activePort = readDevToolsActivePort(userDataDir);
+      if (activePort) {
+        wsEndpoint = activePort;
+        break;
+      }
+      if (exited) {
+        throw new Error(
+          `Browser exited prematurely (${headlessFlag}, code=${exitCode}, signal=${exitSignal}): ${stderrBuffer.slice(-600)}`
+        );
+      }
+      await sleep(50);
     }
-    const activePort = readDevToolsActivePort(userDataDir);
-    if (activePort) {
-      wsEndpoint = activePort;
-      break;
-    }
-    if (exited) {
-      throw new Error(
-        `Browser exited prematurely (${headlessFlag}, code=${exitCode}, signal=${exitSignal}): ${stderrBuffer.slice(-600)}`
-      );
-    }
-    await sleep(50);
-  }
 
-  if (!wsEndpoint) {
+    if (!wsEndpoint) {
+      throw new Error(`Timed out waiting for browser DevTools endpoint (${timeoutMs}ms). stderr: ${stderrBuffer.slice(-600)}`);
+    }
+  } catch (err) {
     await killProcessTree(child);
-    throw new Error(`Timed out waiting for browser DevTools endpoint (${timeoutMs}ms). stderr: ${stderrBuffer.slice(-600)}`);
+    throw err;
   }
 
   return { child, wsEndpoint, getStderr: () => stderrBuffer };
@@ -906,6 +917,7 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
     loadResolve = resolve;
     loadReject = reject;
   });
+  loadPromise.catch(() => {});
   const loadTimer = setTimeout(() => {
     loadReject(new Error(`Timed out waiting for page load (${options.timeoutMs}ms): ${targetUrl}`));
   }, options.timeoutMs);
@@ -1011,7 +1023,12 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
       const clickPrep = await cdp.send('Runtime.evaluate', {
         returnByValue: true,
         expression: `(() => {
-          const el = document.querySelector(${JSON.stringify(selector)});
+          let el = null;
+          try {
+            el = document.querySelector(${JSON.stringify(selector)});
+          } catch (err) {
+            return { invalidSelector: true, error: err && err.message ? err.message : String(err) };
+          }
           if (!el) return { found: false, visible: false };
           el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
           const style = getComputedStyle(el);
@@ -1029,8 +1046,22 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         })()`,
       });
 
-      const info = clickPrep.result?.value;
-      if (!info?.found) {
+      if (clickPrep?.exceptionDetails) {
+        const details = clickPrep.exceptionDetails;
+        const msg = details.exception?.description || details.text || 'Runtime.evaluate exception';
+        check.interactionErrors.push(`Click preparation error (${selector}): ${msg}`);
+        continue;
+      }
+
+      const info = clickPrep?.result?.value;
+      if (!info || typeof info !== 'object' || Array.isArray(info)) {
+        check.interactionErrors.push(`Click preparation returned missing or non-object result (${selector})`);
+        continue;
+      }
+
+      if (info.invalidSelector) {
+        check.interactionErrors.push(`Invalid click selector (${selector}): ${info.error || 'SyntaxError'}`);
+      } else if (!info.found) {
         check.interactionErrors.push(`Click target not found: ${selector}`);
       } else if (!info.visible) {
         check.interactionErrors.push(`Click target not visible: ${selector}`);
@@ -1039,11 +1070,16 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: info.x, y: info.y, button: 'left', clickCount: 1 });
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: info.x, y: info.y, button: 'left', clickCount: 1 });
         await sleep(150);
-        await cdp.send('Runtime.evaluate', {
+        const postClickRes = await cdp.send('Runtime.evaluate', {
           awaitPromise: true,
           returnByValue: true,
           expression: `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
         });
+        if (postClickRes?.exceptionDetails) {
+          const details = postClickRes.exceptionDetails;
+          const msg = details.exception?.description || details.text || 'Runtime.evaluate exception';
+          check.interactionErrors.push(`Post-click settle error (${selector}): ${msg}`);
+        }
       }
     }
 
@@ -1075,9 +1111,14 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         const rtlOk = expectRtl ? (dirAttr === 'rtl' || computedDir === 'rtl') : null;
 
         const missingSelectors = [];
+        const invalidSelectors = [];
         for (const sel of ${JSON.stringify(options.assertSelectors)}) {
-          if (!document.querySelector(sel)) {
-            missingSelectors.push(sel);
+          try {
+            if (!document.querySelector(sel)) {
+              missingSelectors.push(sel);
+            }
+          } catch (err) {
+            invalidSelectors.push({ selector: sel, error: err && err.message ? err.message : String(err) });
           }
         }
 
@@ -1096,20 +1137,34 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
           dirAttr,
           computedDir,
           missingSelectors,
+          invalidSelectors,
           missingTexts
         };
       })()`,
     });
 
-    const dom = evalRes.result?.value || {};
-    check.brokenImages = dom.brokenImages || [];
-    check.overflow = dom.overflow || check.overflow;
+    if (evalRes?.exceptionDetails) {
+      const details = evalRes.exceptionDetails;
+      const msg = details.exception?.description || details.text || 'DOM evaluation exception';
+      throw new Error(`DOM evaluation failed: ${msg}`);
+    }
+
+    const dom = evalRes?.result?.value;
+    if (!dom || typeof dom !== 'object' || Array.isArray(dom)) {
+      throw new Error('DOM evaluation returned missing or non-object result');
+    }
+
+    check.brokenImages = Array.isArray(dom.brokenImages) ? dom.brokenImages : [];
+    check.overflow = dom.overflow && typeof dom.overflow === 'object' ? dom.overflow : check.overflow;
     check.rtlOk = dom.rtlOk ?? check.rtlOk;
 
-    for (const sel of dom.missingSelectors || []) {
+    for (const inv of Array.isArray(dom.invalidSelectors) ? dom.invalidSelectors : []) {
+      check.assertionErrors.push(`Invalid selector (${inv.selector}): ${inv.error || 'SyntaxError'}`);
+    }
+    for (const sel of Array.isArray(dom.missingSelectors) ? dom.missingSelectors : []) {
       check.assertionErrors.push(`Missing selector: ${sel}`);
     }
-    for (const txt of dom.missingTexts || []) {
+    for (const txt of Array.isArray(dom.missingTexts) ? dom.missingTexts : []) {
       check.assertionErrors.push(`Missing text: ${txt}`);
     }
   } catch (err) {
