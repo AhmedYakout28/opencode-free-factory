@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified Cost](https://img.shields.io/badge/API%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-109.3M%20Tokens%20%7C%200%20Exhaustions-orange.svg)](#production-stress-test-results)
-[![Regression Suite](https://img.shields.io/badge/Tests-23%20Isolated%20Suites-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-29%20Isolated%20Suites-informational.svg)](#documentation--regression-suite)
 
 [Problems It Solves](#problems-it-solves) · [Key Features](#key-features) · [Architecture](#system-architecture) · [Stress-Test Results](#production-stress-test-results) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
@@ -72,7 +72,8 @@ flowchart TD
 
 ## Production Stress-Test Results
 
-Evaluated end-to-end on a real full-stack bilingual web project (`76` generated files) running strictly on `$0/0` free cloud endpoints, followed by forensic hardening of all discovered bottlenecks:
+### Stress Test #1 — Bilingual Full-Stack Project (`v2.1`)
+Evaluated end-to-end on a real full-stack bilingual web project (`76` generated files) running strictly on `$0/0` free cloud endpoints:
 
 | Metric | Observed Result | Notes |
 |---|---:|---|
@@ -80,7 +81,27 @@ Evaluated end-to-end on a real full-stack bilingual web project (`76` generated 
 | **Agent Sessions** | **31 sessions** | Main + subagent + compaction child sessions (`76` files built) |
 | **Model-Switched Events** | **132 events** | Verified `model-switched` events in `opencode.db` across role routing, cooldown pre-emption, and provider fallback |
 | **Fatal Quota Exhaustions** | **0** | Zero broken sessions; cooldown persistence prevents retry storms |
-| **Total API Billing Cost** | **\$0.00** | Strictly verified zero-billing routes at every step |
+| **DB-Recorded Cost** | **\$0.00** | Recorded locally in `opencode.db`; external provider billing remains `UNVERIFIED` |
+
+### Stress Test #2 — `seera-coffee` Arabic Brand Site (`Round 004`, `v2.2` Post-Mortem)
+Captured over a continuous `588.8m` (`~9h 49m`) autonomous build window ([full forensic report](./ai-collab/rounds/004/codex-review-brief.md)). Note: Round 003 vs Round 004 is an uncontrolled cross-project observation (different workloads, scopes, and daily quota windows), not a controlled A/B benchmark.
+
+| Metric | Observed Result | Verification & Context |
+|---|---:|---|
+| **Agent Sessions** | **19 sessions** | `1 maestro` + `8 auditor` + `10 executor` (`841.9m` combined subagent session-minutes vs `588.8m` `maestro` wall-clock) |
+| **Messages & Tool Calls** | **2,086 messages / 1,845 calls** | `863` shell, `283` read, `217` edit, `150` grep, `119` write, `55` skill loads (`43` bundled + `12` host `.claude`), `38` `prune` |
+| **Total Tokens Processed** | **134.8M tokens** | `14.8M` input, `739K` output, `414K` reasoning, `118.8M` cache read (`88.1%` cache hit volume) |
+| **DB-Recorded Cost (`db_cost`)** | **\$0.0000** | Strictly `$0.0000` in local `opencode.db`; external provider billing remains `UNVERIFIED` |
+
+### Bottlenecks Diagnosed in Round 004 & Fixed in `v2.3` (`PR #3` & `PR #4`)
+
+| Root Cause Observed in Round 004 | Quantified Impact | Exact Fix Shipped in `v2.3` |
+|---|---|---|
+| **Fallback <-> Router Ping-Pong Loop** | `30/37` fallback dispatches bounced back into already-cooled `opencode/*` primaries (`28` `provider.transport`, `31` `compaction.interrupted`) | **Unified single owner (`PR #3`)**: `factory-auto-router` replaces `opencode-runtime-fallback` (removed in v2.3); `lib/cooldown-fallback.js` enforces persisted `retryAfterMs`, `.recover.lock` mutex, fail-closed state, and authoritative `retry_on_errors` |
+| **Unbounded Multi-Repo Parent Greps** | Phase 4 stalled `333.8m` (`8.07M` input tokens) grepping a sibling repo from the multi-repo parent | **Session-bound `Workspace Guard` (`PR #3`)**: rejects multi-repo parent/home traversal, brace escapes (`{../..,src}`), and `.opencode` secret paths (app-layer defense-in-depth) |
+| **Overlapping Executors & Leaked QA Artifacts** | `6` concurrent Phase-5 executors ran overlapping; left detached HTTP server (`PID 22980`) + QA scripts in project root | **Atomic `Executor Guard` (`PR #3`)**: `wx` lockfile + `.recover.lock` with cached process identity, creation-only QA tracking, and ownership-verified preview cleanup |
+| **Static `#high` Latency & `#low` Pre-Emption Bug** | Phase 4 pre-empted `flint-40b-free#high` onto `deepseek-v4-flash:free#low`; `resolveSafeVariant("medium", ...)` downgraded to `#low` | **Adaptive Executor Effort (`PR #4`)**: switched default to `opencode/flint-40b-free#medium`, fixed `"medium"` variant preservation, and added auto `#high` escalation on fix/security/complex prompts ([routing audit](./ai-collab/rounds/005/p1-routing-audit.md)) |
+| **Fragmented Browser CLI Churn** | `163` tool calls (`121` browser CLI calls) and `16+` ad-hoc scripts generated piecemeal | **Deterministic CDP Harness & Contracts (`PR #4`)**: added zero-dep [`workflow/browser-qa.mjs`](./workflow/browser-qa.mjs) and Contract-First `Acceptance Checks` across `agents/*.md` |
 
 ---
 
@@ -161,6 +182,8 @@ opencode-free-factory/
 - [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills, Dynamic Skill Auto-Discovery, and the 10-skill community catalog
 - [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — 14 supported zero-card free providers & extra gateways
 - [Model Benchmarks Guide](./workflow/MODEL-BENCHMARKS-GUIDE.md) — Role-weighted scoring across `maestro`, `executor`, and `auditor`
+- [Round 004 Seera Coffee Forensic Report](./ai-collab/rounds/004/codex-review-brief.md) — Complete `19`-session telemetry, root causes, and `v2.3` Co-Design Gate 1
+- [Round 005 Routing & Effort Audit](./ai-collab/rounds/005/p1-routing-audit.md) — OpenCode `v2.4.5` variant resolution analysis and `OPENCODE_EXECUTOR_EFFORT` A/B protocol
 
 Verify your local checkout anytime under Windows PowerShell 5.1 or PowerShell 7:
 
