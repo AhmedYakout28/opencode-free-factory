@@ -43,6 +43,7 @@ $requiredFiles = @(
     'lib\executor-guard.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
+    'workflow\browser-qa.mjs',
     'workflow\common.ps1',
     'workflow\switch-models.ps1',
     'workflow\health-check.ps1',

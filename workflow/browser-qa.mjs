@@ -1,0 +1,1288 @@
+#!/usr/bin/env node
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.ico': 'image/x-icon',
+});
+
+const DEFAULT_ROUTES = ['/'];
+const DEFAULT_VIEWPORTS = ['1440x900', '390x844'];
+const DEFAULT_TIMEOUT_MS = 15000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseViewport(spec) {
+  const trimmed = String(spec || '').trim();
+  const match = /^(\d+)x(\d+)$/i.exec(trimmed);
+  if (!match) {
+    throw new Error(`Invalid viewport "${spec}". Expected "<width>x<height>", e.g. "1440x900".`);
+  }
+  const width = Number.parseInt(match[1], 10);
+  const height = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error(`Invalid viewport dimensions "${spec}". Width and height must be positive integers.`);
+  }
+  return { width, height, label: `${width}x${height}` };
+}
+
+export function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    url: null,
+    dir: null,
+    browser: null,
+    routes: [...DEFAULT_ROUTES],
+    viewports: DEFAULT_VIEWPORTS.map(parseViewport),
+    expectRtl: false,
+    clicks: [],
+    assertSelectors: [],
+    assertTexts: [],
+    ignoreUrlPatterns: [],
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    json: false,
+  };
+
+  let routesProvided = false;
+  let viewportsProvided = false;
+
+  const takeValue = (idx, flag, inlineValue) => {
+    if (inlineValue !== undefined) {
+      return { value: inlineValue, nextIndex: idx };
+    }
+    const next = args[idx + 1];
+    if (next === undefined) {
+      throw new Error(`Missing value for ${flag}`);
+    }
+    return { value: next, nextIndex: idx + 1 };
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const raw = args[i];
+    if (!raw.startsWith('--')) {
+      throw new Error(`Unexpected positional argument: ${raw}`);
+    }
+    const eqIdx = raw.indexOf('=');
+    const flag = eqIdx === -1 ? raw : raw.slice(0, eqIdx);
+    const inlineValue = eqIdx === -1 ? undefined : raw.slice(eqIdx + 1);
+
+    switch (flag) {
+      case '--url': {
+        const res = takeValue(i, flag, inlineValue);
+        opts.url = res.value;
+        i = res.nextIndex;
+        break;
+      }
+      case '--dir': {
+        const res = takeValue(i, flag, inlineValue);
+        opts.dir = res.value;
+        i = res.nextIndex;
+        break;
+      }
+      case '--browser': {
+        const res = takeValue(i, flag, inlineValue);
+        opts.browser = res.value;
+        i = res.nextIndex;
+        break;
+      }
+      case '--routes': {
+        const res = takeValue(i, flag, inlineValue);
+        const parsed = res.value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (parsed.length === 0) {
+          throw new Error('--routes must contain at least one route.');
+        }
+        opts.routes = parsed;
+        routesProvided = true;
+        i = res.nextIndex;
+        break;
+      }
+      case '--viewports': {
+        const res = takeValue(i, flag, inlineValue);
+        const parsed = res.value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map(parseViewport);
+        if (parsed.length === 0) {
+          throw new Error('--viewports must contain at least one viewport.');
+        }
+        opts.viewports = parsed;
+        viewportsProvided = true;
+        i = res.nextIndex;
+        break;
+      }
+      case '--expect-rtl': {
+        if (inlineValue !== undefined) {
+          opts.expectRtl = inlineValue !== 'false' && inlineValue !== '0';
+        } else {
+          opts.expectRtl = true;
+        }
+        break;
+      }
+      case '--click': {
+        const res = takeValue(i, flag, inlineValue);
+        if (!res.value) throw new Error('--click requires a non-empty selector.');
+        opts.clicks.push(res.value);
+        i = res.nextIndex;
+        break;
+      }
+      case '--assert-selector': {
+        const res = takeValue(i, flag, inlineValue);
+        if (!res.value) throw new Error('--assert-selector requires a non-empty selector.');
+        opts.assertSelectors.push(res.value);
+        i = res.nextIndex;
+        break;
+      }
+      case '--assert-text': {
+        const res = takeValue(i, flag, inlineValue);
+        if (!res.value) throw new Error('--assert-text requires a non-empty substring.');
+        opts.assertTexts.push(res.value);
+        i = res.nextIndex;
+        break;
+      }
+      case '--ignore-url-pattern': {
+        const res = takeValue(i, flag, inlineValue);
+        if (!res.value) throw new Error('--ignore-url-pattern requires a non-empty regex.');
+        try {
+          new RegExp(res.value);
+        } catch (err) {
+          throw new Error(`Invalid regex for --ignore-url-pattern "${res.value}": ${err.message}`);
+        }
+        opts.ignoreUrlPatterns.push(res.value);
+        i = res.nextIndex;
+        break;
+      }
+      case '--timeout-ms': {
+        const res = takeValue(i, flag, inlineValue);
+        const ms = Number.parseInt(res.value, 10);
+        if (!Number.isFinite(ms) || ms <= 0 || String(ms) !== String(res.value).trim()) {
+          throw new Error(`Invalid --timeout-ms "${res.value}". Expected positive integer.`);
+        }
+        opts.timeoutMs = ms;
+        i = res.nextIndex;
+        break;
+      }
+      case '--json': {
+        opts.json = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
+        break;
+      }
+      default:
+        throw new Error(`Unknown CLI flag: ${flag}`);
+    }
+  }
+
+  if (Boolean(opts.url) === Boolean(opts.dir)) {
+    throw new Error('Specify exactly one of --url <http://...> or --dir <static-root>.');
+  }
+
+  if (opts.url) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(opts.url);
+    } catch {
+      throw new Error(`Invalid --url "${opts.url}".`);
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error(`--url must use http: or https: protocol (got ${parsedUrl.protocol}).`);
+    }
+  }
+
+  if (!routesProvided) {
+    opts.routes = [...DEFAULT_ROUTES];
+  }
+  if (!viewportsProvided) {
+    opts.viewports = DEFAULT_VIEWPORTS.map(parseViewport);
+  }
+
+  return opts;
+}
+
+function isExecutableFile(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return false;
+    if (process.platform !== 'win32') {
+      fs.accessSync(filePath, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findPlaywrightChromium(platform = process.platform) {
+  const candidates = [];
+  if (platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const pwRoot = path.join(localAppData, 'ms-playwright');
+    if (fs.existsSync(pwRoot)) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(pwRoot, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      const dirs = entries
+        .filter((e) => e.isDirectory() && e.name.startsWith('chromium-'))
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      for (const dirName of dirs) {
+        const base = path.join(pwRoot, dirName);
+        let subEntries = [];
+        try {
+          subEntries = fs.readdirSync(base, { withFileTypes: true });
+        } catch {
+          subEntries = [];
+        }
+        for (const sub of subEntries) {
+          if (sub.isDirectory() && sub.name.startsWith('chrome-win')) {
+            candidates.push(path.join(base, sub.name, 'chrome.exe'));
+          }
+        }
+      }
+    }
+  } else {
+    const cacheRoots = [path.join(os.homedir(), '.cache', 'ms-playwright')];
+    if (platform === 'darwin') {
+      cacheRoots.push(path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright'));
+    }
+    for (const pwRoot of cacheRoots) {
+      if (!fs.existsSync(pwRoot)) continue;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(pwRoot, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      const dirs = entries
+        .filter((e) => e.isDirectory() && e.name.startsWith('chromium-'))
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      for (const dirName of dirs) {
+        const base = path.join(pwRoot, dirName);
+        let subEntries = [];
+        try {
+          subEntries = fs.readdirSync(base, { withFileTypes: true });
+        } catch {
+          subEntries = [];
+        }
+        for (const sub of subEntries) {
+          if (!sub.isDirectory()) continue;
+          if (platform === 'darwin' && sub.name.startsWith('chrome-mac')) {
+            candidates.push(
+              path.join(base, sub.name, 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'),
+              path.join(base, sub.name, 'Chromium.app', 'Contents', 'MacOS', 'Chromium')
+            );
+          } else if (sub.name.startsWith('chrome-linux')) {
+            candidates.push(path.join(base, sub.name, 'chrome'));
+          }
+        }
+      }
+    }
+  }
+  return candidates;
+}
+
+export function discoverBrowserBinary(cliBrowserPath) {
+  if (cliBrowserPath) {
+    const resolved = path.resolve(cliBrowserPath);
+    if (isExecutableFile(resolved)) {
+      return resolved;
+    }
+    throw new Error(`Specified --browser binary not found or not executable: ${cliBrowserPath}`);
+  }
+
+  const envCandidates = [process.env.OPENCODE_BROWSER_BIN, process.env.CHROME_PATH].filter(Boolean);
+  for (const candidate of envCandidates) {
+    const resolved = path.resolve(candidate);
+    if (isExecutableFile(resolved)) {
+      return resolved;
+    }
+  }
+
+  const platform = process.platform;
+  const standardPaths = [];
+
+  if (platform === 'win32') {
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    standardPaths.push(
+      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf, 'Chromium', 'Application', 'chrome.exe'),
+      path.join(localAppData, 'Chromium', 'Application', 'chrome.exe')
+    );
+  } else if (platform === 'darwin') {
+    standardPaths.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    );
+  } else {
+    standardPaths.push(
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/usr/bin/microsoft-edge',
+      '/snap/bin/chromium'
+    );
+  }
+
+  standardPaths.push(...findPlaywrightChromium(platform));
+
+  for (const candidate of standardPaths) {
+    if (isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const exeNames =
+    platform === 'win32'
+      ? ['chrome.exe', 'msedge.exe']
+      : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge'];
+  for (const dir of pathDirs) {
+    for (const exe of exeNames) {
+      const candidate = path.join(dir, exe);
+      if (isExecutableFile(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  throw new Error(
+    'No Chrome, Edge, or Chromium browser binary found. Pass --browser <path> or set OPENCODE_BROWSER_BIN / CHROME_PATH.'
+  );
+}
+
+export function isPathInsideRoot(rootDir, targetPath) {
+  const normalizedRoot = path.resolve(rootDir);
+  const normalizedTarget = path.resolve(targetPath);
+  const rel = path.relative(normalizedRoot, normalizedTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export async function startStaticServer(rootDir) {
+  if (!rootDir) {
+    throw new Error('Static server rootDir is required.');
+  }
+  const absRoot = path.resolve(rootDir);
+  if (!fs.existsSync(absRoot) || !fs.statSync(absRoot).isDirectory()) {
+    throw new Error(`Static root directory does not exist or is not a directory: ${rootDir}`);
+  }
+  const realRoot = fs.realpathSync(absRoot);
+
+  const server = http.createServer((req, res) => {
+    try {
+      const rawUrl = req.url || '/';
+      if (rawUrl.includes('\0')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      const rawPathOnly = rawUrl.split('?')[0].split('#')[0];
+      let decodedPath;
+      try {
+        decodedPath = decodeURIComponent(rawPathOnly);
+      } catch {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      if (decodedPath.includes('\0') || decodedPath.includes('\\')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      const rawSegments = rawPathOnly.split('/');
+      const decodedSegments = decodedPath.split('/');
+      if (rawSegments.includes('..') || decodedSegments.includes('..')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      const relSegments = decodedSegments.filter((seg) => seg.length > 0 && seg !== '.');
+      let candidate = path.resolve(realRoot, ...relSegments);
+
+      if (!isPathInsideRoot(realRoot, candidate)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      if (!fs.existsSync(candidate)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+
+      const realCandidate = fs.realpathSync(candidate);
+      if (!isPathInsideRoot(realRoot, realCandidate)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      let fileToServe = realCandidate;
+      const stat = fs.statSync(fileToServe);
+      if (stat.isDirectory()) {
+        const indexCandidate = path.join(fileToServe, 'index.html');
+        if (!fs.existsSync(indexCandidate)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        const realIndex = fs.realpathSync(indexCandidate);
+        if (!isPathInsideRoot(realRoot, realIndex) || !fs.statSync(realIndex).isFile()) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Forbidden');
+          return;
+        }
+        fileToServe = realIndex;
+      } else if (!stat.isFile()) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      const ext = path.extname(fileToServe).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+      const body = fs.readFileSync(fileToServe);
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': body.length,
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+    } catch {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end('Internal Server Error');
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  const url = `http://127.0.0.1:${port}`;
+
+  const close = () =>
+    new Promise((resolve) => {
+      try {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      } catch {
+        resolve();
+      }
+    });
+
+  return { server, url, port, rootDir: realRoot, close };
+}
+
+function httpRequestJson(targetUrl, method = 'GET', timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(targetUrl, { method, timeout: timeoutMs }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode && res.statusCode >= 400) {
+          const err = new Error(`HTTP ${res.statusCode} from ${targetUrl}: ${text}`);
+          err.statusCode = res.statusCode;
+          reject(err);
+          return;
+        }
+        try {
+          resolve(JSON.parse(text));
+        } catch (err) {
+          reject(new Error(`Invalid JSON from ${targetUrl}: ${err.message}`));
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timeout (${timeoutMs}ms) for ${targetUrl}`));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+class CdpClient {
+  constructor(wsUrl, timeoutMs) {
+    this.wsUrl = wsUrl;
+    this.defaultTimeoutMs = timeoutMs;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.eventHandlers = new Map();
+    this.ws = null;
+    this.closed = false;
+  }
+
+  async connect() {
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+      const timer = setTimeout(() => {
+        reject(new Error(`Timed out connecting to CDP WebSocket (${this.defaultTimeoutMs}ms)`));
+      }, this.defaultTimeoutMs);
+
+      ws.addEventListener('open', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+
+      ws.addEventListener('error', (event) => {
+        clearTimeout(timer);
+        const err = event?.error || new Error('CDP WebSocket error');
+        this.rejectAllPending(err);
+        reject(err);
+      });
+
+      ws.addEventListener('close', () => {
+        this.closed = true;
+        this.rejectAllPending(new Error('CDP WebSocket closed'));
+      });
+
+      ws.addEventListener('message', (event) => {
+        let msg;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+        if (typeof msg.id === 'number') {
+          const entry = this.pending.get(msg.id);
+          if (entry) {
+            this.pending.delete(msg.id);
+            clearTimeout(entry.timer);
+            if (msg.error) {
+              entry.reject(new Error(`CDP error (${entry.method}): ${msg.error.message || JSON.stringify(msg.error)}`));
+            } else {
+              entry.resolve(msg.result || {});
+            }
+          }
+        } else if (msg.method) {
+          const handlers = this.eventHandlers.get(msg.method);
+          if (handlers) {
+            for (const fn of [...handlers]) {
+              try {
+                fn(msg.params || {});
+              } catch {
+                // Ignore handler errors to avoid breaking message dispatch.
+              }
+            }
+          }
+        }
+      });
+    });
+  }
+
+  rejectAllPending(err) {
+    for (const [id, entry] of this.pending.entries()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+      this.pending.delete(id);
+    }
+  }
+
+  on(method, handler) {
+    if (!this.eventHandlers.has(method)) {
+      this.eventHandlers.set(method, new Set());
+    }
+    this.eventHandlers.get(method).add(handler);
+    return () => {
+      this.eventHandlers.get(method)?.delete(handler);
+    };
+  }
+
+  send(method, params = {}, timeoutMs = this.defaultTimeoutMs) {
+    if (!this.ws || this.closed || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`Cannot send CDP command "${method}": WebSocket is not open`));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP command "${method}" timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { method, resolve, reject, timer });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  close() {
+    this.closed = true;
+    this.rejectAllPending(new Error('CDP client closed'));
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function readDevToolsActivePort(userDataDir) {
+  const portFile = path.join(userDataDir, 'DevToolsActivePort');
+  if (!fs.existsSync(portFile)) return null;
+  try {
+    const raw = fs.readFileSync(portFile, 'utf8').trim();
+    const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length < 2) return null;
+    const port = Number.parseInt(lines[0], 10);
+    if (!Number.isFinite(port) || port <= 0) return null;
+    return { port, wsPath: lines[1], wsUrl: `ws://127.0.0.1:${port}${lines[1]}` };
+  } catch {
+    return null;
+  }
+}
+
+async function killProcessTree(child) {
+  if (!child || !child.pid) return;
+  if (child.exitCode !== null || child.killed) return;
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      return;
+    }
+  }
+  await sleep(250);
+  if (child.exitCode === null) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function removeDirWithRetry(dirPath) {
+  if (!dirPath) return;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+      return;
+    } catch {
+      await sleep(120);
+    }
+  }
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true });
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, timeoutMs) {
+  const args = [
+    headlessFlag,
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--metrics-recording-only',
+    '--mute-audio',
+  ];
+  if (process.platform === 'linux') {
+    args.push('--no-sandbox');
+  }
+  args.push('about:blank');
+
+  const child = spawn(browserBin, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+  });
+
+  let stderrBuffer = '';
+  let exitCode = null;
+  let exitSignal = null;
+  let exited = false;
+
+  child.stderr.on('data', (chunk) => {
+    stderrBuffer += chunk.toString('utf8');
+  });
+  child.on('exit', (code, signal) => {
+    exited = true;
+    exitCode = code;
+    exitSignal = signal;
+  });
+
+  const deadline = Date.now() + timeoutMs;
+  let wsEndpoint = null;
+  while (Date.now() < deadline) {
+    const match = /DevTools listening on (ws:\/\/[^\s]+)/i.exec(stderrBuffer);
+    if (match) {
+      const parsed = new URL(match[1]);
+      wsEndpoint = { port: Number.parseInt(parsed.port, 10), wsUrl: match[1] };
+      break;
+    }
+    const activePort = readDevToolsActivePort(userDataDir);
+    if (activePort) {
+      wsEndpoint = activePort;
+      break;
+    }
+    if (exited) {
+      throw new Error(
+        `Browser exited prematurely (${headlessFlag}, code=${exitCode}, signal=${exitSignal}): ${stderrBuffer.slice(-600)}`
+      );
+    }
+    await sleep(50);
+  }
+
+  if (!wsEndpoint) {
+    await killProcessTree(child);
+    throw new Error(`Timed out waiting for browser DevTools endpoint (${timeoutMs}ms). stderr: ${stderrBuffer.slice(-600)}`);
+  }
+
+  return { child, wsEndpoint, getStderr: () => stderrBuffer };
+}
+
+async function acquirePageWebSocketUrl(port, timeoutMs) {
+  const baseHttp = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const list = await httpRequestJson(`${baseHttp}/json/list`, 'GET', 2000);
+      if (Array.isArray(list)) {
+        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (page) return page.webSocketDebuggerUrl;
+      }
+      try {
+        const created = await httpRequestJson(`${baseHttp}/json/new?about:blank`, 'PUT', 2000);
+        if (created?.webSocketDebuggerUrl) return created.webSocketDebuggerUrl;
+      } catch (err) {
+        if (err?.statusCode === 405) {
+          const created = await httpRequestJson(`${baseHttp}/json/new?about:blank`, 'GET', 2000);
+          if (created?.webSocketDebuggerUrl) return created.webSocketDebuggerUrl;
+        }
+      }
+    } catch {
+      // retry until deadline
+    }
+    await sleep(75);
+  }
+  throw new Error(`Unable to acquire CDP page WebSocket target on port ${port}`);
+}
+
+function buildTargetUrl(baseUrl, route) {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  const normalizedRoute = route.startsWith('/') ? route : `/${route}`;
+  return new URL(normalizedRoute, `${normalizedBase}/`).toString();
+}
+
+function shouldIgnoreUrl(url, compiledIgnoreRegexes) {
+  if (!url) return false;
+  for (const re of compiledIgnoreRegexes) {
+    re.lastIndex = 0;
+    if (re.test(url)) return true;
+  }
+  return false;
+}
+
+function formatRemoteObject(obj) {
+  if (!obj) return '';
+  if (Object.prototype.hasOwnProperty.call(obj, 'value')) {
+    return typeof obj.value === 'string' ? obj.value : JSON.stringify(obj.value);
+  }
+  return obj.description || obj.type || '';
+}
+
+async function resetPageBlank(cdp) {
+  let done = false;
+  let resolveWait;
+  const waited = new Promise((r) => {
+    resolveWait = r;
+  });
+  const unsub = cdp.on('Page.loadEventFired', () => {
+    if (!done) {
+      done = true;
+      resolveWait();
+    }
+  });
+  try {
+    await cdp.send('Page.navigate', { url: 'about:blank' }, 3000);
+    await Promise.race([waited, sleep(500)]);
+  } catch {
+    // ignore reset errors
+  } finally {
+    done = true;
+    unsub();
+  }
+}
+
+async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreRegexes) {
+  await resetPageBlank(cdp);
+
+  const check = {
+    route: options.route,
+    viewport: viewport.label,
+    url: targetUrl,
+    ok: true,
+    rtlOk: options.expectRtl ? false : null,
+    overflow: { overflow: false, scrollWidth: 0, innerWidth: viewport.width },
+    consoleErrors: [],
+    pageErrors: [],
+    logErrors: [],
+    networkFailures: [],
+    httpErrors: [],
+    brokenImages: [],
+    interactionErrors: [],
+    assertionErrors: [],
+    errors: [],
+  };
+
+  let active = true;
+  const requestUrls = new Map();
+  let loadResolve = null;
+  let loadReject = null;
+  const loadPromise = new Promise((resolve, reject) => {
+    loadResolve = resolve;
+    loadReject = reject;
+  });
+  const loadTimer = setTimeout(() => {
+    loadReject(new Error(`Timed out waiting for page load (${options.timeoutMs}ms): ${targetUrl}`));
+  }, options.timeoutMs);
+
+  const unsubscribers = [
+    cdp.on('Page.loadEventFired', () => {
+      if (active) {
+        clearTimeout(loadTimer);
+        loadResolve();
+      }
+    }),
+    cdp.on('Runtime.consoleAPICalled', (params) => {
+      if (!active || params.type !== 'error') return;
+      const text = (params.args || []).map(formatRemoteObject).filter(Boolean).join(' ') || 'console.error';
+      check.consoleErrors.push(text);
+    }),
+    cdp.on('Runtime.exceptionThrown', (params) => {
+      if (!active) return;
+      const details = params.exceptionDetails || {};
+      const msg = details.exception?.description || details.text || 'Uncaught exception';
+      check.pageErrors.push(msg);
+    }),
+    cdp.on('Log.entryAdded', (params) => {
+      if (!active) return;
+      const entry = params.entry || {};
+      if (entry.level !== 'error') return;
+      if (entry.url && shouldIgnoreUrl(entry.url, compiledIgnoreRegexes)) return;
+      check.logErrors.push(entry.url ? `${entry.text} (${entry.url})` : entry.text || 'Browser log error');
+    }),
+    cdp.on('Network.requestWillBeSent', (params) => {
+      if (!active) return;
+      if (params.requestId && params.request?.url) {
+        requestUrls.set(params.requestId, params.request.url);
+      }
+    }),
+    cdp.on('Network.loadingFailed', (params) => {
+      if (!active) return;
+      const reqUrl = requestUrls.get(params.requestId) || '';
+      if (reqUrl.startsWith('data:') || shouldIgnoreUrl(reqUrl, compiledIgnoreRegexes)) return;
+      if (params.canceled && params.type === 'Document') return;
+      check.networkFailures.push({
+        url: reqUrl,
+        type: params.type || 'Other',
+        errorText: params.errorText || 'loadingFailed',
+        canceled: Boolean(params.canceled),
+      });
+    }),
+    cdp.on('Network.responseReceived', (params) => {
+      if (!active) return;
+      const resp = params.response || {};
+      const respUrl = resp.url || '';
+      if (resp.status < 400) return;
+      if (respUrl.startsWith('data:') || shouldIgnoreUrl(respUrl, compiledIgnoreRegexes)) return;
+      check.httpErrors.push({
+        url: respUrl,
+        status: resp.status,
+        statusText: resp.statusText || '',
+        type: params.type || 'Other',
+      });
+    }),
+  ];
+
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    const navResult = await cdp.send('Page.navigate', { url: targetUrl });
+    if (navResult.errorText) {
+      clearTimeout(loadTimer);
+      loadReject(new Error(`Navigation failed (${navResult.errorText}): ${targetUrl}`));
+    }
+    await loadPromise;
+
+    // Wait for fonts, pending images, and initial render settle.
+    await cdp.send('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        if (document.fonts && document.fonts.ready) {
+          await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+        }
+        const pendingImgs = Array.from(document.images || []).filter((img) => img.getAttribute('src') && !img.complete);
+        if (pendingImgs.length > 0) {
+          await Promise.race([
+            Promise.all(pendingImgs.map((img) => new Promise((r) => {
+              img.addEventListener('load', r, { once: true });
+              img.addEventListener('error', r, { once: true });
+            }))),
+            new Promise((r) => setTimeout(r, 1500))
+          ]);
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`,
+    });
+    await sleep(150);
+
+    // Click interactions (if any).
+    for (const selector of options.clicks) {
+      const clickPrep = await cdp.send('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return { found: false, visible: false };
+          el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          const visible = rect.width > 0 && rect.height > 0 &&
+            style.visibility !== 'hidden' &&
+            style.display !== 'none' &&
+            Number.parseFloat(style.opacity || '1') > 0;
+          return {
+            found: true,
+            visible,
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2
+          };
+        })()`,
+      });
+
+      const info = clickPrep.result?.value;
+      if (!info?.found) {
+        check.interactionErrors.push(`Click target not found: ${selector}`);
+      } else if (!info.visible) {
+        check.interactionErrors.push(`Click target not visible: ${selector}`);
+      } else {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: info.x, y: info.y });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: info.x, y: info.y, button: 'left', clickCount: 1 });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: info.x, y: info.y, button: 'left', clickCount: 1 });
+        await sleep(150);
+        await cdp.send('Runtime.evaluate', {
+          awaitPromise: true,
+          returnByValue: true,
+          expression: `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+        });
+      }
+    }
+
+    // Evaluate DOM checks & post-click (or direct) assertions.
+    const evalRes = await cdp.send('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const ignoreSources = ${JSON.stringify(options.ignoreUrlPatterns)};
+        const ignoreRegexes = ignoreSources.map((p) => new RegExp(p));
+        const isIgnored = (u) => Boolean(u) && ignoreRegexes.some((re) => { re.lastIndex = 0; return re.test(u); });
+
+        const brokenImages = [];
+        for (const img of Array.from(document.querySelectorAll('img'))) {
+          const rawSrc = img.getAttribute('src');
+          const resolvedSrc = img.currentSrc || img.src || '';
+          if (isIgnored(resolvedSrc) || isIgnored(rawSrc || '')) continue;
+          if (!rawSrc || !img.complete || img.naturalWidth === 0) {
+            brokenImages.push({ src: rawSrc || '', resolvedSrc, alt: img.getAttribute('alt') || '' });
+          }
+        }
+
+        const scrollWidth = document.documentElement.scrollWidth;
+        const innerWidth = window.innerWidth;
+        const overflow = scrollWidth > innerWidth + 1;
+
+        const expectRtl = ${JSON.stringify(options.expectRtl)};
+        const dirAttr = document.documentElement.getAttribute('dir');
+        const computedDir = getComputedStyle(document.documentElement).direction;
+        const rtlOk = expectRtl ? (dirAttr === 'rtl' || computedDir === 'rtl') : null;
+
+        const missingSelectors = [];
+        for (const sel of ${JSON.stringify(options.assertSelectors)}) {
+          if (!document.querySelector(sel)) {
+            missingSelectors.push(sel);
+          }
+        }
+
+        const bodyText = document.body ? document.body.innerText : '';
+        const missingTexts = [];
+        for (const txt of ${JSON.stringify(options.assertTexts)}) {
+          if (!bodyText.includes(txt)) {
+            missingTexts.push(txt);
+          }
+        }
+
+        return {
+          brokenImages,
+          overflow: { overflow, scrollWidth, innerWidth },
+          rtlOk,
+          dirAttr,
+          computedDir,
+          missingSelectors,
+          missingTexts
+        };
+      })()`,
+    });
+
+    const dom = evalRes.result?.value || {};
+    check.brokenImages = dom.brokenImages || [];
+    check.overflow = dom.overflow || check.overflow;
+    check.rtlOk = dom.rtlOk ?? check.rtlOk;
+
+    for (const sel of dom.missingSelectors || []) {
+      check.assertionErrors.push(`Missing selector: ${sel}`);
+    }
+    for (const txt of dom.missingTexts || []) {
+      check.assertionErrors.push(`Missing text: ${txt}`);
+    }
+  } catch (err) {
+    check.errors.push(err.message);
+  } finally {
+    clearTimeout(loadTimer);
+    active = false;
+    for (const unsub of unsubscribers) unsub();
+  }
+
+  if (check.overflow.overflow) {
+    check.errors.push(`Horizontal overflow: scrollWidth (${check.overflow.scrollWidth}) > innerWidth (${check.overflow.innerWidth}) + 1`);
+  }
+  if (options.expectRtl && check.rtlOk !== true) {
+    check.errors.push('RTL check failed: documentElement dir attribute and computed direction are not "rtl"');
+  }
+  for (const err of check.consoleErrors) check.errors.push(`Console error: ${err}`);
+  for (const err of check.pageErrors) check.errors.push(`Uncaught page error: ${err}`);
+  for (const err of check.logErrors) check.errors.push(`Browser log error: ${err}`);
+  for (const nf of check.networkFailures) check.errors.push(`Network failure (${nf.errorText}): ${nf.url || nf.type}`);
+  for (const he of check.httpErrors) check.errors.push(`HTTP ${he.status}: ${he.url}`);
+  for (const bi of check.brokenImages) check.errors.push(`Broken image: ${bi.src || bi.resolvedSrc || '<missing src>'}`);
+  for (const ie of check.interactionErrors) check.errors.push(ie);
+  for (const ae of check.assertionErrors) check.errors.push(ae);
+
+  check.ok = check.errors.length === 0;
+  return check;
+}
+
+export async function runBrowserQa(rawOptions) {
+  const opts = {
+    url: rawOptions?.url || null,
+    dir: rawOptions?.dir || null,
+    browser: rawOptions?.browser || null,
+    routes: Array.isArray(rawOptions?.routes) && rawOptions.routes.length > 0 ? rawOptions.routes : [...DEFAULT_ROUTES],
+    viewports:
+      Array.isArray(rawOptions?.viewports) && rawOptions.viewports.length > 0
+        ? rawOptions.viewports.map((v) => (typeof v === 'string' ? parseViewport(v) : v))
+        : DEFAULT_VIEWPORTS.map(parseViewport),
+    expectRtl: Boolean(rawOptions?.expectRtl),
+    clicks: Array.isArray(rawOptions?.clicks) ? rawOptions.clicks : [],
+    assertSelectors: Array.isArray(rawOptions?.assertSelectors) ? rawOptions.assertSelectors : [],
+    assertTexts: Array.isArray(rawOptions?.assertTexts) ? rawOptions.assertTexts : [],
+    ignoreUrlPatterns: Array.isArray(rawOptions?.ignoreUrlPatterns) ? rawOptions.ignoreUrlPatterns : [],
+    timeoutMs: rawOptions?.timeoutMs || DEFAULT_TIMEOUT_MS,
+  };
+
+  if (Boolean(opts.url) === Boolean(opts.dir)) {
+    throw new Error('Specify exactly one of url or dir.');
+  }
+
+  const compiledIgnoreRegexes = opts.ignoreUrlPatterns.map((p) => new RegExp(p));
+  const browserBin = discoverBrowserBinary(opts.browser);
+
+  let staticServer = null;
+  let tempUserDataDir = null;
+  let browserProc = null;
+  let cdp = null;
+
+  try {
+    let baseUrl = opts.url;
+    if (opts.dir) {
+      staticServer = await startStaticServer(opts.dir);
+      baseUrl = staticServer.url;
+    }
+
+    tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-'));
+
+    let launched;
+    try {
+      launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless=new', opts.timeoutMs);
+    } catch (firstErr) {
+      await removeDirWithRetry(tempUserDataDir);
+      tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-'));
+      try {
+        launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless', opts.timeoutMs);
+      } catch (secondErr) {
+        throw new Error(`${firstErr.message}; fallback --headless failed: ${secondErr.message}`);
+      }
+    }
+
+    browserProc = launched.child;
+    const pageWsUrl = await acquirePageWebSocketUrl(launched.wsEndpoint.port, opts.timeoutMs);
+    cdp = new CdpClient(pageWsUrl, opts.timeoutMs);
+    await cdp.connect();
+
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+    await cdp.send('Log.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+
+    const checks = [];
+    for (const route of opts.routes) {
+      const targetUrl = buildTargetUrl(baseUrl, route);
+      for (const viewport of opts.viewports) {
+        const result = await runSingleCheck(
+          cdp,
+          targetUrl,
+          viewport,
+          { ...opts, route },
+          compiledIgnoreRegexes
+        );
+        checks.push(result);
+      }
+    }
+
+    const passed = checks.filter((c) => c.ok).length;
+    const failed = checks.length - passed;
+    return {
+      ok: failed === 0,
+      browser: browserBin,
+      baseUrl,
+      routes: opts.routes,
+      viewports: opts.viewports.map((v) => v.label),
+      checks,
+      summary: { total: checks.length, passed, failed },
+    };
+  } finally {
+    if (cdp) {
+      cdp.close();
+    }
+    if (browserProc) {
+      await killProcessTree(browserProc);
+    }
+    if (tempUserDataDir) {
+      await removeDirWithRetry(tempUserDataDir);
+    }
+    if (staticServer) {
+      await staticServer.close();
+    }
+  }
+}
+
+function formatHumanReport(result) {
+  const lines = [];
+  lines.push(`Browser QA: ${result.ok ? 'PASS' : 'FAIL'} (${result.summary.passed}/${result.summary.total} checks passed)`);
+  lines.push(`Browser: ${result.browser}`);
+  lines.push(`Base URL: ${result.baseUrl}`);
+  for (const check of result.checks) {
+    lines.push(`[${check.ok ? 'PASS' : 'FAIL'}] ${check.route} @ ${check.viewport} (${check.url})`);
+    for (const err of check.errors) {
+      lines.push(`  - ${err}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+async function main() {
+  let wantsJson = process.argv.slice(2).some((a) => a === '--json' || a.startsWith('--json=true'));
+  try {
+    const opts = parseCliArgs(process.argv.slice(2));
+    wantsJson = opts.json;
+    const result = await runBrowserQa(opts);
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(`${formatHumanReport(result)}\n`);
+    }
+    process.exitCode = result.ok ? 0 : 1;
+  } catch (err) {
+    if (wantsJson) {
+      process.stdout.write(`${JSON.stringify({ ok: false, error: err.message }, null, 2)}\n`);
+    } else {
+      process.stderr.write(`[FAIL] browser-qa: ${err.message}\n`);
+    }
+    process.exitCode = 1;
+  }
+}
+
+const isMainModule =
+  Boolean(process.argv[1]) && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1]);
+
+if (isMainModule) {
+  await main();
+}
