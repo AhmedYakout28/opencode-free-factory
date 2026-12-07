@@ -168,9 +168,7 @@ export function resolveSafeVariant(desiredEffort, supportedVariants) {
     return undefined;
   }
   if (desiredEffort === "medium") {
-    if (set.has("medium")) return "medium";
-    if (set.has("low")) return "low";
-    return undefined;
+    return set.has("medium") ? "medium" : undefined;
   }
   if (desiredEffort === "low") {
     if (set.has("low")) return "low";
@@ -179,6 +177,104 @@ export function resolveSafeVariant(desiredEffort, supportedVariants) {
     return undefined;
   }
   return undefined;
+}
+
+export function resolveAdaptiveExecutorEffort({
+  agent = "",
+  promptText = "",
+  fileCount = 0,
+  currentModel = null,
+  supportedVariants = null,
+  env = process.env,
+} = {}) {
+  const rawMode = String((env && env.OPENCODE_EXECUTOR_EFFORT) || "auto")
+    .trim()
+    .toLowerCase();
+  const mode = rawMode === "medium" || rawMode === "high" ? rawMode : "auto";
+
+  if (mapAgentToRole(agent) !== "executor") {
+    return {
+      shouldSwitch: false,
+      desiredVariant: undefined,
+      reason: "non_executor",
+      mode,
+    };
+  }
+
+  let desired = "medium";
+  let reason = "default_medium";
+
+  if (mode === "medium") {
+    desired = "medium";
+    reason = "env_override_medium";
+  } else if (mode === "high") {
+    desired = "high";
+    reason = "env_override_high";
+  } else {
+    const text = String(promptText || "");
+    if (
+      /\b(fix|failed|failure|error|regression|traceback|stack\s*trace|exit\s+code|phase-\d+-audit|rework|bug)\b/i.test(
+        text
+      ) ||
+      /(?:\u0625\u0635\u0644\u0627\u062d|\u0641\u0634\u0644|\u062e\u0637\u0623|\u0639\u0637\u0644)/.test(
+        text
+      )
+    ) {
+      desired = "high";
+      reason = "fix_escalation";
+    } else if (
+      /\b(security|auth(?:entication|orization)?|oauth|jwt|crypto|secret|credential|permission|sandbox|containment|xss|sqli|csrf|injection|bypass|toctou|symlink)\b/i.test(
+        text
+      ) ||
+      /(?:\u0623\u0645\u0627\u0646|\u062b\u063a\u0631\u0629|\u0635\u0644\u0627\u062d\u064a\u0627\u062a)/.test(
+        text
+      )
+    ) {
+      desired = "high";
+      reason = "security_escalation";
+    } else if (
+      /\b(architect(?:ure)?|concurrency|race[- ]?condition|mutex|deadlock|lock|migrat(?:e|ion)|state[- ]?machine|multi-?file|refactor|algorithm)\b/i.test(
+        text
+      ) ||
+      /(?:\u0645\u0639\u0645\u0627\u0631\u064a\u0629|\u062a\u0632\u0627\u0645\u0646|\u0625\u0639\u0627\u062f\u0629 \u0647\u064a\u0643\u0644\u0629)/.test(
+        text
+      ) ||
+      Number(fileCount) >= 4
+    ) {
+      desired = "high";
+      reason = "complex_escalation";
+    }
+  }
+
+  const variantSet =
+    supportedVariants instanceof Set
+      ? supportedVariants
+      : new Set(Array.isArray(supportedVariants) ? supportedVariants : []);
+  if (!supportedVariants || !variantSet.has(desired)) {
+    return {
+      shouldSwitch: false,
+      desiredVariant: undefined,
+      reason: "unsupported_variant",
+      mode,
+    };
+  }
+
+  const currentVariant = (currentModel && currentModel.variant) || "";
+  if (currentVariant === desired) {
+    return {
+      shouldSwitch: false,
+      desiredVariant: desired,
+      reason: "already_at_target",
+      mode,
+    };
+  }
+
+  return {
+    shouldSwitch: true,
+    desiredVariant: desired,
+    reason,
+    mode,
+  };
 }
 
 export function getModelRoleScore(meta, role) {
@@ -984,6 +1080,55 @@ export default {
 
           if (!isExplicitAuto && !isStickyAuto && !isCooledPreempt) {
             autoSessions.delete(input.sessionID);
+            try {
+              const { text, fileCount } = extractPromptText(input.prompt);
+              const supportedVariants = curBase ? availableModels.get(curBase) : null;
+              const adaptive = resolveAdaptiveExecutorEffort({
+                agent: (session && session.agent) || "",
+                promptText: text,
+                fileCount,
+                currentModel: curModel,
+                supportedVariants,
+                env: process.env,
+              });
+              if (
+                adaptive.shouldSwitch &&
+                curModel &&
+                curModel.providerID &&
+                curModel.id &&
+                ctx.session &&
+                typeof ctx.session.switchModel === "function"
+              ) {
+                await ctx.session.switchModel({
+                  sessionID: input.sessionID,
+                  model: {
+                    providerID: curModel.providerID,
+                    id: curModel.id,
+                    variant: adaptive.desiredVariant,
+                  },
+                });
+                if (st) {
+                  st.currentModel = `${curBase}#${adaptive.desiredVariant}`;
+                }
+                appendAutoLog(configRoot, {
+                  event: "adaptive_effort",
+                  sessionID: input.sessionID,
+                  agent: session.agent,
+                  mode: adaptive.mode,
+                  from: curModel ? formatModelRef(curModel) : curBase,
+                  target: `${curBase}#${adaptive.desiredVariant}`,
+                  reason: adaptive.reason,
+                });
+              }
+            } catch (adaptErr) {
+              appendAutoLog(configRoot, {
+                event: "adaptive_effort_error",
+                sessionID: input && input.sessionID,
+                agent: session && session.agent,
+                from: curBase,
+                error: adaptErr && adaptErr.message ? adaptErr.message : String(adaptErr),
+              });
+            }
             return;
           }
 
