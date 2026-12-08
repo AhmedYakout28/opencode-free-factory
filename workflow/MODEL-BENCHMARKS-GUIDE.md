@@ -76,13 +76,14 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
 | Rank | Model ID | Provider | Provenance Class | Role Weight *(Heuristic)* | Notes |
 |---:|---|---|---|---:|---|
 | **Primary** | `opencode/flint-40b-free#medium` *(adaptive `#high` on fix/security/complex)* | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
-| 2 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **93** | Strong coding + tool execution; **9.7s** avg / **0** errors across 100 Stress Test #3 turns (`$0.00`) |
-| 3 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **91** | Demoted below TokenHarbor after `55.9s` avg / `623.9s` max latency spikes across 345 turns in Stress Test #3 |
-| 4 | `openrouter/recursive/flint-v1.1:free` | `openrouter` | `Live Probe + Heuristic` | **91** | OpenRouter Flint mirror (`cost=0`) |
-| 5 | `kilo/nvidia/nemotron-3.5-super-vl:free` | `kilo` | `Published + Heuristic` | **90** | Structured concise output (`1641ms` `cost=0`) |
-| 6 | `nvidia/mistralai/mistral-large-4-1t-a52b` | `nvidia` | `Published + Heuristic` | **90** | Complex multi-file refactors |
-| 7 | `inferx/Qwen3-Coder-Next-FP8` | `inferx` | `Published + Heuristic` | **89** | Verified `read`+`edit` (`5465ms`); hit `tenant quota exceeded` 14x under sustained load -> ranked below Kilo/TokenHarbor |
-| 8 | `cohere/north-mini-code-1.0` | `cohere` | `Live Probe + Heuristic` | **88** | Code-specialized Cohere endpoint (`943ms` `cost=0`) |
+| 2 | `nvidia/minimaxai/minimax-m3.1-flash` | `nvidia` | `Published + Heuristic` | **94** | MiniMax M3 ~76.1-80.2% SWE-bench class; live `1899ms` (`$0.00`) on `40 RPM` NIM tier (zero TokenHarbor quota contention) |
+| 3 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **93** | Strong coding + tool execution; **9.7s** avg / **0** errors across 100 Stress Test #3 turns (`$0.00`) |
+| 4 | `nvidia/moonshotai/kimi-k3.1-pro` | `nvidia` | `Published + Heuristic` | **92** | Kimi-K3 ~76.8-80.2% SWE-bench Verified class; live `21495ms` (`$0.00`, `1M` ctx) |
+| 5 | `google/gemini-3.5-flash-lite` *(opt-in)* | `google` | `Live Probe + Heuristic` | **92** | `956ms` live probe on unbilled AI Studio project (`OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`) |
+| 6 | `tokenharbor/deepseek-v4-flash:free` | `tokenharbor` | `Published + Heuristic` | **91** | Independent per-model quota window from `v4.1` on TokenHarbor (`2438ms` probe) |
+| 7 | `inferx/Qwen3.6-35B-A3B-FP8` | `inferx` | `Published + Heuristic` | **90** | Fast FP8 Qwen3.6 MoE (`1624ms` `$0.00`) |
+| 8 | `cohere/north-mini-code-1.0` | `cohere` | `Live Probe + Heuristic` | **89** | Code-specialized Cohere endpoint (`943ms` `cost=0`) |
+| 9 | `kilo/recursive/flint-v1.1:free` | `kilo` | `Live Probe + Heuristic` | **86** | Demoted below faster providers after `40-55s` avg / `623.9s` max throttling in Stress Test #3/#4 |
 
 ### Stage 3: `auditor` (Plan Critique, Diff Review & Independent Verification)
 *Priority: analytical rigor, catching regressions, and independent model family from `maestro` & `executor`.*

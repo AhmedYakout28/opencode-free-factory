@@ -35,7 +35,6 @@
                                    "modelscope/ZhipuAI/GLM-4.5":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
-                                   "nvidia/moonshotai/kimi-k3.1-pro":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "nvidia/z-ai/glm-5.3-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
                                    "openrouter/particle-ai/particle-1:free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "openrouter/scaledown/toolcall:free":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
@@ -49,7 +48,6 @@
                                    "kilo/recursive/flint-v1.1":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
-                                   "nvidia/minimaxai/minimax-m3.1-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
                                    "nvidia/thinkingmachines/inkling-2-small":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
                                    "aihubmix/nemotron-3-nano-omni-30b-a3b-reasoning-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "aihubmix/ling-3.0-flash-free":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
@@ -265,6 +263,24 @@
                                                                               },
                                                          "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
                                                      },
+                   "opencode/subq-savant-1.4-free":  {
+                                                         "cost_class":  "zero_billing",
+                                                         "tier":  1,
+                                                         "family":  "subq",
+                                                         "efficiency":  "high",
+                                                         "role_scores":  {
+                                                                             "maestro":  85,
+                                                                             "executor":  86,
+                                                                             "auditor":  84
+                                                                         },
+                                                         "score_provenance":  {
+                                                                                  "type":  "live_probe_plus_heuristic",
+                                                                                  "published_benchmark":  "none (stealth/unpublished)",
+                                                                                  "live_probe":  "PONG verified (5283ms, 2026-12-08, cost=0)",
+                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                              },
+                                                         "notes":  "Live-verified free completion (4M ctx, 5283ms, cost=0); tier 1 fallback"
+                                                     },
                    "openrouter/nvidia/nemotron-3.5-super-vl:free":  {
                                                                         "cost_class":  "zero_billing",
                                                                         "tier":  2,
@@ -343,17 +359,17 @@
                                                                 "family":  "flint",
                                                                 "efficiency":  "high",
                                                                 "role_scores":  {
-                                                                                    "maestro":  83,
-                                                                                    "executor":  91,
+                                                                                    "maestro":  82,
+                                                                                    "executor":  87,
                                                                                     "auditor":  81
                                                                                 },
                                                                 "score_provenance":  {
                                                                                          "type":  "heuristic_estimate",
                                                                                          "published_benchmark":  "none (stealth/unpublished)",
-                                                                                         "live_probe":  "catalog_listed (openrouter :free tier; not individually smoke-probed)",
+                                                                                         "live_probe":  "catalog_listed (openrouter :free tier; reserve for 50 RPD quota preservation)",
                                                                                          "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                      },
-                                                                "notes":  "OpenRouter :free tier; tier 2 fallback"
+                                                                "notes":  "OpenRouter :free tier; tier 2 late reserve fallback"
                                                             },
                    "github-copilot/gpt-5.4-nano":  {
                                                        "cost_class":  "copilot_entitlement",
@@ -429,21 +445,21 @@
                                                     },
                    "google/gemini-3.5-flash-lite":  {
                                                         "cost_class":  "google_free_tier_only",
-                                                        "tier":  4,
+                                                        "tier":  2,
                                                         "family":  "google",
                                                         "efficiency":  "high",
                                                         "role_scores":  {
-                                                                            "maestro":  76,
-                                                                            "executor":  79,
-                                                                            "auditor":  75
+                                                                            "maestro":  91,
+                                                                            "executor":  92,
+                                                                            "auditor":  90
                                                                         },
                                                         "score_provenance":  {
                                                                                  "type":  "live_probe_plus_heuristic",
                                                                                  "published_benchmark":  "none (stealth/unpublished)",
-                                                                                 "live_probe":  "PONG verified (3563ms, 2026-12-05)",
+                                                                                 "live_probe":  "PONG verified (956ms, 2026-12-08, cost=0 on unbilled AI Studio project)",
                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                              },
-                                                        "notes":  "Live-verified PASS_PONG (3563ms) on 2026-12-05; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true confirming unbilled AI Studio project"
+                                                        "notes":  "Live-verified PASS_PONG (956ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
                                                     },
                    "google/gemini-3.8-flash":  {
                                                    "cost_class":  "google_free_tier_only",
@@ -451,18 +467,36 @@
                                                    "family":  "google",
                                                    "efficiency":  "high",
                                                    "role_scores":  {
-                                                                       "maestro":  87,
-                                                                       "executor":  88,
-                                                                       "auditor":  87
+                                                                       "maestro":  84,
+                                                                       "executor":  84,
+                                                                       "auditor":  84
                                                                    },
                                                    "score_provenance":  {
-                                                                            "type":  "heuristic_estimate",
-                                                                            "published_benchmark":  "none (stealth/unpublished)",
-                                                                            "live_probe":  "timed out \u003e15s (2026-12-05); disabled by default",
+                                                                            "type":  "published_benchmark_plus_heuristic",
+                                                                            "published_benchmark":  "Terminal-Bench 2.1 ~89.4% / Deep-SWE ~73.7% (published Gemini 3.8 card)",
+                                                                            "live_probe":  "timed out \u003e35s on free-tier AI Studio probe on 2026-12-08",
                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                         },
-                                                   "notes":  "Opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true; billed if key is linked to paid GCP project (timed out \u003e15s on 2026-12-05 probe)"
+                                                   "notes":  "Timed out (\u003e35s) on free-tier AI Studio probe on 2026-12-08; ranked below live-verified gemini-3.5-flash-lite; requires OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
                                                },
+                   "google/gemma-4-26b-a4b-it":  {
+                                                     "cost_class":  "google_free_tier_only",
+                                                     "tier":  2,
+                                                     "family":  "gemma",
+                                                     "efficiency":  "high",
+                                                     "role_scores":  {
+                                                                         "maestro":  82,
+                                                                         "executor":  84,
+                                                                         "auditor":  82
+                                                                     },
+                                                     "score_provenance":  {
+                                                                              "type":  "published_benchmark_plus_heuristic",
+                                                                              "published_benchmark":  "Gemma-4 26B-A4B open-weight card baseline",
+                                                                              "live_probe":  "PONG verified (1626ms, 2026-12-08, cost=0 on unbilled AI Studio project)",
+                                                                              "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                          },
+                                                     "notes":  "Live-verified PASS_PONG (1626ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
+                                                 },
                    "google/gemma-4-31b-it":  {
                                                  "cost_class":  "google_free_tier_only",
                                                  "tier":  4,
@@ -506,7 +540,7 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  78,
-                                                                          "executor":  88,
+                                                                          "executor":  89,
                                                                           "auditor":  81
                                                                       },
                                                       "score_provenance":  {
@@ -524,7 +558,7 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  78,
-                                                                          "executor":  88,
+                                                                          "executor":  89,
                                                                           "auditor":  81
                                                                       },
                                                       "score_provenance":  {
@@ -776,18 +810,54 @@
                                                           "family":  "flint",
                                                           "efficiency":  "high",
                                                           "role_scores":  {
-                                                                              "maestro":  83,
-                                                                              "executor":  91,
+                                                                              "maestro":  82,
+                                                                              "executor":  86,
                                                                               "auditor":  81
                                                                           },
                                                           "score_provenance":  {
                                                                                    "type":  "live_probe_plus_heuristic",
                                                                                    "published_benchmark":  "none (stealth/unpublished)",
-                                                                                   "live_probe":  "PONG verified (6207ms, cost=0); sustained 421 messages at $0.00 during multi-phase stress build",
+                                                                                   "live_probe":  "PONG verified (6207ms, cost=0); demoted after 40-55s avg / 567-623s max throttling observed in Stress Test #3/#4",
                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                },
-                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6207ms)"
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 safety-net fallback (demoted below faster providers due to 40-55s turn throttling)"
                                                       },
+                   "nvidia/minimaxai/minimax-m3.1-flash":  {
+                                                               "cost_class":  "zero_billing",
+                                                               "tier":  2,
+                                                               "family":  "minimax",
+                                                               "efficiency":  "high",
+                                                               "role_scores":  {
+                                                                                   "maestro":  90,
+                                                                                   "executor":  94,
+                                                                                   "auditor":  89
+                                                                               },
+                                                               "score_provenance":  {
+                                                                                        "type":  "published_benchmark_plus_heuristic",
+                                                                                        "published_benchmark":  "MiniMax M3 series ~76.1-80.2% SWE-bench range (published card)",
+                                                                                        "live_probe":  "PONG verified (1899ms, 2026-12-08, cost=0)",
+                                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                    },
+                                                               "notes":  "Live-verified fast $0/0 NVIDIA NIM coding model (1899ms)"
+                                                           },
+                   "nvidia/moonshotai/kimi-k3.1-pro":  {
+                                                           "cost_class":  "zero_billing",
+                                                           "tier":  2,
+                                                           "family":  "kimi",
+                                                           "efficiency":  "high",
+                                                           "role_scores":  {
+                                                                               "maestro":  94,
+                                                                               "executor":  92,
+                                                                               "auditor":  92
+                                                                           },
+                                                           "score_provenance":  {
+                                                                                    "type":  "published_benchmark_plus_heuristic",
+                                                                                    "published_benchmark":  "Kimi-K3 series ~76.8-80.2% SWE-bench Verified range (published card)",
+                                                                                    "live_probe":  "PONG verified (21495ms, 2026-12-08, cost=0)",
+                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                },
+                                                           "notes":  "Live-verified frontier Kimi-K3.1-Pro on NVIDIA NIM ($0/0, 1M ctx, 21495ms)"
+                                                       },
                    "nvidia/stepfun-ai/step-5-preview":  {
                                                             "cost_class":  "zero_billing",
                                                             "tier":  2,
@@ -958,7 +1028,7 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  88,
-                                                                          "executor":  89,
+                                                                          "executor":  90,
                                                                           "auditor":  88
                                                                       },
                                                       "score_provenance":  {
@@ -1018,7 +1088,7 @@
                                                                 "score_provenance":  {
                                                                                          "type":  "published_benchmark_plus_heuristic",
                                                                                          "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                         "live_probe":  "PONG verified (2613ms, cost=0); sustained 338 messages at $0.00 during multi-phase stress build",
+                                                                                         "live_probe":  "PONG verified (2613ms, cost=0); 9.7s avg / 0 errors across 100 Stress Test #3 turns",
                                                                                          "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                      },
                                                                 "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2613ms)"
@@ -1030,7 +1100,7 @@
                                                               "efficiency":  "high",
                                                               "role_scores":  {
                                                                                   "maestro":  94,
-                                                                                  "executor":  90,
+                                                                                  "executor":  91,
                                                                                   "auditor":  91
                                                                               },
                                                               "score_provenance":  {

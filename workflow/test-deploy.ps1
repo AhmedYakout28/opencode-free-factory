@@ -216,7 +216,7 @@ try {
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
             $statusOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
-            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter')) 'connect-free-providers.ps1 -StatusOnly lists all 14 external free providers'
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra')) 'connect-free-providers.ps1 -StatusOnly lists all 17 external free providers'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -625,7 +625,7 @@ const preemptRoute = selectOptimalRoute({
   cooldownMap: loaded,
   nowMs: now,
 });
-assert.equal(preemptRoute.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+assert.equal(preemptRoute.baseId, "nvidia/minimaxai/minimax-m3.1-flash");
 
 const compactionPreempt = selectOptimalRoute({
   agent: "compaction",
@@ -3451,7 +3451,7 @@ import factoryRouterPlugin, {
   readFallbackConfig,
   selectOptimalRoute,
 } from "__V232_PLUGIN_URI__";
-import { evaluateShellWorkspaceAccess, WorkspaceContainmentError } from "__V232_GUARD_URI__";
+import { evaluateShellWorkspaceAccess, extractSessionContextHint, WorkspaceContainmentError } from "__V232_GUARD_URI__";
 import { cleanupTempQaArtifacts, isTempQaArtifactPath } from "__V232_EXEC_GUARD_URI__";
 
 const cfgRoot = "__V232_CFG_ESC__";
@@ -3499,7 +3499,7 @@ for (const blockedCmd of [
 }
 
 // Helper to create an isolated mock runtime for plugin setup + event pumping
-function makeRuntime({ toolsMap = new Map(), onPrompt = null, onSwitch = null, contextMap = new Map() } = {}) {
+function makeRuntime({ toolsMap = new Map(), onPrompt = null, onSwitch = null, contextMap = new Map(), dir = projRoot, providerRecords = [] } = {}) {
   const hooks = {};
   const queue = [];
   let listener = null;
@@ -3517,7 +3517,19 @@ function makeRuntime({ toolsMap = new Map(), onPrompt = null, onSwitch = null, c
     update: (id, fn) => fn(toolsMap.get(id)),
   };
   const ctx = {
-    location: { directory: projRoot },
+    location: { directory: dir },
+    provider: providerRecords.length > 0 ? {
+      transform: async (fn) => {
+        const pMap = new Map(providerRecords.map((r) => [r.provider.id, r]));
+        const pEditor = {
+          list: () => providerRecords,
+          get: (id) => pMap.get(id),
+          models: new Map(),
+        };
+        fn(pEditor);
+        return { dispose: async () => {} };
+      },
+    } : undefined,
     tool: {
       transform: async (fn) => {
         fn(editor);
@@ -4040,6 +4052,73 @@ try {
 } finally {
   await disposeSuc();
 }
+
+// 7. v2.3.4 hotfix: cross-workspace duplicate dedupe, #medium variant on executor fallback, prompt-based new activeRoot extraction
+const cwFbCfg = JSON.stringify({
+  enabled: true,
+  cooldown_seconds: 180,
+  timeout_seconds: 90,
+  retry_on_errors: [429, 503],
+  retryable_error_patterns: ["free usage limit", "quota", "rate limit"],
+  fallback_models: ["kilo/recursive/flint-v1.1:free"],
+});
+fs.writeFileSync(projFbPath, cwFbCfg, "utf8");
+const otherOpencodeDir = path.join(parentRoot, "other-site", ".opencode");
+fs.mkdirSync(otherOpencodeDir, { recursive: true });
+fs.writeFileSync(path.join(otherOpencodeDir, "opencode-fallback.jsonc"), cwFbCfg, "utf8");
+if (fs.existsSync(cdPath)) fs.unlinkSync(cdPath);
+if (fs.existsSync(logPath)) fs.unlinkSync(logPath);
+const cwSwitches = [];
+const cwProviderRecords = [
+  {
+    provider: { id: "kilo" },
+    models: new Map([["recursive/flint-v1.1:free", { id: "recursive/flint-v1.1:free", variants: [{ id: "medium" }, { id: "high" }] }]]),
+  },
+];
+const cwA = makeRuntime({
+  dir: projRoot,
+  onSwitch: (arg) => cwSwitches.push({ ws: "A", arg }),
+  providerRecords: cwProviderRecords,
+});
+const cwB = makeRuntime({
+  dir: path.join(parentRoot, "other-site"),
+  onSwitch: (arg) => cwSwitches.push({ ws: "B", arg }),
+  providerRecords: cwProviderRecords,
+});
+const disposeCwA = await factoryRouterPlugin.setup(cwA.ctx);
+const disposeCwB = await factoryRouterPlugin.setup(cwB.ctx);
+try {
+  await cwA.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  await cwB.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  const cwErr = { statusCode: 429, message: "rate limit" };
+  cwA.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr });
+  cwB.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr });
+  cwA.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr } });
+  cwB.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr } });
+  await new Promise((r) => setTimeout(r, 140));
+
+  const cwLogs = readNewLogs(0);
+  const cwCdLogs = cwLogs.filter((e) => e.event === "cooldown_recorded" && e.sessionID === "ses-cw-1");
+  const cwFbLogs = cwLogs.filter((e) => e.event === "fallback_dispatched" && e.sessionID === "ses-cw-1");
+  assert.equal(cwCdLogs.length, 1, "Cross-workspace cooldown_recorded must fire ONCE, got " + cwCdLogs.length);
+  assert.equal(cwFbLogs.length, 1, "Cross-workspace fallback_dispatched must fire ONCE, got " + cwFbLogs.length);
+  assert.equal(cwSwitches.length, 1, "Cross-workspace switchModel must fire ONCE, got " + cwSwitches.length);
+  assert.equal(cwSwitches[0].arg.model.variant, "medium", "Executor fallback must default to medium variant when supported");
+  assert.match(cwFbLogs[0].model, /#medium$/);
+} finally {
+  await disposeCwA();
+  await disposeCwB();
+}
+
+// Verify new project activeRoot is extracted from initial user prompt even with sibling repos present
+const hisabNewPath = path.join(parentRoot, "hisab-studio");
+const promptHintRes = extractSessionContextHint({
+  toolName: "prompt",
+  input: { prompt: "/build Build invoice studio inside " + hisabNewPath + " cleanly." },
+  launchDir: parentRoot,
+});
+const realParent = fs.realpathSync.native ? fs.realpathSync.native(parentRoot) : fs.realpathSync(parentRoot);
+assert.equal(promptHintRes.deliverableRoot, path.join(realParent, "hisab-studio"));
 
 console.log("V232_SUITE30_TESTS_OK");
 '@

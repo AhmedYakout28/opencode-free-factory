@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Interactive batch wizard to connect all 14 recommended zero-card free OpenCode providers,
+    Interactive batch wizard to connect all 17 recommended zero-card free OpenCode providers,
     validate and import API keys safely without exposing secrets, probe models, and deploy live.
 #>
 
@@ -140,7 +140,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://console.mistral.ai/api-keys'
         SampleModel = 'mistral/ministral-14b-latest'
-        Hint        = 'Sign in (Free Experiment tier, no card) -> API Keys -> Create new key.'
+        Hint        = 'Mistral Free mode is web-only as of 2026 (API returns HTTP 402 without prepaid credits; press Enter to skip unless funded).'
     },
     [pscustomobject]@{
         Order       = 11
@@ -189,6 +189,42 @@ $providerCatalog = @(
         KeyUrl      = 'https://unorouter.com/'
         SampleModel = 'unorouter/nemotron-3-ultra-550b-a55b:free'
         Hint        = 'Sign up -> Dashboard -> API Keys (free rotating models).'
+    },
+    [pscustomobject]@{
+        Order       = 15
+        Id          = 'amd-tokenlab'
+        Label       = 'AMD Token Lab'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'AMD_TOKENLAB_API_KEY'
+        PrefixHint  = 'rc-'
+        KeyUrl      = 'https://developer.amd.com/'
+        SampleModel = 'amd-tokenlab/DeepSeek-V4.1-Flash'
+        Hint        = 'Join free AMD AI Developer Program (no card) -> Token Lab -> create API key (MI300X: DeepSeek-V4.1-Flash, Qwen3.8-27B, 20-30 RPM, ~1000 RPD).'
+    },
+    [pscustomobject]@{
+        Order       = 16
+        Id          = 'inferall'
+        Label       = 'InferAll'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'INFERALL_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://inferall.ai/'
+        SampleModel = 'inferall/z-ai/glm-5.3-flash'
+        Hint        = 'Sign up (no card) -> API Keys (free GLM-5.3-Flash 1M, Nemotron-3-Ultra 550B).'
+    },
+    [pscustomobject]@{
+        Order       = 17
+        Id          = 'pendra'
+        Label       = 'Pendra'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'PENDRA_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://pendra.ai/'
+        SampleModel = 'pendra/deepseek-v4-flash'
+        Hint        = 'Sign up (no card) -> API Keys (free DeepSeek-V4-Flash 1M, Qwen3-Coder 30B, GPT-OSS-120B).'
     }
 )
 
@@ -472,7 +508,7 @@ if ($selected.Count -eq 0) {
 }
 
 Write-Host '======================================================================' -ForegroundColor Cyan
-Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (14 FREE PROVIDERS)     ' -ForegroundColor Cyan
+Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (17 FREE PROVIDERS)     ' -ForegroundColor Cyan
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
@@ -490,7 +526,7 @@ foreach ($prov in $selected) {
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $ReconnectExisting) {
-        Write-Host ("[SKIP] {0}/14 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
+        Write-Host ("[SKIP] {0}/17 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -527,7 +563,7 @@ foreach ($prov in $selected) {
     }
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
-    Write-Host ("[{0}/14] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host ("[{0}/17] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
     Write-Host "  Key URL : $($prov.KeyUrl)"
     Write-Host "  Steps   : $($prov.Hint)"
     if ($prov.CostClass -eq 'dev_free_tier_only') {
