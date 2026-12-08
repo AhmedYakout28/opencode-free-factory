@@ -534,7 +534,17 @@ export default {
     }
     const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
     const backgroundExecutorLeases = new Map();
-    const recentCooldownRecords = new Map();
+    if (!globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__) {
+      globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__ = new Map();
+    }
+    const normCfgKey = normalizeFsPath(configRoot);
+    let sharedDedup = globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.get(normCfgKey);
+    if (!sharedDedup) {
+      sharedDedup = { recentCooldownRecords: new Map(), recentDispatches: new Map() };
+      globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
+    }
+    const recentCooldownRecords = sharedDedup.recentCooldownRecords;
+    const recentDispatches = sharedDedup.recentDispatches;
 
     const availableModels = new Map();
     const cooldownMap = new Map();
@@ -982,20 +992,39 @@ export default {
           }
 
           const chosen = st.pending;
+          const fallbackVariant =
+            !chosen.variant && mapAgentToRole(st.agent) === "executor"
+              ? resolveSafeVariant("medium", availableModels.get(chosen.baseId))
+              : undefined;
+          const effectiveVariant = chosen.variant || fallbackVariant || undefined;
+          const effectiveModel = effectiveVariant ? `${chosen.baseId}#${effectiveVariant}` : chosen.baseId;
           const nextAttempt = st.attemptCount + 1;
-          const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${chosen.newModel}`;
-          if (st.lastDispatchKey === dispatchKey) {
+          const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${effectiveModel}`;
+          const globalDispatchKey = `${sessionID}::${dispatchKey}`;
+          const nowDispatchMs = Date.now();
+          const prevGlobalDispatch = recentDispatches.get(globalDispatchKey);
+          if (
+            st.lastDispatchKey === dispatchKey ||
+            (prevGlobalDispatch && nowDispatchMs - prevGlobalDispatch < 10000)
+          ) {
             st.pending = null;
             return;
           }
+          recentDispatches.set(globalDispatchKey, nowDispatchMs);
+          if (recentDispatches.size > 128) {
+            for (const [k, ts] of recentDispatches.entries()) {
+              if (!ts || nowDispatchMs - ts > 60000) recentDispatches.delete(k);
+            }
+          }
 
-          const targetObj = chosen.variant
-            ? { providerID: chosen.providerID, id: chosen.id, variant: chosen.variant }
+          const targetObj = effectiveVariant
+            ? { providerID: chosen.providerID, id: chosen.id, variant: effectiveVariant }
             : { providerID: chosen.providerID, id: chosen.id };
 
           try {
             await ctx.session.switchModel({ sessionID, model: targetObj }, { signal: controller.signal });
           } catch (err) {
+            recentDispatches.delete(globalDispatchKey);
             st.pending = null;
             st.awaitingExecution = false;
             st.awaitingExecutionUntilMs = 0;
@@ -1005,7 +1034,7 @@ export default {
               sessionID,
               agent: st.agent,
               from: chosen.failedModel,
-              model: chosen.newModel,
+              model: effectiveModel,
               error: err && err.message ? err.message : String(err),
             });
             return;
@@ -1015,7 +1044,7 @@ export default {
           st.lastDispatchKey = dispatchKey;
           st.attemptCount++;
           st.triedBaseIds.add(parseModelRef(chosen.failedModel || st.currentModel).baseId);
-          st.currentModel = chosen.newModel;
+          st.currentModel = effectiveModel;
           st.pending = null;
           st.active = false;
           st.awaitingExecution = true;
@@ -1041,7 +1070,7 @@ export default {
                 event: "fallback_prompt_failed",
                 sessionID,
                 agent: st.agent,
-                model: chosen.newModel,
+                model: effectiveModel,
                 error: err && err.message ? err.message : String(err),
               });
               return;
@@ -1053,7 +1082,7 @@ export default {
             sessionID,
             agent: st.agent,
             from: chosen.failedModel,
-            model: chosen.newModel,
+            model: effectiveModel,
             attempt: st.attemptCount,
           });
         } catch (err) {
@@ -1323,6 +1352,21 @@ export default {
 
         let curBase = "";
         try {
+          const { text: promptRawText } = extractPromptText(input && input.prompt);
+          if (input && input.sessionID && promptRawText) {
+            const pHint = extractSessionContextHint({
+              toolName: "prompt",
+              input: { prompt: promptRawText },
+              launchDir: projectDir || process.cwd(),
+            });
+            if (pHint.deliverableRoot || pHint.workSlug) {
+              const prevBind = sessionBindings.get(input.sessionID) || {};
+              sessionBindings.set(input.sessionID, {
+                workSlug: pHint.workSlug || prevBind.workSlug || null,
+                activeRoot: pHint.deliverableRoot || prevBind.activeRoot || null,
+              });
+            }
+          }
           const nowMs = Date.now();
           syncDiskCooldowns(nowMs);
 
