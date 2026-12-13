@@ -152,17 +152,42 @@
                                                              "family":  "deepseek",
                                                              "efficiency":  "high",
                                                              "role_scores":  {
-                                                                                 "maestro":  96,
-                                                                                 "executor":  93,
-                                                                                 "auditor":  93
+                                                                                 "maestro":  90,
+                                                                                 "executor":  80,
+                                                                                 "auditor":  80
                                                                              },
                                                              "score_provenance":  {
                                                                                       "type":  "published_benchmark_plus_heuristic",
                                                                                       "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                      "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                      "live_probe":  "Stage 1 3/3 (p50=9353ms, p95=31061ms); Stage 2 hit provider quota burst",
                                                                                       "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                   },
-                                                             "notes":  "Live-verified free completion (cost=0); maestro default"
+                                                             "notes":  "Live-verified free completion (cost=0); maestro default",
+                                                             "benchmark_evidence":  {
+                                                                                        "sample_count":  3,
+                                                                                        "confidence":  "low",
+                                                                                        "stage2_quota_blocked":  true,
+                                                                                        "measured_scores":  {
+                                                                                                                "maestro_score":  21,
+                                                                                                                "executor_score":  55,
+                                                                                                                "auditor_score":  6,
+                                                                                                                "writing_score":  0,
+                                                                                                                "sample_count":  8,
+                                                                                                                "confidence":  "high"
+                                                                                                            },
+                                                                                        "latency_ms":  {
+                                                                                                           "ttft_p50":  5467,
+                                                                                                           "p50":  9353,
+                                                                                                           "p95":  31061,
+                                                                                                           "tokens_per_sec":  7.31
+                                                                                                       },
+                                                                                        "task_pass_rate":  1,
+                                                                                        "tool_call_success_rate":  1,
+                                                                                        "reliability_rate":  1,
+                                                                                        "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                        "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                                        "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                                    }
                                                          },
                    "opencode/nemotron-3.5-super-vl-free":  {
                                                                "cost_class":  "zero_billing",
@@ -170,9 +195,9 @@
                                                                "family":  "nemotron",
                                                                "efficiency":  "high",
                                                                "role_scores":  {
-                                                                                   "maestro":  90,
-                                                                                   "executor":  87,
-                                                                                   "auditor":  89
+                                                                                   "maestro":  84,
+                                                                                   "executor":  84,
+                                                                                   "auditor":  84
                                                                                },
                                                                "score_provenance":  {
                                                                                         "type":  "published_benchmark_plus_heuristic",
@@ -189,16 +214,41 @@
                                                     "efficiency":  "high",
                                                     "role_scores":  {
                                                                         "maestro":  82,
-                                                                        "executor":  94,
+                                                                        "executor":  84,
                                                                         "auditor":  80
                                                                     },
                                                     "score_provenance":  {
                                                                              "type":  "live_probe_plus_heuristic",
                                                                              "published_benchmark":  "none (stealth/unpublished)",
-                                                                             "live_probe":  "PONG verified (2026-12-13, 6129ms, cost=0); upstream replacement for opencode/flint-40b-free",
+                                                                             "live_probe":  "Stage 1 3/3 (p50=5077ms, p95=10307ms); Stage 2 hit provider quota burst",
                                                                              "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                          },
-                                                    "notes":  "Live-verified completion (cost=0); executor default (upstream replacement for opencode/flint-40b-free)"
+                                                    "notes":  "Live-verified completion (cost=0); executor default (upstream replacement for opencode/flint-40b-free)",
+                                                    "benchmark_evidence":  {
+                                                                               "sample_count":  3,
+                                                                               "confidence":  "low",
+                                                                               "stage2_quota_blocked":  true,
+                                                                               "measured_scores":  {
+                                                                                                       "maestro_score":  23,
+                                                                                                       "executor_score":  55,
+                                                                                                       "auditor_score":  9,
+                                                                                                       "writing_score":  0,
+                                                                                                       "sample_count":  8,
+                                                                                                       "confidence":  "high"
+                                                                                                   },
+                                                                               "latency_ms":  {
+                                                                                                  "ttft_p50":  3751,
+                                                                                                  "p50":  5077,
+                                                                                                  "p95":  10307,
+                                                                                                  "tokens_per_sec":  22.94
+                                                                                              },
+                                                                               "task_pass_rate":  1,
+                                                                               "tool_call_success_rate":  1,
+                                                                               "reliability_rate":  1,
+                                                                               "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                               "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                               "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                           }
                                                 },
                    "opencode/iceman-free":  {
                                                 "cost_class":  "zero_billing",
@@ -206,17 +256,42 @@
                                                 "family":  "iceman",
                                                 "efficiency":  "high",
                                                 "role_scores":  {
-                                                                    "maestro":  85,
+                                                                    "maestro":  84,
                                                                     "executor":  82,
-                                                                    "auditor":  92
+                                                                    "auditor":  84
                                                                 },
                                                 "score_provenance":  {
                                                                          "type":  "live_probe_plus_heuristic",
                                                                          "published_benchmark":  "none (stealth/unpublished)",
-                                                                         "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                         "live_probe":  "Stage 1 2/3 (p50=4652ms, p95=8923ms); Stage 2 hit provider quota burst",
                                                                          "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                      },
-                                                "notes":  "Live-verified free completion (cost=0); auditor default"
+                                                "notes":  "Live-verified free completion (cost=0); auditor default",
+                                                "benchmark_evidence":  {
+                                                                           "sample_count":  3,
+                                                                           "confidence":  "low",
+                                                                           "stage2_quota_blocked":  true,
+                                                                           "measured_scores":  {
+                                                                                                   "maestro_score":  26,
+                                                                                                   "executor_score":  55,
+                                                                                                   "auditor_score":  9,
+                                                                                                   "writing_score":  0,
+                                                                                                   "sample_count":  8,
+                                                                                                   "confidence":  "high"
+                                                                                               },
+                                                                           "latency_ms":  {
+                                                                                              "ttft_p50":  4228,
+                                                                                              "p50":  4652,
+                                                                                              "p95":  8923,
+                                                                                              "tokens_per_sec":  5.31
+                                                                                          },
+                                                                           "task_pass_rate":  0.67,
+                                                                           "tool_call_success_rate":  1,
+                                                                           "reliability_rate":  0.67,
+                                                                           "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                           "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                           "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                       }
                                             },
                    "opencode/hy4-flash-free":  {
                                                    "cost_class":  "zero_billing",
@@ -261,16 +336,41 @@
                                                          "efficiency":  "high",
                                                          "role_scores":  {
                                                                              "maestro":  79,
-                                                                             "executor":  85,
+                                                                             "executor":  84,
                                                                              "auditor":  78
                                                                          },
                                                          "score_provenance":  {
                                                                                   "type":  "live_probe_plus_heuristic",
                                                                                   "published_benchmark":  "none (stealth/unpublished)",
-                                                                                  "live_probe":  "PONG verified (2026-12-05, cost=0)",
+                                                                                  "live_probe":  "Stage 1 3/3 (p50=10989ms, p95=26162ms); Stage 2 hit provider quota burst",
                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                               },
-                                                         "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
+                                                         "notes":  "Live-verified free completion (cost=0); tier 1 fallback",
+                                                         "benchmark_evidence":  {
+                                                                                    "sample_count":  3,
+                                                                                    "confidence":  "low",
+                                                                                    "stage2_quota_blocked":  true,
+                                                                                    "measured_scores":  {
+                                                                                                            "maestro_score":  22,
+                                                                                                            "executor_score":  55,
+                                                                                                            "auditor_score":  7,
+                                                                                                            "writing_score":  0,
+                                                                                                            "sample_count":  8,
+                                                                                                            "confidence":  "high"
+                                                                                                        },
+                                                                                    "latency_ms":  {
+                                                                                                       "ttft_p50":  4889,
+                                                                                                       "p50":  10989,
+                                                                                                       "p95":  26162,
+                                                                                                       "tokens_per_sec":  9.41
+                                                                                                   },
+                                                                                    "task_pass_rate":  1,
+                                                                                    "tool_call_success_rate":  1,
+                                                                                    "reliability_rate":  1,
+                                                                                    "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                    "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                                    "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                                }
                                                      },
                    "opencode/subq-savant-1.4-free":  {
                                                          "cost_class":  "zero_billing",
@@ -278,8 +378,8 @@
                                                          "family":  "subq",
                                                          "efficiency":  "high",
                                                          "role_scores":  {
-                                                                             "maestro":  85,
-                                                                             "executor":  86,
+                                                                             "maestro":  84,
+                                                                             "executor":  84,
                                                                              "auditor":  84
                                                                          },
                                                          "score_provenance":  {
@@ -296,9 +396,9 @@
                                                                         "family":  "nemotron",
                                                                         "efficiency":  "high",
                                                                         "role_scores":  {
-                                                                                            "maestro":  89,
-                                                                                            "executor":  90,
-                                                                                            "auditor":  88
+                                                                                            "maestro":  80,
+                                                                                            "executor":  80,
+                                                                                            "auditor":  80
                                                                                         },
                                                                         "score_provenance":  {
                                                                                                  "type":  "published_benchmark_plus_heuristic",
@@ -314,9 +414,9 @@
                                                                              "family":  "nemotron",
                                                                              "efficiency":  "medium",
                                                                              "role_scores":  {
-                                                                                                 "maestro":  93,
-                                                                                                 "executor":  88,
-                                                                                                 "auditor":  94
+                                                                                                 "maestro":  80,
+                                                                                                 "executor":  80,
+                                                                                                 "auditor":  80
                                                                                              },
                                                                              "score_provenance":  {
                                                                                                       "type":  "published_benchmark_plus_heuristic",
@@ -333,8 +433,8 @@
                                                                                          "efficiency":  "high",
                                                                                          "role_scores":  {
                                                                                                              "maestro":  80,
-                                                                                                             "executor":  82,
-                                                                                                             "auditor":  82
+                                                                                                             "executor":  80,
+                                                                                                             "auditor":  80
                                                                                                          },
                                                                                          "score_provenance":  {
                                                                                                                   "type":  "published_benchmark_plus_heuristic",
@@ -368,9 +468,9 @@
                                                                 "family":  "flint",
                                                                 "efficiency":  "high",
                                                                 "role_scores":  {
-                                                                                    "maestro":  82,
-                                                                                    "executor":  87,
-                                                                                    "auditor":  81
+                                                                                    "maestro":  80,
+                                                                                    "executor":  80,
+                                                                                    "auditor":  80
                                                                                 },
                                                                 "score_provenance":  {
                                                                                          "type":  "heuristic_estimate",
@@ -386,9 +486,9 @@
                                                        "family":  "openai",
                                                        "efficiency":  "high",
                                                        "role_scores":  {
-                                                                           "maestro":  84,
-                                                                           "executor":  86,
-                                                                           "auditor":  85
+                                                                           "maestro":  80,
+                                                                           "executor":  80,
+                                                                           "auditor":  80
                                                                        },
                                                        "score_provenance":  {
                                                                                 "type":  "heuristic_estimate",
@@ -405,26 +505,8 @@
                                                            "efficiency":  "high",
                                                            "role_scores":  {
                                                                                "maestro":  80,
-                                                                               "executor":  89,
-                                                                               "auditor":  82
-                                                                           },
-                                                           "score_provenance":  {
-                                                                                    "type":  "heuristic_estimate",
-                                                                                    "published_benchmark":  "none (stealth/unpublished)",
-                                                                                    "live_probe":  "failed provider.no-route (~230ms, 2026-12-05); disabled by default",
-                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                                },
-                                                           "notes":  "Copilot AI Credits included-allowance safety net; requires OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true"
-                                                       },
-                   "github-copilot/gemini-3.8-flash":  {
-                                                           "cost_class":  "copilot_entitlement",
-                                                           "tier":  3,
-                                                           "family":  "google",
-                                                           "efficiency":  "high",
-                                                           "role_scores":  {
-                                                                               "maestro":  87,
-                                                                               "executor":  88,
-                                                                               "auditor":  87
+                                                                               "executor":  80,
+                                                                               "auditor":  80
                                                                            },
                                                            "score_provenance":  {
                                                                                     "type":  "heuristic_estimate",
@@ -440,9 +522,9 @@
                                                         "family":  "openai",
                                                         "efficiency":  "medium",
                                                         "role_scores":  {
-                                                                            "maestro":  90,
-                                                                            "executor":  95,
-                                                                            "auditor":  92
+                                                                            "maestro":  80,
+                                                                            "executor":  80,
+                                                                            "auditor":  80
                                                                         },
                                                         "score_provenance":  {
                                                                                  "type":  "heuristic_estimate",
@@ -465,10 +547,34 @@
                                                         "score_provenance":  {
                                                                                  "type":  "live_probe_plus_heuristic",
                                                                                  "published_benchmark":  "none (stealth/unpublished)",
-                                                                                 "live_probe":  "PONG verified (956ms, 2026-12-08, cost=0 on unbilled AI Studio project)",
-                                                                                 "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                 "live_probe":  "v2.3.5 Benchmark 8 runs: pass=75%, tool=100%, p50=14986ms, p95=60803ms",
+                                                                                 "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                              },
-                                                        "notes":  "Live-verified PASS_PONG (956ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
+                                                        "notes":  "Live-verified PASS_PONG (956ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true",
+                                                        "benchmark_evidence":  {
+                                                                                   "sample_count":  8,
+                                                                                   "confidence":  "high",
+                                                                                   "stage2_quota_blocked":  false,
+                                                                                   "measured_scores":  {
+                                                                                                           "maestro_score":  22,
+                                                                                                           "executor_score":  76,
+                                                                                                           "auditor_score":  92,
+                                                                                                           "writing_score":  100,
+                                                                                                           "sample_count":  8,
+                                                                                                           "confidence":  "high"
+                                                                                                       },
+                                                                                   "latency_ms":  {
+                                                                                                      "ttft_p50":  4351,
+                                                                                                      "p50":  14986,
+                                                                                                      "p95":  60803,
+                                                                                                      "tokens_per_sec":  20.5
+                                                                                                  },
+                                                                                   "task_pass_rate":  0.75,
+                                                                                   "tool_call_success_rate":  1,
+                                                                                   "reliability_rate":  0.75,
+                                                                                   "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                   "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                               }
                                                     },
                    "google/gemini-3.8-flash":  {
                                                    "cost_class":  "google_free_tier_only",
@@ -476,9 +582,9 @@
                                                    "family":  "google",
                                                    "efficiency":  "high",
                                                    "role_scores":  {
-                                                                       "maestro":  84,
-                                                                       "executor":  84,
-                                                                       "auditor":  84
+                                                                       "maestro":  80,
+                                                                       "executor":  80,
+                                                                       "auditor":  80
                                                                    },
                                                    "score_provenance":  {
                                                                             "type":  "published_benchmark_plus_heuristic",
@@ -494,17 +600,41 @@
                                                      "family":  "gemma",
                                                      "efficiency":  "high",
                                                      "role_scores":  {
-                                                                         "maestro":  82,
-                                                                         "executor":  84,
-                                                                         "auditor":  82
+                                                                         "maestro":  80,
+                                                                         "executor":  80,
+                                                                         "auditor":  80
                                                                      },
                                                      "score_provenance":  {
                                                                               "type":  "published_benchmark_plus_heuristic",
                                                                               "published_benchmark":  "Gemma-4 26B-A4B open-weight card baseline",
-                                                                              "live_probe":  "PONG verified (1626ms, 2026-12-08, cost=0 on unbilled AI Studio project)",
-                                                                              "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                              "live_probe":  "v2.3.5 Benchmark 3 runs: pass=33%, tool=0%, p50=4149ms, p95=4149ms",
+                                                                              "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                           },
-                                                     "notes":  "Live-verified PASS_PONG (1626ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true"
+                                                     "notes":  "Live-verified PASS_PONG (1626ms) on unbilled AI Studio project; opt-in only via OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true",
+                                                     "benchmark_evidence":  {
+                                                                                "sample_count":  3,
+                                                                                "confidence":  "medium",
+                                                                                "stage2_quota_blocked":  false,
+                                                                                "measured_scores":  {
+                                                                                                        "maestro_score":  27,
+                                                                                                        "executor_score":  38,
+                                                                                                        "auditor_score":  10,
+                                                                                                        "writing_score":  0,
+                                                                                                        "sample_count":  3,
+                                                                                                        "confidence":  "medium"
+                                                                                                    },
+                                                                                "latency_ms":  {
+                                                                                                   "ttft_p50":  3831,
+                                                                                                   "p50":  4149,
+                                                                                                   "p95":  4149,
+                                                                                                   "tokens_per_sec":  0.48
+                                                                                               },
+                                                                                "task_pass_rate":  0.33,
+                                                                                "tool_call_success_rate":  0,
+                                                                                "reliability_rate":  0.33,
+                                                                                "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                            }
                                                  },
                    "google/gemma-4-31b-it":  {
                                                  "cost_class":  "google_free_tier_only",
@@ -512,9 +642,9 @@
                                                  "family":  "gemma",
                                                  "efficiency":  "medium",
                                                  "role_scores":  {
-                                                                     "maestro":  81,
-                                                                     "executor":  82,
-                                                                     "auditor":  83
+                                                                     "maestro":  80,
+                                                                     "executor":  80,
+                                                                     "auditor":  80
                                                                  },
                                                  "score_provenance":  {
                                                                           "type":  "published_benchmark_plus_heuristic",
@@ -530,9 +660,9 @@
                                                          "family":  "cohere",
                                                          "efficiency":  "medium",
                                                          "role_scores":  {
-                                                                             "maestro":  86,
-                                                                             "executor":  83,
-                                                                             "auditor":  87
+                                                                             "maestro":  80,
+                                                                             "executor":  80,
+                                                                             "auditor":  80
                                                                          },
                                                          "score_provenance":  {
                                                                                   "type":  "live_probe_plus_heuristic",
@@ -555,10 +685,34 @@
                                                       "score_provenance":  {
                                                                                "type":  "live_probe_plus_heuristic",
                                                                                "published_benchmark":  "none (stealth/unpublished)",
-                                                                               "live_probe":  "PONG verified (943ms, cost=0)",
-                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                               "live_probe":  "v2.3.5 Benchmark 8 runs: pass=88%, tool=100%, p50=7529ms, p95=36790ms",
+                                                                               "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                            },
-                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (943ms)"
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (943ms)",
+                                                      "benchmark_evidence":  {
+                                                                                 "sample_count":  8,
+                                                                                 "confidence":  "high",
+                                                                                 "stage2_quota_blocked":  false,
+                                                                                 "measured_scores":  {
+                                                                                                         "maestro_score":  91,
+                                                                                                         "executor_score":  89,
+                                                                                                         "auditor_score":  81,
+                                                                                                         "writing_score":  100,
+                                                                                                         "sample_count":  8,
+                                                                                                         "confidence":  "high"
+                                                                                                     },
+                                                                                 "latency_ms":  {
+                                                                                                    "ttft_p50":  3446,
+                                                                                                    "p50":  7529,
+                                                                                                    "p95":  36790,
+                                                                                                    "tokens_per_sec":  35.19
+                                                                                                },
+                                                                                 "task_pass_rate":  0.88,
+                                                                                 "tool_call_success_rate":  1,
+                                                                                 "reliability_rate":  1,
+                                                                                 "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                 "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                             }
                                                   },
                    "cohere/north-mini-code-1-0":  {
                                                       "cost_class":  "zero_billing",
@@ -567,8 +721,8 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  78,
-                                                                          "executor":  89,
-                                                                          "auditor":  81
+                                                                          "executor":  80,
+                                                                          "auditor":  80
                                                                       },
                                                       "score_provenance":  {
                                                                                "type":  "live_probe_plus_heuristic",
@@ -584,17 +738,41 @@
                                                                        "family":  "nemotron",
                                                                        "efficiency":  "medium",
                                                                        "role_scores":  {
-                                                                                           "maestro":  93,
-                                                                                           "executor":  88,
-                                                                                           "auditor":  94
+                                                                                           "maestro":  60,
+                                                                                           "executor":  60,
+                                                                                           "auditor":  60
                                                                                        },
                                                                        "score_provenance":  {
                                                                                                 "type":  "published_benchmark_plus_heuristic",
                                                                                                 "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                                "live_probe":  "PONG verified (2627ms, cost=0)",
-                                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                "live_probe":  "v2.3.5 Benchmark 3 runs: pass=0%, tool=0%, p50=ms, p95=ms",
+                                                                                                "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                             },
-                                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2627ms)"
+                                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2627ms)",
+                                                                       "benchmark_evidence":  {
+                                                                                                  "sample_count":  3,
+                                                                                                  "confidence":  "medium",
+                                                                                                  "stage2_quota_blocked":  false,
+                                                                                                  "measured_scores":  {
+                                                                                                                          "maestro_score":  10,
+                                                                                                                          "executor_score":  3,
+                                                                                                                          "auditor_score":  0,
+                                                                                                                          "writing_score":  0,
+                                                                                                                          "sample_count":  3,
+                                                                                                                          "confidence":  "medium"
+                                                                                                                      },
+                                                                                                  "latency_ms":  {
+                                                                                                                     "ttft_p50":  null,
+                                                                                                                     "p50":  null,
+                                                                                                                     "p95":  null,
+                                                                                                                     "tokens_per_sec":  null
+                                                                                                                 },
+                                                                                                  "task_pass_rate":  0,
+                                                                                                  "tool_call_success_rate":  0,
+                                                                                                  "reliability_rate":  0,
+                                                                                                  "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                                  "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                              }
                                                                    },
                    "kilo/nvidia/nemotron-3.5-super-vl:free":  {
                                                                   "cost_class":  "zero_billing",
@@ -602,9 +780,9 @@
                                                                   "family":  "nemotron",
                                                                   "efficiency":  "high",
                                                                   "role_scores":  {
-                                                                                      "maestro":  89,
-                                                                                      "executor":  90,
-                                                                                      "auditor":  88
+                                                                                      "maestro":  80,
+                                                                                      "executor":  80,
+                                                                                      "auditor":  80
                                                                                   },
                                                                   "score_provenance":  {
                                                                                            "type":  "published_benchmark_plus_heuristic",
@@ -614,24 +792,6 @@
                                                                                        },
                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1641ms)"
                                                               },
-                   "kilo/baidu/ernie-5.5-flash-preview:free":  {
-                                                                   "cost_class":  "zero_billing",
-                                                                   "tier":  2,
-                                                                   "family":  "other",
-                                                                   "efficiency":  "high",
-                                                                   "role_scores":  {
-                                                                                       "maestro":  82,
-                                                                                       "executor":  78,
-                                                                                       "auditor":  79
-                                                                                   },
-                                                                   "score_provenance":  {
-                                                                                            "type":  "live_probe_plus_heuristic",
-                                                                                            "published_benchmark":  "none (stealth/unpublished)",
-                                                                                            "live_probe":  "PONG verified (2950ms, cost=0)",
-                                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                                        },
-                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2950ms)"
-                                                               },
                    "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  {
                                                                     "cost_class":  "zero_billing",
                                                                     "tier":  2,
@@ -645,10 +805,34 @@
                                                                     "score_provenance":  {
                                                                                              "type":  "published_benchmark_plus_heuristic",
                                                                                              "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                             "live_probe":  "PONG verified (1890ms, cost=0)",
-                                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                             "live_probe":  "v2.3.5 Benchmark 8 runs: pass=100%, tool=100%, p50=21114ms, p95=55591ms",
+                                                                                             "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                          },
-                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1890ms)"
+                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1890ms)",
+                                                                    "benchmark_evidence":  {
+                                                                                               "sample_count":  8,
+                                                                                               "confidence":  "high",
+                                                                                               "stage2_quota_blocked":  false,
+                                                                                               "measured_scores":  {
+                                                                                                                       "maestro_score":  89,
+                                                                                                                       "executor_score":  87,
+                                                                                                                       "auditor_score":  93,
+                                                                                                                       "writing_score":  100,
+                                                                                                                       "sample_count":  8,
+                                                                                                                       "confidence":  "high"
+                                                                                                                   },
+                                                                                               "latency_ms":  {
+                                                                                                                  "ttft_p50":  6963,
+                                                                                                                  "p50":  21114,
+                                                                                                                  "p95":  55591,
+                                                                                                                  "tokens_per_sec":  17.24
+                                                                                                              },
+                                                                                               "task_pass_rate":  1,
+                                                                                               "tool_call_success_rate":  1,
+                                                                                               "reliability_rate":  1,
+                                                                                               "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                               "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                           }
                                                                 },
                    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
                                                                          "cost_class":  "zero_billing",
@@ -663,10 +847,34 @@
                                                                          "score_provenance":  {
                                                                                                   "type":  "published_benchmark_plus_heuristic",
                                                                                                   "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                                  "live_probe":  "PONG verified (1322ms, cost=0)",
-                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                  "live_probe":  "v2.3.5 Benchmark 8 runs: pass=88%, tool=100%, p50=25024ms, p95=52335ms",
+                                                                                                  "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                               },
-                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1322ms)"
+                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1322ms)",
+                                                                         "benchmark_evidence":  {
+                                                                                                    "sample_count":  8,
+                                                                                                    "confidence":  "high",
+                                                                                                    "stage2_quota_blocked":  false,
+                                                                                                    "measured_scores":  {
+                                                                                                                            "maestro_score":  89,
+                                                                                                                            "executor_score":  82,
+                                                                                                                            "auditor_score":  86,
+                                                                                                                            "writing_score":  100,
+                                                                                                                            "sample_count":  8,
+                                                                                                                            "confidence":  "high"
+                                                                                                                        },
+                                                                                                    "latency_ms":  {
+                                                                                                                       "ttft_p50":  4755,
+                                                                                                                       "p50":  25024,
+                                                                                                                       "p95":  52335,
+                                                                                                                       "tokens_per_sec":  26.73
+                                                                                                                   },
+                                                                                                    "task_pass_rate":  0.88,
+                                                                                                    "tool_call_success_rate":  1,
+                                                                                                    "reliability_rate":  1,
+                                                                                                    "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                                    "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                                }
                                                                      },
                    "nvidia/mistralai/mistral-large-4-1t-a52b":  {
                                                                     "cost_class":  "zero_billing",
@@ -674,9 +882,9 @@
                                                                     "family":  "mistral",
                                                                     "efficiency":  "medium",
                                                                     "role_scores":  {
-                                                                                        "maestro":  92,
-                                                                                        "executor":  90,
-                                                                                        "auditor":  93
+                                                                                        "maestro":  80,
+                                                                                        "executor":  80,
+                                                                                        "auditor":  80
                                                                                     },
                                                                     "score_provenance":  {
                                                                                              "type":  "published_benchmark_plus_heuristic",
@@ -686,24 +894,6 @@
                                                                                          },
                                                                     "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (10759ms)"
                                                                 },
-                   "openrouter/baidu/ernie-5.5-flash-preview:free":  {
-                                                                         "cost_class":  "zero_billing",
-                                                                         "tier":  2,
-                                                                         "family":  "other",
-                                                                         "efficiency":  "high",
-                                                                         "role_scores":  {
-                                                                                             "maestro":  82,
-                                                                                             "executor":  78,
-                                                                                             "auditor":  79
-                                                                                         },
-                                                                         "score_provenance":  {
-                                                                                                  "type":  "live_probe_plus_heuristic",
-                                                                                                  "published_benchmark":  "none (stealth/unpublished)",
-                                                                                                  "live_probe":  "PONG verified (1131ms, cost=0)",
-                                                                                                  "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                                              },
-                                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1131ms)"
-                                                                     },
                    "openrouter/nvidia/nemotron-3.5-lightning:free":  {
                                                                          "cost_class":  "zero_billing",
                                                                          "tier":  2,
@@ -711,7 +901,7 @@
                                                                          "efficiency":  "high",
                                                                          "role_scores":  {
                                                                                              "maestro":  76,
-                                                                                             "executor":  83,
+                                                                                             "executor":  80,
                                                                                              "auditor":  75
                                                                                          },
                                                                          "score_provenance":  {
@@ -728,7 +918,7 @@
                                                              "family":  "other",
                                                              "efficiency":  "high",
                                                              "role_scores":  {
-                                                                                 "maestro":  82,
+                                                                                 "maestro":  80,
                                                                                  "executor":  78,
                                                                                  "auditor":  79
                                                                              },
@@ -746,9 +936,9 @@
                                              "family":  "glm",
                                              "efficiency":  "high",
                                              "role_scores":  {
-                                                                 "maestro":  82,
-                                                                 "executor":  84,
-                                                                 "auditor":  83
+                                                                 "maestro":  80,
+                                                                 "executor":  80,
+                                                                 "auditor":  80
                                                              },
                                              "score_provenance":  {
                                                                       "type":  "published_benchmark_plus_heuristic",
@@ -764,7 +954,7 @@
                                                             "family":  "other",
                                                             "efficiency":  "medium",
                                                             "role_scores":  {
-                                                                                "maestro":  82,
+                                                                                "maestro":  80,
                                                                                 "executor":  78,
                                                                                 "auditor":  79
                                                                             },
@@ -782,9 +972,9 @@
                                                "family":  "kilo",
                                                "efficiency":  "high",
                                                "role_scores":  {
-                                                                   "maestro":  84,
-                                                                   "executor":  86,
-                                                                   "auditor":  84
+                                                                   "maestro":  80,
+                                                                   "executor":  80,
+                                                                   "auditor":  80
                                                                },
                                                "score_provenance":  {
                                                                         "type":  "live_probe_plus_heuristic",
@@ -802,7 +992,7 @@
                                                                    "efficiency":  "high",
                                                                    "role_scores":  {
                                                                                        "maestro":  76,
-                                                                                       "executor":  83,
+                                                                                       "executor":  80,
                                                                                        "auditor":  75
                                                                                    },
                                                                    "score_provenance":  {
@@ -819,17 +1009,41 @@
                                                           "family":  "flint",
                                                           "efficiency":  "high",
                                                           "role_scores":  {
-                                                                              "maestro":  82,
-                                                                              "executor":  86,
-                                                                              "auditor":  81
+                                                                              "maestro":  60,
+                                                                              "executor":  60,
+                                                                              "auditor":  60
                                                                           },
                                                           "score_provenance":  {
                                                                                    "type":  "live_probe_plus_heuristic",
                                                                                    "published_benchmark":  "none (stealth/unpublished)",
-                                                                                   "live_probe":  "PONG verified (6207ms, cost=0); demoted after 40-55s avg / 567-623s max throttling observed in Stress Test #3/#4",
-                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                   "live_probe":  "v2.3.5 Benchmark 3 runs: pass=0%, tool=100%, p50=ms, p95=ms",
+                                                                                   "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                },
-                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 safety-net fallback (demoted below faster providers due to 40-55s turn throttling)"
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 safety-net fallback (demoted below faster providers due to 40-55s turn throttling)",
+                                                          "benchmark_evidence":  {
+                                                                                     "sample_count":  3,
+                                                                                     "confidence":  "medium",
+                                                                                     "stage2_quota_blocked":  false,
+                                                                                     "measured_scores":  {
+                                                                                                             "maestro_score":  12,
+                                                                                                             "executor_score":  30,
+                                                                                                             "auditor_score":  0,
+                                                                                                             "writing_score":  0,
+                                                                                                             "sample_count":  3,
+                                                                                                             "confidence":  "medium"
+                                                                                                         },
+                                                                                     "latency_ms":  {
+                                                                                                        "ttft_p50":  null,
+                                                                                                        "p50":  null,
+                                                                                                        "p95":  null,
+                                                                                                        "tokens_per_sec":  null
+                                                                                                    },
+                                                                                     "task_pass_rate":  0,
+                                                                                     "tool_call_success_rate":  1,
+                                                                                     "reliability_rate":  0,
+                                                                                     "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                     "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                 }
                                                       },
                    "nvidia/minimaxai/minimax-m3.1-flash":  {
                                                                "cost_class":  "zero_billing",
@@ -837,17 +1051,41 @@
                                                                "family":  "minimax",
                                                                "efficiency":  "high",
                                                                "role_scores":  {
-                                                                                   "maestro":  90,
-                                                                                   "executor":  94,
-                                                                                   "auditor":  89
+                                                                                   "maestro":  60,
+                                                                                   "executor":  55,
+                                                                                   "auditor":  55
                                                                                },
                                                                "score_provenance":  {
                                                                                         "type":  "published_benchmark_plus_heuristic",
                                                                                         "published_benchmark":  "MiniMax M3 series ~76.1-80.2% SWE-bench range (published card)",
-                                                                                        "live_probe":  "PONG verified (1899ms, 2026-12-08, cost=0)",
-                                                                                        "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                        "live_probe":  "v2.3.5 Benchmark 8 runs: pass=38%, tool=100%, p50=13239ms, p95=38682ms",
+                                                                                        "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                     },
-                                                               "notes":  "Live-verified fast $0/0 NVIDIA NIM coding model (1899ms)"
+                                                               "notes":  "Live-verified fast $0/0 NVIDIA NIM coding model (1899ms)",
+                                                               "benchmark_evidence":  {
+                                                                                          "sample_count":  8,
+                                                                                          "confidence":  "medium",
+                                                                                          "stage2_quota_blocked":  false,
+                                                                                          "measured_scores":  {
+                                                                                                                  "maestro_score":  25,
+                                                                                                                  "executor_score":  55,
+                                                                                                                  "auditor_score":  15,
+                                                                                                                  "writing_score":  100,
+                                                                                                                  "sample_count":  8,
+                                                                                                                  "confidence":  "medium"
+                                                                                                              },
+                                                                                          "latency_ms":  {
+                                                                                                             "ttft_p50":  8732,
+                                                                                                             "p50":  13239,
+                                                                                                             "p95":  38682,
+                                                                                                             "tokens_per_sec":  4.4
+                                                                                                         },
+                                                                                          "task_pass_rate":  0.38,
+                                                                                          "tool_call_success_rate":  1,
+                                                                                          "reliability_rate":  0.38,
+                                                                                          "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                          "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                      }
                                                            },
                    "nvidia/moonshotai/kimi-k3.1-pro":  {
                                                            "cost_class":  "zero_billing",
@@ -855,17 +1093,41 @@
                                                            "family":  "kimi",
                                                            "efficiency":  "high",
                                                            "role_scores":  {
-                                                                               "maestro":  94,
-                                                                               "executor":  92,
-                                                                               "auditor":  92
+                                                                               "maestro":  80,
+                                                                               "executor":  65,
+                                                                               "auditor":  78
                                                                            },
                                                            "score_provenance":  {
                                                                                     "type":  "published_benchmark_plus_heuristic",
                                                                                     "published_benchmark":  "Kimi-K3 series ~76.8-80.2% SWE-bench Verified range (published card)",
-                                                                                    "live_probe":  "PONG verified (21495ms, 2026-12-08, cost=0)",
-                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                    "live_probe":  "v2.3.5 Benchmark 3 runs: pass=33%, tool=0%, p50=25625ms, p95=25625ms",
+                                                                                    "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                 },
-                                                           "notes":  "Live-verified frontier Kimi-K3.1-Pro on NVIDIA NIM ($0/0, 1M ctx, 21495ms)"
+                                                           "notes":  "Live-verified frontier Kimi-K3.1-Pro on NVIDIA NIM ($0/0, 1M ctx, 21495ms)",
+                                                           "benchmark_evidence":  {
+                                                                                      "sample_count":  3,
+                                                                                      "confidence":  "medium",
+                                                                                      "stage2_quota_blocked":  false,
+                                                                                      "measured_scores":  {
+                                                                                                              "maestro_score":  24,
+                                                                                                              "executor_score":  30,
+                                                                                                              "auditor_score":  7,
+                                                                                                              "writing_score":  0,
+                                                                                                              "sample_count":  3,
+                                                                                                              "confidence":  "medium"
+                                                                                                          },
+                                                                                      "latency_ms":  {
+                                                                                                         "ttft_p50":  21461,
+                                                                                                         "p50":  25625,
+                                                                                                         "p95":  25625,
+                                                                                                         "tokens_per_sec":  0.2
+                                                                                                     },
+                                                                                      "task_pass_rate":  0.33,
+                                                                                      "tool_call_success_rate":  0,
+                                                                                      "reliability_rate":  0.33,
+                                                                                      "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                      "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                  }
                                                        },
                    "nvidia/stepfun-ai/step-5-preview":  {
                                                             "cost_class":  "zero_billing",
@@ -873,9 +1135,9 @@
                                                             "family":  "open-weight",
                                                             "efficiency":  "high",
                                                             "role_scores":  {
-                                                                                "maestro":  81,
-                                                                                "executor":  84,
-                                                                                "auditor":  81
+                                                                                "maestro":  80,
+                                                                                "executor":  80,
+                                                                                "auditor":  80
                                                                             },
                                                             "score_provenance":  {
                                                                                      "type":  "live_probe_plus_heuristic",
@@ -892,8 +1154,8 @@
                                                                                 "efficiency":  "high",
                                                                                 "role_scores":  {
                                                                                                     "maestro":  80,
-                                                                                                    "executor":  82,
-                                                                                                    "auditor":  82
+                                                                                                    "executor":  80,
+                                                                                                    "auditor":  80
                                                                                                 },
                                                                                 "score_provenance":  {
                                                                                                          "type":  "published_benchmark_plus_heuristic",
@@ -909,7 +1171,7 @@
                                                          "family":  "other",
                                                          "efficiency":  "medium",
                                                          "role_scores":  {
-                                                                             "maestro":  82,
+                                                                             "maestro":  80,
                                                                              "executor":  78,
                                                                              "auditor":  79
                                                                          },
@@ -928,8 +1190,8 @@
                                                                                    "efficiency":  "high",
                                                                                    "role_scores":  {
                                                                                                        "maestro":  80,
-                                                                                                       "executor":  82,
-                                                                                                       "auditor":  82
+                                                                                                       "executor":  80,
+                                                                                                       "auditor":  80
                                                                                                    },
                                                                                    "score_provenance":  {
                                                                                                             "type":  "published_benchmark_plus_heuristic",
@@ -939,31 +1201,13 @@
                                                                                                         },
                                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1699ms)"
                                                                                },
-                   "kilo/liquid/lfm-3-1.7b:free":  {
-                                                       "cost_class":  "zero_billing",
-                                                       "tier":  2,
-                                                       "family":  "other",
-                                                       "efficiency":  "high",
-                                                       "role_scores":  {
-                                                                           "maestro":  82,
-                                                                           "executor":  78,
-                                                                           "auditor":  79
-                                                                       },
-                                                       "score_provenance":  {
-                                                                                "type":  "live_probe_plus_heuristic",
-                                                                                "published_benchmark":  "none (stealth/unpublished)",
-                                                                                "live_probe":  "PONG verified (1306ms, cost=0)",
-                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                            },
-                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1306ms)"
-                                                   },
                    "kilo/stealth/glyph-cluster":  {
                                                       "cost_class":  "zero_billing",
                                                       "tier":  2,
                                                       "family":  "other",
                                                       "efficiency":  "medium",
                                                       "role_scores":  {
-                                                                          "maestro":  82,
+                                                                          "maestro":  80,
                                                                           "executor":  78,
                                                                           "auditor":  79
                                                                       },
@@ -1001,7 +1245,7 @@
                                                                         "efficiency":  "high",
                                                                         "role_scores":  {
                                                                                             "maestro":  76,
-                                                                                            "executor":  83,
+                                                                                            "executor":  80,
                                                                                             "auditor":  75
                                                                                         },
                                                                         "score_provenance":  {
@@ -1036,17 +1280,41 @@
                                                       "family":  "qwen",
                                                       "efficiency":  "high",
                                                       "role_scores":  {
-                                                                          "maestro":  88,
-                                                                          "executor":  90,
-                                                                          "auditor":  88
+                                                                          "maestro":  60,
+                                                                          "executor":  60,
+                                                                          "auditor":  60
                                                                       },
                                                       "score_provenance":  {
                                                                                "type":  "published_benchmark_plus_heuristic",
                                                                                "published_benchmark":  "Qwen3.6 MoE family baseline (published Qwen series card)",
-                                                                               "live_probe":  "PONG verified (1624ms, cost=0)",
-                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                               "live_probe":  "v2.3.5 Benchmark 3 runs: pass=0%, tool=0%, p50=ms, p95=ms",
+                                                                               "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                            },
-                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1624ms)"
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1624ms)",
+                                                      "benchmark_evidence":  {
+                                                                                 "sample_count":  3,
+                                                                                 "confidence":  "medium",
+                                                                                 "stage2_quota_blocked":  false,
+                                                                                 "measured_scores":  {
+                                                                                                         "maestro_score":  7,
+                                                                                                         "executor_score":  3,
+                                                                                                         "auditor_score":  0,
+                                                                                                         "writing_score":  0,
+                                                                                                         "sample_count":  3,
+                                                                                                         "confidence":  "medium"
+                                                                                                     },
+                                                                                 "latency_ms":  {
+                                                                                                    "ttft_p50":  null,
+                                                                                                    "p50":  null,
+                                                                                                    "p95":  null,
+                                                                                                    "tokens_per_sec":  null
+                                                                                                },
+                                                                                 "task_pass_rate":  0,
+                                                                                 "tool_call_success_rate":  0,
+                                                                                 "reliability_rate":  0,
+                                                                                 "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                 "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                             }
                                                   },
                    "inferx/gemma-4-31B-it-fp8":  {
                                                      "cost_class":  "zero_billing",
@@ -1054,9 +1322,9 @@
                                                      "family":  "gemma",
                                                      "efficiency":  "medium",
                                                      "role_scores":  {
-                                                                         "maestro":  81,
-                                                                         "executor":  82,
-                                                                         "auditor":  83
+                                                                         "maestro":  80,
+                                                                         "executor":  80,
+                                                                         "auditor":  80
                                                                      },
                                                      "score_provenance":  {
                                                                               "type":  "published_benchmark_plus_heuristic",
@@ -1072,7 +1340,7 @@
                                             "family":  "other",
                                             "efficiency":  "medium",
                                             "role_scores":  {
-                                                                "maestro":  82,
+                                                                "maestro":  80,
                                                                 "executor":  78,
                                                                 "auditor":  79
                                                             },
@@ -1097,10 +1365,34 @@
                                                                 "score_provenance":  {
                                                                                          "type":  "published_benchmark_plus_heuristic",
                                                                                          "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                         "live_probe":  "PONG verified (2613ms, cost=0); 9.7s avg / 0 errors across 100 Stress Test #3 turns",
-                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                         "live_probe":  "v2.3.5 Benchmark 8 runs: pass=75%, tool=100%, p50=13603ms, p95=39919ms",
+                                                                                         "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                      },
-                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2613ms)"
+                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2613ms)",
+                                                                "benchmark_evidence":  {
+                                                                                           "sample_count":  8,
+                                                                                           "confidence":  "high",
+                                                                                           "stage2_quota_blocked":  false,
+                                                                                           "measured_scores":  {
+                                                                                                                   "maestro_score":  90,
+                                                                                                                   "executor_score":  81,
+                                                                                                                   "auditor_score":  88,
+                                                                                                                   "writing_score":  100,
+                                                                                                                   "sample_count":  8,
+                                                                                                                   "confidence":  "high"
+                                                                                                               },
+                                                                                           "latency_ms":  {
+                                                                                                              "ttft_p50":  4411,
+                                                                                                              "p50":  13603,
+                                                                                                              "p95":  39919,
+                                                                                                              "tokens_per_sec":  64.13
+                                                                                                          },
+                                                                                           "task_pass_rate":  0.75,
+                                                                                           "tool_call_success_rate":  1,
+                                                                                           "reliability_rate":  1,
+                                                                                           "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                           "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                       }
                                                             },
                    "tokenharbor/deepseek-v4-flash:free":  {
                                                               "cost_class":  "zero_billing",
@@ -1115,10 +1407,34 @@
                                                               "score_provenance":  {
                                                                                        "type":  "published_benchmark_plus_heuristic",
                                                                                        "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                       "live_probe":  "PONG verified (2438ms, cost=0)",
-                                                                                       "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                       "live_probe":  "v2.3.5 Benchmark 8 runs: pass=75%, tool=100%, p50=17364ms, p95=55694ms",
+                                                                                       "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                    },
-                                                              "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2438ms)"
+                                                              "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2438ms)",
+                                                              "benchmark_evidence":  {
+                                                                                         "sample_count":  8,
+                                                                                         "confidence":  "high",
+                                                                                         "stage2_quota_blocked":  false,
+                                                                                         "measured_scores":  {
+                                                                                                                 "maestro_score":  86,
+                                                                                                                 "executor_score":  77,
+                                                                                                                 "auditor_score":  79,
+                                                                                                                 "writing_score":  100,
+                                                                                                                 "sample_count":  8,
+                                                                                                                 "confidence":  "high"
+                                                                                                             },
+                                                                                         "latency_ms":  {
+                                                                                                            "ttft_p50":  5677,
+                                                                                                            "p50":  17364,
+                                                                                                            "p95":  55694,
+                                                                                                            "tokens_per_sec":  50.01
+                                                                                                        },
+                                                                                         "task_pass_rate":  0.75,
+                                                                                         "tool_call_success_rate":  1,
+                                                                                         "reliability_rate":  1,
+                                                                                         "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                         "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                     }
                                                           },
                    "tokenharbor/mimo-v2.5:free":  {
                                                       "cost_class":  "zero_billing",
@@ -1126,9 +1442,9 @@
                                                       "family":  "open-weight",
                                                       "efficiency":  "high",
                                                       "role_scores":  {
-                                                                          "maestro":  81,
-                                                                          "executor":  84,
-                                                                          "auditor":  81
+                                                                          "maestro":  80,
+                                                                          "executor":  80,
+                                                                          "auditor":  80
                                                                       },
                                                       "score_provenance":  {
                                                                                "type":  "live_probe_plus_heuristic",
@@ -1144,9 +1460,9 @@
                                                             "family":  "open-weight",
                                                             "efficiency":  "high",
                                                             "role_scores":  {
-                                                                                "maestro":  81,
-                                                                                "executor":  84,
-                                                                                "auditor":  81
+                                                                                "maestro":  80,
+                                                                                "executor":  80,
+                                                                                "auditor":  80
                                                                             },
                                                             "score_provenance":  {
                                                                                      "type":  "live_probe_plus_heuristic",
@@ -1162,9 +1478,9 @@
                                                        "family":  "qwen",
                                                        "efficiency":  "high",
                                                        "role_scores":  {
-                                                                           "maestro":  86,
-                                                                           "executor":  89,
-                                                                           "auditor":  86
+                                                                           "maestro":  80,
+                                                                           "executor":  80,
+                                                                           "auditor":  80
                                                                        },
                                                        "score_provenance":  {
                                                                                 "type":  "published_benchmark_plus_heuristic",
@@ -1205,11 +1521,35 @@
                                                             "score_provenance":  {
                                                                                      "type":  "published_benchmark_plus_heuristic",
                                                                                      "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                     "live_probe":  "PONG verified (8264ms, cost=0)",
-                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                     "live_probe":  "v2.3.5 Benchmark 8 runs: pass=75%, tool=100%, p50=19850ms, p95=44566ms",
+                                                                                     "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                  },
                                                             "live_verified_at_utc":  "2026-12-08T01:53:36Z",
-                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (8264ms)"
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (8264ms)",
+                                                            "benchmark_evidence":  {
+                                                                                       "sample_count":  8,
+                                                                                       "confidence":  "high",
+                                                                                       "stage2_quota_blocked":  false,
+                                                                                       "measured_scores":  {
+                                                                                                               "maestro_score":  86,
+                                                                                                               "executor_score":  75,
+                                                                                                               "auditor_score":  77,
+                                                                                                               "writing_score":  0,
+                                                                                                               "sample_count":  8,
+                                                                                                               "confidence":  "high"
+                                                                                                           },
+                                                                                       "latency_ms":  {
+                                                                                                          "ttft_p50":  4659,
+                                                                                                          "p50":  19850,
+                                                                                                          "p95":  44566,
+                                                                                                          "tokens_per_sec":  30.06
+                                                                                                      },
+                                                                                       "task_pass_rate":  0.75,
+                                                                                       "tool_call_success_rate":  1,
+                                                                                       "reliability_rate":  1,
+                                                                                       "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                       "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                   }
                                                         },
                    "amd-tokenlab/DeepSeek-V4-Flash":  {
                                                           "cost_class":  "zero_billing",
@@ -1224,11 +1564,35 @@
                                                           "score_provenance":  {
                                                                                    "type":  "published_benchmark_plus_heuristic",
                                                                                    "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
-                                                                                   "live_probe":  "PONG verified (2205ms, cost=0)",
-                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                   "live_probe":  "v2.3.5 Benchmark 8 runs: pass=75%, tool=100%, p50=18586ms, p95=28627ms",
+                                                                                   "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                                },
                                                           "live_verified_at_utc":  "2026-12-08T01:53:38Z",
-                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2205ms)"
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2205ms)",
+                                                          "benchmark_evidence":  {
+                                                                                     "sample_count":  8,
+                                                                                     "confidence":  "high",
+                                                                                     "stage2_quota_blocked":  false,
+                                                                                     "measured_scores":  {
+                                                                                                             "maestro_score":  92,
+                                                                                                             "executor_score":  81,
+                                                                                                             "auditor_score":  86,
+                                                                                                             "writing_score":  65,
+                                                                                                             "sample_count":  8,
+                                                                                                             "confidence":  "high"
+                                                                                                         },
+                                                                                     "latency_ms":  {
+                                                                                                        "ttft_p50":  4505,
+                                                                                                        "p50":  18586,
+                                                                                                        "p95":  28627,
+                                                                                                        "tokens_per_sec":  39.26
+                                                                                                    },
+                                                                                     "task_pass_rate":  0.75,
+                                                                                     "tool_call_success_rate":  1,
+                                                                                     "reliability_rate":  1,
+                                                                                     "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                     "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                 }
                                                       },
                    "amd-tokenlab/Qwen3.8-27B":  {
                                                     "cost_class":  "zero_billing",
@@ -1243,11 +1607,35 @@
                                                     "score_provenance":  {
                                                                              "type":  "published_benchmark_plus_heuristic",
                                                                              "published_benchmark":  "Qwen3.8 Flash/27B card prior",
-                                                                             "live_probe":  "PONG verified (5006ms, cost=0)",
-                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                             "live_probe":  "v2.3.5 Benchmark 8 runs: pass=63%, tool=100%, p50=12517ms, p95=58249ms",
+                                                                             "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                          },
                                                     "live_verified_at_utc":  "2026-12-08T01:53:43Z",
-                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (5006ms)"
+                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (5006ms)",
+                                                    "benchmark_evidence":  {
+                                                                               "sample_count":  8,
+                                                                               "confidence":  "medium",
+                                                                               "stage2_quota_blocked":  false,
+                                                                               "measured_scores":  {
+                                                                                                       "maestro_score":  21,
+                                                                                                       "executor_score":  72,
+                                                                                                       "auditor_score":  12,
+                                                                                                       "writing_score":  100,
+                                                                                                       "sample_count":  8,
+                                                                                                       "confidence":  "medium"
+                                                                                                   },
+                                                                               "latency_ms":  {
+                                                                                                  "ttft_p50":  5942,
+                                                                                                  "p50":  12517,
+                                                                                                  "p95":  58249,
+                                                                                                  "tokens_per_sec":  21.07
+                                                                                              },
+                                                                               "task_pass_rate":  0.63,
+                                                                               "tool_call_success_rate":  1,
+                                                                               "reliability_rate":  0.63,
+                                                                               "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                               "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                           }
                                                 },
                    "amd-tokenlab/Gemma-4-31B-IT":  {
                                                        "cost_class":  "zero_billing",
@@ -1255,9 +1643,9 @@
                                                        "family":  "gemma",
                                                        "efficiency":  "medium",
                                                        "role_scores":  {
-                                                                           "maestro":  81,
-                                                                           "executor":  82,
-                                                                           "auditor":  83
+                                                                           "maestro":  80,
+                                                                           "executor":  80,
+                                                                           "auditor":  80
                                                                        },
                                                        "score_provenance":  {
                                                                                 "type":  "published_benchmark_plus_heuristic",
@@ -1274,7 +1662,7 @@
                                                               "family":  "other",
                                                               "efficiency":  "high",
                                                               "role_scores":  {
-                                                                                  "maestro":  82,
+                                                                                  "maestro":  80,
                                                                                   "executor":  78,
                                                                                   "auditor":  79
                                                                               },
@@ -1293,18 +1681,43 @@
                                                                       "family":  "nemotron",
                                                                       "efficiency":  "medium",
                                                                       "role_scores":  {
-                                                                                          "maestro":  93,
-                                                                                          "executor":  88,
-                                                                                          "auditor":  94
+                                                                                          "maestro":  80,
+                                                                                          "executor":  78,
+                                                                                          "auditor":  80
                                                                                       },
                                                                       "score_provenance":  {
                                                                                                "type":  "published_benchmark_plus_heuristic",
                                                                                                "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                               "live_probe":  "PONG verified (4224ms, cost=0)",
+                                                                                               "live_probe":  "Stage 1 3/3 (p50=15637ms, p95=29914ms); Stage 2 hit provider quota burst",
                                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                            },
                                                                       "live_verified_at_utc":  "2026-12-08T01:53:57Z",
-                                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (4224ms)"
+                                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (4224ms)",
+                                                                      "benchmark_evidence":  {
+                                                                                                 "sample_count":  3,
+                                                                                                 "confidence":  "low",
+                                                                                                 "stage2_quota_blocked":  true,
+                                                                                                 "measured_scores":  {
+                                                                                                                         "maestro_score":  86,
+                                                                                                                         "executor_score":  67,
+                                                                                                                         "auditor_score":  4,
+                                                                                                                         "writing_score":  0,
+                                                                                                                         "sample_count":  8,
+                                                                                                                         "confidence":  "high"
+                                                                                                                     },
+                                                                                                 "latency_ms":  {
+                                                                                                                    "ttft_p50":  8147,
+                                                                                                                    "p50":  15637,
+                                                                                                                    "p95":  29914,
+                                                                                                                    "tokens_per_sec":  11.52
+                                                                                                                },
+                                                                                                 "task_pass_rate":  1,
+                                                                                                 "tool_call_success_rate":  1,
+                                                                                                 "reliability_rate":  1,
+                                                                                                 "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                                 "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                                                 "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                                             }
                                                                   },
                    "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
                                                                            "cost_class":  "zero_billing",
@@ -1312,18 +1725,43 @@
                                                                            "family":  "nemotron",
                                                                            "efficiency":  "high",
                                                                            "role_scores":  {
-                                                                                               "maestro":  89,
-                                                                                               "executor":  90,
-                                                                                               "auditor":  88
+                                                                                               "maestro":  80,
+                                                                                               "executor":  78,
+                                                                                               "auditor":  80
                                                                                            },
                                                                            "score_provenance":  {
                                                                                                     "type":  "published_benchmark_plus_heuristic",
                                                                                                     "published_benchmark":  "Nemotron-3.5 Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                                    "live_probe":  "PONG verified (2984ms, cost=0)",
+                                                                                                    "live_probe":  "Stage 1 3/3 (p50=7991ms, p95=31111ms); Stage 2 hit provider quota burst",
                                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                                 },
                                                                            "live_verified_at_utc":  "2026-12-08T01:54:00Z",
-                                                                           "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2984ms)"
+                                                                           "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2984ms)",
+                                                                           "benchmark_evidence":  {
+                                                                                                      "sample_count":  3,
+                                                                                                      "confidence":  "low",
+                                                                                                      "stage2_quota_blocked":  true,
+                                                                                                      "measured_scores":  {
+                                                                                                                              "maestro_score":  23,
+                                                                                                                              "executor_score":  55,
+                                                                                                                              "auditor_score":  6,
+                                                                                                                              "writing_score":  0,
+                                                                                                                              "sample_count":  8,
+                                                                                                                              "confidence":  "high"
+                                                                                                                          },
+                                                                                                      "latency_ms":  {
+                                                                                                                         "ttft_p50":  5295,
+                                                                                                                         "p50":  7991,
+                                                                                                                         "p95":  31111,
+                                                                                                                         "tokens_per_sec":  7.29
+                                                                                                                     },
+                                                                                                      "task_pass_rate":  1,
+                                                                                                      "tool_call_success_rate":  1,
+                                                                                                      "reliability_rate":  1,
+                                                                                                      "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
+                                                                                                      "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                                                      "notes":  "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
+                                                                                                  }
                                                                        },
                    "inferall/nvidia/nemotron-3.5-lightning-30b-a3b":  {
                                                                           "cost_class":  "zero_billing",
@@ -1331,9 +1769,9 @@
                                                                           "family":  "nemotron",
                                                                           "efficiency":  "high",
                                                                           "role_scores":  {
-                                                                                              "maestro":  76,
-                                                                                              "executor":  83,
-                                                                                              "auditor":  75
+                                                                                              "maestro":  80,
+                                                                                              "executor":  78,
+                                                                                              "auditor":  80
                                                                                           },
                                                                           "score_provenance":  {
                                                                                                    "type":  "published_benchmark_plus_heuristic",
@@ -1344,5 +1782,121 @@
                                                                           "live_verified_at_utc":  "2026-12-08T01:54:02Z",
                                                                           "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1754ms)"
                                                                       }
-               }
+               },
+    "provider_policies":  {
+                              "opencode":  {
+                                               "classification":  "free_daily_quota",
+                                               "notes":  "Built-in OpenCode free tier; resets 00:00 UTC; burst limits observed during back-to-back Stage 2 sequential stress.",
+                                               "card_required":  false,
+                                               "billing_required":  false
+                                           },
+                              "nvidia":  {
+                                             "classification":  "developer_free_tier",
+                                             "notes":  "NVIDIA Developer Program prototyping endpoint (~40 RPM dynamic rate limit; credit system removed; non-commercial).",
+                                             "card_required":  false,
+                                             "billing_required":  false
+                                         },
+                              "tokenharbor":  {
+                                                  "classification":  "free_daily_quota",
+                                                  "notes":  "Free gateway :free models; per-model rate windows; deepseek-v4.1-flash:free \u0026 v4-flash:free sustained 8/8 runs.",
+                                                  "card_required":  false,
+                                                  "billing_required":  false
+                                              },
+                              "openrouter":  {
+                                                 "classification":  "free_daily_quota",
+                                                 "notes":  "20 RPM / 50 RPD without $10 lifetime credit (1,000 RPD with $10+); failed calls may count; resets 00:00 UTC.",
+                                                 "card_required":  false,
+                                                 "billing_required":  false
+                                             },
+                              "kilo":  {
+                                           "classification":  "free_daily_quota",
+                                           "notes":  "Free gateway routes; kilo/recursive/flint-v1.1:free \u0026 nemotron-3-ultra:free timed out 3/3 in Stage 1.",
+                                           "card_required":  false,
+                                           "billing_required":  false
+                                       },
+                              "inferx":  {
+                                             "classification":  "free_daily_quota",
+                                             "notes":  "Free FP8 gateway models; inferx/Qwen3.6-35B-A3B-FP8 timed out 3/3 in Stage 1.",
+                                             "card_required":  false,
+                                             "billing_required":  false
+                                         },
+                              "amd-tokenlab":  {
+                                                   "classification":  "free_trial_credit",
+                                                   "notes":  "AMD AI Developer Program (notebooks.amd.com/tokenlab): 30-day access period with points budget \u0026 ~20 RPM (tl- key prefix).",
+                                                   "card_required":  false,
+                                                   "billing_required":  false
+                                               },
+                              "inferall":  {
+                                               "classification":  "free_trial_credit",
+                                               "notes":  "25 trial calls then 25-50 open NIM req/day resetting 00:00 UTC; HTTP 402 billing_required observed live once 25/25 exhausted.",
+                                               "card_required":  false,
+                                               "billing_required":  false
+                                           },
+                              "pendra":  {
+                                             "classification":  "personal_use_restricted",
+                                             "notes":  "Free plan restricted to personal use; worker inventory varies per account; pendra/deepseek-v4-flash failed 3/3 live Stage 1.",
+                                             "card_required":  false,
+                                             "billing_required":  false
+                                         },
+                              "cohere":  {
+                                             "classification":  "free_trial_credit",
+                                             "notes":  "Free Trial key (non-commercial evaluation, rate capped); north-mini-code-1.0 passed 7/8 Stage 1+2 (p50=7.5s).",
+                                             "card_required":  false,
+                                             "billing_required":  false
+                                         },
+                              "zai":  {
+                                          "classification":  "free_daily_quota",
+                                          "notes":  "Free GLM Flash models with rate limits.",
+                                          "card_required":  false,
+                                          "billing_required":  false
+                                      },
+                              "google":  {
+                                             "classification":  "free_daily_quota",
+                                             "notes":  "Gated opt-in (OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true); GCP Billing MUST be disabled; prompts may improve Google products; Pacific midnight reset.",
+                                             "card_required":  false,
+                                             "billing_required":  false
+                                         },
+                              "groq":  {
+                                           "classification":  "developer_free_tier",
+                                           "notes":  "Gated dev tier: gpt-oss 30 RPM/1K RPD/8K TPM/200K TPD; qwen3.8-27b 7K ITPM. First-turn OpenCode agent prompts (~11.4K-12K tok) fail HTTP 413.",
+                                           "card_required":  false,
+                                           "billing_required":  false
+                                       },
+                              "sambanova":  {
+                                                "classification":  "free_trial_credit",
+                                                "notes":  "Developer Tier requires credit card ($5 credit for 3 months, then PAYG capped).",
+                                                "card_required":  true,
+                                                "billing_required":  true
+                                            },
+                              "mistral":  {
+                                              "classification":  "prepaid_or_paid",
+                                              "notes":  "Free Mode is web-only in 2026; programmatic API returns HTTP 402 without prepaid credits.",
+                                              "card_required":  false,
+                                              "billing_required":  true
+                                          },
+                              "cerebras":  {
+                                               "classification":  "free_trial_credit",
+                                               "notes":  "Not admitted: requires credit card for $5 one-time 30-day promo credit.",
+                                               "card_required":  true,
+                                               "billing_required":  true
+                                           },
+                              "huggingface":  {
+                                                  "classification":  "prepaid_or_paid",
+                                                  "notes":  "Not admitted: free accounts receive $0 monthly inference credits (requires PAYG or $2/mo PRO).",
+                                                  "card_required":  true,
+                                                  "billing_required":  true
+                                              },
+                              "github-copilot":  {
+                                                     "classification":  "subscription_entitlement",
+                                                     "notes":  "Gated opt-in requiring Copilot subscription and $0.00 AI Credits overage cap.",
+                                                     "card_required":  false,
+                                                     "billing_required":  true
+                                                 },
+                              "github-models":  {
+                                                    "classification":  "retired",
+                                                    "notes":  "Retired officially by GitHub on 2026-07-30; never admit.",
+                                                    "card_required":  false,
+                                                    "billing_required":  false
+                                                }
+                          }
 }

@@ -1,0 +1,5 @@
+{
+  "secret_token": "OCF_TOOL_VERIFY_9471",
+  "service": "billing-gate",
+  "tier": "zero_billing"
+}

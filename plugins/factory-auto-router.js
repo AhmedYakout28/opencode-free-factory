@@ -291,6 +291,25 @@ export function resolveAdaptiveExecutorEffort({
 }
 
 export function getModelRoleScore(meta, role) {
+  const be = meta && meta.benchmark_evidence;
+  const sc = be && Number.isFinite(Number(be.sample_count)) ? Number(be.sample_count) : 0;
+  const blocked = Boolean(be && be.stage2_quota_blocked);
+  const ms = be && be.measured_scores;
+  if (sc >= 5 && !blocked && ms) {
+    if (role === "maestro" || role === "executor" || role === "auditor") {
+      const mVal = Number(ms[`${role}_score`]);
+      if (Number.isFinite(mVal)) return Math.round(mVal);
+    } else {
+      const m = Number(ms.maestro_score);
+      const e = Number(ms.executor_score);
+      const a = Number(ms.auditor_score);
+      const nums = [m, e, a].filter((n) => Number.isFinite(n));
+      if (nums.length > 0) {
+        return Math.round(nums.reduce((s, n) => s + n, 0) / nums.length);
+      }
+    }
+  }
+
   const rs = meta && meta.role_scores;
   if (!rs) return 70;
   if (role === "maestro" || role === "executor" || role === "auditor") {
@@ -301,6 +320,12 @@ export function getModelRoleScore(meta, role) {
   const e = Number.isFinite(Number(rs.executor)) ? Number(rs.executor) : 70;
   const a = Number.isFinite(Number(rs.auditor)) ? Number(rs.auditor) : 70;
   return Math.round((m + e + a) / 3);
+}
+
+export function getModelLatencyP95(meta) {
+  const p95 = meta && meta.benchmark_evidence && meta.benchmark_evidence.latency_ms && meta.benchmark_evidence.latency_ms.p95;
+  const n = Number(p95);
+  return Number.isFinite(n) && n > 0 ? n : Infinity;
 }
 
 function isCostClassConfirmed(costClass, env) {
@@ -343,6 +368,7 @@ export function selectOptimalRoute({
   cooldownMap = null,
   nowMs = Date.now(),
   isPreempt = false,
+  excludeFamily = "",
 }) {
   if (!allowlist || !allowlist.models || !allowlist.presets) {
     throw new Error("Invalid allowlist object");
@@ -385,6 +411,8 @@ export function selectOptimalRoute({
       providerID: parts.providerID,
       id: parts.id,
       score: getModelRoleScore(meta, role),
+      p95Ms: getModelLatencyP95(meta),
+      family: meta.family ? String(meta.family).toLowerCase() : "",
       efficiency: meta.efficiency || "medium",
       tier: Number.isFinite(Number(meta.tier)) ? Number(meta.tier) : 99,
       isAutoRouter: meta.is_auto_router === true,
@@ -418,13 +446,25 @@ export function selectOptimalRoute({
   }
 
   const nonAutoCandidates = activeCandidates.filter((c) => !c.isAutoRouter);
-  const pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : activeCandidates;
+  let pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : activeCandidates;
+
+  if (excludeFamily) {
+    const excl = String(excludeFamily).trim().toLowerCase();
+    const diffFamily = pool.filter((c) => !c.family || c.family !== excl);
+    if (diffFamily.length > 0) pool = diffFamily;
+  }
+
+  if (role === "executor") {
+    const fastMeasured = pool.filter((c) => Number.isFinite(c.p95Ms) && c.p95Ms <= 45000 && c.score >= 70);
+    if (fastMeasured.length > 0) pool = fastMeasured;
+  }
 
   pool.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     const aHigh = a.efficiency === "high" ? 1 : 0;
     const bHigh = b.efficiency === "high" ? 1 : 0;
     if (bHigh !== aHigh) return bHigh - aHigh;
+    if (a.p95Ms !== b.p95Ms) return a.p95Ms - b.p95Ms;
     if (a.tier !== b.tier) return a.tier - b.tier;
     return a.baseId < b.baseId ? -1 : a.baseId > b.baseId ? 1 : 0;
   });
@@ -455,6 +495,8 @@ export function selectOptimalRoute({
     providerID: chosen.providerID,
     id: chosen.id,
     baseId: chosen.baseId,
+    family: chosen.family,
+    p95Ms: chosen.p95Ms,
     variant,
     role,
     score: chosen.score,
@@ -562,6 +604,8 @@ export default {
       });
     }
     const autoSessions = new Map();
+    const inheritedAutoChildren = new Map();
+    const sessionLastExecutorFamily = new Map();
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
     const controller = new AbortController();
@@ -650,6 +694,16 @@ export default {
       }
     };
 
+    const resolveRoleTimeoutMs = (fallbackConfig, agentName, fallbackTimeoutMs) => {
+      const norm = String(agentName || "build").trim().toLowerCase();
+      const entry = fallbackConfig && fallbackConfig.agents && fallbackConfig.agents[norm];
+      const sec = Number(entry && entry.timeout_seconds);
+      if (Number.isFinite(sec) && sec >= 0) return sec * 1000;
+      const topSec = Number(fallbackConfig && fallbackConfig.timeout_seconds);
+      if (Number.isFinite(topSec) && topSec >= 0) return topSec * 1000;
+      return fallbackTimeoutMs;
+    };
+
     const getSessionState = (sessionID, agent = "build", modelRef = "") => {
       let st = fallbackSessions.get(sessionID);
       if (!st) {
@@ -671,6 +725,7 @@ export default {
           messageID: undefined,
           lastDispatchKey: "",
           awaitingExecutionUntilMs: 0,
+          fallbackStartedAtMs: 0,
         };
         fallbackSessions.set(sessionID, st);
       }
@@ -962,6 +1017,7 @@ export default {
           }
           if (isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs)) {
             const { fallbackConfig } = readFactoryState(configRoot, projectDir);
+            if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
             const replan = planUnifiedFallback({
               currentModel: st.currentModel || planned.failedModel,
               agent: st.agent,
@@ -971,6 +1027,7 @@ export default {
               nowMs,
               attemptCount: st.attemptCount,
               triedBaseIds: st.triedBaseIds,
+              elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
             });
             if (!replan.success) {
               st.pending = null;
@@ -1105,7 +1162,8 @@ export default {
       if (disposed || st.cancelled) return;
       let timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000;
       try {
-        timeoutMs = readFactoryState(configRoot, projectDir).timeoutMs;
+        const stateCfg = readFactoryState(configRoot, projectDir);
+        timeoutMs = resolveRoleTimeoutMs(stateCfg.fallbackConfig, st.agent, stateCfg.timeoutMs);
       } catch {}
       if (timeoutMs <= 0) return;
 
@@ -1147,6 +1205,7 @@ export default {
           } catch {}
         }
 
+        if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
         const plan = planUnifiedFallback({
           currentModel: st.currentModel,
           agent: st.agent,
@@ -1156,6 +1215,7 @@ export default {
           nowMs,
           attemptCount: st.attemptCount,
           triedBaseIds: st.triedBaseIds,
+          elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
         });
 
         if (plan.success) {
@@ -1253,6 +1313,7 @@ export default {
 
           const st = getSessionState(input.sessionID, input.agent || "build", curModelStr);
           if (curBase) st.triedBaseIds.add(curBase);
+          if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
 
           const plan = planUnifiedFallback({
             currentModel: curModelStr || curBase,
@@ -1263,6 +1324,7 @@ export default {
             nowMs,
             attemptCount: st.attemptCount,
             triedBaseIds: st.triedBaseIds,
+            elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
           });
 
           if (plan.success) {
@@ -1391,6 +1453,7 @@ export default {
             st.triedBaseIds.clear();
             st.recoveryFailed = false;
             st.lastDispatchKey = "";
+            st.fallbackStartedAtMs = 0;
             if (curModel) st.currentModel = formatModelRef(curModel);
             if (session && session.agent) st.agent = session.agent;
           }
@@ -1398,14 +1461,17 @@ export default {
           const isExplicitAuto = curBase === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
           const prevAutoTarget = autoSessions.get(input.sessionID);
           const isStickyAuto = Boolean(prevAutoTarget && curBase === prevAutoTarget);
+          const inheritedAuto = inheritedAutoChildren.get(input.sessionID);
+          const isInheritedAuto = Boolean(inheritedAuto && !isExplicitAuto && !isStickyAuto);
           const isCooledPreempt =
             !isExplicitAuto &&
             !isStickyAuto &&
+            !isInheritedAuto &&
             Boolean(curBase) &&
             !isProjectFallbackDisabled(projectDir) &&
             isModelInActiveCooldown(curBase, cooldownMap, nowMs);
 
-          if (!isExplicitAuto && !isStickyAuto && !isCooledPreempt) {
+          if (!isExplicitAuto && !isStickyAuto && !isInheritedAuto && !isCooledPreempt) {
             autoSessions.delete(input.sessionID);
             try {
               const { text, fileCount } = extractPromptText(input.prompt);
@@ -1461,8 +1527,13 @@ export default {
 
           const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
           const { text, fileCount } = extractPromptText(input.prompt);
+          const activeAgent = (session && session.agent) || (inheritedAuto && inheritedAuto.agent) || "build";
+          const parentExecFamily =
+            inheritedAuto && inheritedAuto.parentSessionID
+              ? sessionLastExecutorFamily.get(inheritedAuto.parentSessionID) || ""
+              : sessionLastExecutorFamily.get(input.sessionID) || "";
           const route = selectOptimalRoute({
-            agent: (session && session.agent) || "build",
+            agent: activeAgent,
             promptText: text,
             fileCount,
             allowlist,
@@ -1472,6 +1543,7 @@ export default {
             cooldownMap,
             nowMs,
             isPreempt: isCooledPreempt,
+            excludeFamily: mapAgentToRole(activeAgent) === "auditor" ? parentExecFamily : "",
           });
 
           const target = route.variant
@@ -1482,12 +1554,18 @@ export default {
           if (st) {
             st.currentModel = route.variant ? `${route.baseId}#${route.variant}` : route.baseId;
           }
+          if (route.role === "executor" && route.family) {
+            sessionLastExecutorFamily.set(input.sessionID, route.family);
+            if (inheritedAuto && inheritedAuto.parentSessionID) {
+              sessionLastExecutorFamily.set(inheritedAuto.parentSessionID, route.family);
+            }
+          }
 
           if (isCooledPreempt) {
             appendAutoLog(configRoot, {
               event: "cooldown_preempt",
               sessionID: input.sessionID,
-              agent: (session && session.agent) || "build",
+              agent: activeAgent,
               role: route.role,
               from: curBase,
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
@@ -1496,10 +1574,13 @@ export default {
             });
           } else {
             autoSessions.set(input.sessionID, route.baseId);
+            if (inheritedAuto) {
+              inheritedAutoChildren.delete(input.sessionID);
+            }
             appendAutoLog(configRoot, {
-              event: "auto_route",
+              event: isInheritedAuto ? "auto_route_inherited" : "auto_route",
               sessionID: input.sessionID,
-              agent: (session && session.agent) || "build",
+              agent: activeAgent,
               role: route.role,
               complexity: route.complexity,
               desiredEffort: route.desiredEffort,
@@ -1763,6 +1844,7 @@ export default {
                       stateCfg.fallbackConfig.retryable_error_patterns
                     )
                   ) {
+                    if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
                     const plan = planUnifiedFallback({
                       currentModel: st.currentModel,
                       agent: st.agent,
@@ -1772,6 +1854,7 @@ export default {
                       nowMs,
                       attemptCount: st.attemptCount,
                       triedBaseIds: st.triedBaseIds,
+                      elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
                     });
                     if (plan.success) {
                       st.pending = plan;
@@ -1807,6 +1890,8 @@ export default {
                 if (event.type === "session.deleted") {
                   fallbackSessions.delete(sessionID);
                   autoSessions.delete(sessionID);
+                  inheritedAutoChildren.delete(sessionID);
+                  sessionLastExecutorFamily.delete(sessionID);
                   sessionBindings.delete(sessionID);
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
@@ -1822,6 +1907,7 @@ export default {
                 st.active = false;
                 st.awaitingExecution = false;
                 st.awaitingExecutionUntilMs = 0;
+                st.fallbackStartedAtMs = 0;
                 st.pending = null;
                 st.expectedInterrupts = 0;
                 const bgLease = backgroundExecutorLeases.get(sessionID);
@@ -2010,6 +2096,16 @@ export default {
                   const bindChildIfKnown = (cid) => {
                     if (!cid) return;
                     childSessionID = cid;
+                    const parentIsAuto = Boolean(
+                      (sessId && (autoSessions.has(sessId) || inheritedAutoChildren.has(sessId))) ||
+                        (input && typeof input.model === "string" && input.model === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`)
+                    );
+                    if (parentIsAuto) {
+                      inheritedAutoChildren.set(childSessionID, {
+                        parentSessionID: sessId,
+                        agent: (input && input.agent) || "",
+                      });
+                    }
                     if (subScope.workSlug || subScope.activeRoot) {
                       sessionBindings.set(childSessionID, {
                         workSlug: subScope.workSlug || null,
@@ -2209,6 +2305,8 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
+      inheritedAutoChildren.clear();
+      sessionLastExecutorFamily.clear();
       sessionBindings.clear();
       cooldownMap.clear();
       availableModels.clear();

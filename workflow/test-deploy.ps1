@@ -216,7 +216,7 @@ try {
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
             $statusOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
-            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra')) 'connect-free-providers.ps1 -StatusOnly lists all 17 external free providers'
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra') -and ($statusOut -match 'google')) 'connect-free-providers.ps1 -StatusOnly lists all 18 external free/opt-in providers'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -452,7 +452,7 @@ const avail = new Map([
   ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high", "max"])],
   ["opencode/flint-v1.1-free", new Set(["low", "medium", "high", "xhigh", "max"])],
   ["opencode/iceman-free", new Set([])],
-  ["kilo/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["none", "medium", "high"])],
+  ["nvidia/nvidia/nemotron-3-ultra-550b-a55b", new Set(["none", "medium", "high"])],
   ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
   ["tokenharbor/deepseek-v4.1-flash:free", new Set(["low", "high", "max"])],
   ["google/gemini-3.5-flash-lite", new Set(["low", "medium"])],
@@ -514,7 +514,7 @@ const rAuditorFallback = selectOptimalRoute({
   availableModels: avail,
   cooldownMap: cool,
 });
-assert.equal(rAuditorFallback.baseId, "kilo/nvidia/nemotron-3-ultra-550b-a55b:free");
+assert.equal(rAuditorFallback.baseId, "nvidia/nvidia/nemotron-3-ultra-550b-a55b");
 assert.equal(rAuditorFallback.desiredEffort, "medium");
 assert.equal(rAuditorFallback.variant, "medium");
 
@@ -625,7 +625,7 @@ const preemptRoute = selectOptimalRoute({
   cooldownMap: loaded,
   nowMs: now,
 });
-assert.equal(preemptRoute.baseId, "nvidia/minimaxai/minimax-m3.1-flash");
+assert.equal(preemptRoute.baseId, "cohere/north-mini-code-1.0");
 
 const compactionPreempt = selectOptimalRoute({
   agent: "compaction",
@@ -4140,8 +4140,327 @@ console.log("V232_SUITE30_TESTS_OK");
     }
     Assert-True (($v232Exit -eq 0) -and ($v232Out -match 'V232_SUITE30_TESTS_OK')) ("v2.3.2 subagent fallback recovery, deduplication, null-sink/regex shell guard, and timeout parity tests passed ($($v232Out.Trim()))")
 
+    # 31. v2.3.5 Benchmark Harness, Google Wizard Integration, Latency-Aware Routing & Bounded Fallback Budget Suite
+    $benchMjsPath = Join-Path $SourceRoot 'workflow\model-benchmark.mjs'
+    Assert-True (Test-Path $benchMjsPath) 'workflow/model-benchmark.mjs exists'
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $bmkCheckOut = (& $nodeCmd.Source --check $benchMjsPath 2>&1 | Out-String)
+        $bmkCheckExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True ($bmkCheckExit -eq 0) ("node --check workflow/model-benchmark.mjs exited 0 ($($bmkCheckOut.Trim()))")
+
+    foreach ($docRel in @('workflow\PROVIDER-ERROR-POLICY.md', 'workflow\MODEL-BENCHMARK-RESULTS.md', 'workflow\model-benchmark-results.json', 'workflow\model-benchmark-tasks\manifest.json')) {
+        Assert-True (Test-Path (Join-Path $SourceRoot $docRel)) "v2.3.5 benchmark/policy artifact present: $docRel"
+    }
+
+    $repoAl = Get-Allowlist -ConfigRoot $SourceRoot
+    Assert-True ($null -ne $repoAl.PSObject.Properties['provider_policies']) 'allowlist.json defines provider_policies taxonomy'
+    Assert-True ($repoAl.provider_policies.google.classification -eq 'free_daily_quota') 'provider_policies classifies google as free_daily_quota'
+    Assert-True ($repoAl.provider_policies.cerebras.classification -eq 'free_trial_credit') 'provider_policies classifies cerebras as free_trial_credit'
+    Assert-True ($repoAl.provider_policies.pendra.classification -eq 'personal_use_restricted') 'provider_policies classifies pendra as personal_use_restricted'
+
+    $repoFbCfg = Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')
+    Assert-True ($repoFbCfg.active_preset -eq 'strict-free-no-copilot') 'Repo opencode-fallback.jsonc retains strict-free-no-copilot default'
+    Assert-True ([int]$repoFbCfg.max_total_fallback_seconds -gt 0) "Repo fallback sets bounded max_total_fallback_seconds ($($repoFbCfg.max_total_fallback_seconds))"
+    Assert-True ([int]$repoFbCfg.agents.executor.timeout_seconds -eq 60) "Repo executor role timeout_seconds=60 (got: $($repoFbCfg.agents.executor.timeout_seconds))"
+    Assert-True ([int]$repoFbCfg.agents.executor.max_total_fallback_seconds -eq 180) "Repo executor max_total_fallback_seconds=180 (got: $($repoFbCfg.agents.executor.max_total_fallback_seconds))"
+
+    if ($resolvedRealCli) {
+        $isoGHome = Join-Path $tempRoot 'iso-google-home'
+        New-Item -ItemType Directory -Path (Join-Path $isoGHome 'AppData\Roaming'), (Join-Path $isoGHome 'AppData\Local'), (Join-Path $isoGHome '.local\share'), (Join-Path $isoGHome '.config') -Force | Out-Null
+        $origGEnv = @{
+            HOME = $env:HOME; USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA
+            LOCALAPPDATA = $env:LOCALAPPDATA; XDG_DATA_HOME = $env:XDG_DATA_HOME; XDG_CONFIG_HOME = $env:XDG_CONFIG_HOME
+        }
+        try {
+            $env:HOME = $isoGHome; $env:USERPROFILE = $isoGHome
+            $env:APPDATA = Join-Path $isoGHome 'AppData\Roaming'
+            $env:LOCALAPPDATA = Join-Path $isoGHome 'AppData\Local'
+            $env:XDG_DATA_HOME = Join-Path $isoGHome '.local\share'
+            $env:XDG_CONFIG_HOME = Join-Path $isoGHome '.config'
+            $gWhatIfOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -Group 'GoogleOnly' -ReconnectExisting -WhatIf -NoBrowser -SkipKeyVerify -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
+            Assert-True (($LASTEXITCODE -eq 0) -and ($gWhatIfOut -match 'GEMINI_API_KEY') -and ($gWhatIfOut -match 'aistudio\.google\.com/apikey') -and ($gWhatIfOut -match 'Billing DISABLED')) 'connect-free-providers.ps1 -Group GoogleOnly -WhatIf shows GEMINI_API_KEY, official URL, and billing disclosure'
+            $fakeGKey = 'AIzaTestGoogleDummy01'
+            $prevErrPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $gWizOut = & $psExe @psBaseArgs -Command {
+                    param($sc, $cr, $cp, $gk)
+                    & $sc -ConfigRoot $cr -Group 'GoogleOnly' -CliPath $cp -ExtraCliArgs @('--standalone') -NoBrowser -NoSync -SkipKeyVerify -NonInteractiveKeys @{
+                        google = $gk
+                    }
+                } -args $connectScript, $SourceRoot, $resolvedRealCli, $fakeGKey 2>&1 | Out-String
+                $gWizExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErrPref
+            }
+            Assert-True (($gWizExit -eq 0) -and ($gWizOut -match 'Stored google:') -and ($gWizOut -notmatch $fakeGKey)) 'connect-free-providers.ps1 imports google credential without leaking key in stdout'
+            $gAuthList = (& $resolvedRealCli auth list --standalone 2>&1 | Out-String)
+            Assert-True ($gAuthList -match 'Google') 'Isolated auth list confirms Google credential stored'
+        } finally {
+            foreach ($ek in $origGEnv.Keys) {
+                if ($null -ne $origGEnv[$ek]) {
+                    [Environment]::SetEnvironmentVariable($ek, $origGEnv[$ek], 'Process')
+                } else {
+                    Remove-Item "Env:$ek" -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    $v235CfgRoot = Join-Path $tempRoot 'v235-cfg'
+    $v235LibDir = Join-Path $v235CfgRoot 'lib'
+    $v235PluginsDir = Join-Path $v235CfgRoot 'plugins'
+    $v235WorkflowDir = Join-Path $v235CfgRoot 'workflow'
+    $v235ProjDir = Join-Path $tempRoot 'v235-proj'
+    New-Item -ItemType Directory -Path $v235LibDir, $v235PluginsDir, $v235WorkflowDir, (Join-Path $v235ProjDir '.opencode') -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v235CfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v235LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v235PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v235WorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $v235CfgRoot 'opencode-fallback.jsonc') -Force
+
+    $benchUri = ([System.Uri]::new($benchMjsPath)).AbsoluteUri
+    $v235CooldownUri = ([System.Uri]::new((Join-Path $v235LibDir 'cooldown-fallback.js'))).AbsoluteUri
+    $v235PluginUri = ([System.Uri]::new((Join-Path $v235PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $v235CfgEsc = $v235CfgRoot.Replace('\', '\\')
+    $v235ProjEsc = $v235ProjDir.Replace('\', '\\')
+    $testV235Mjs = Join-Path $tempRoot 'test-v235-suite31.mjs'
+    $v235MjsBody = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  percentile,
+  parseOpenCodeJsonl,
+  scoreMaestroPlan,
+  scoreAuditorFindings,
+  scoreWritingResponse,
+  computeRoleBenchmarkScores,
+} from "__BENCH_URI__";
+import {
+  parseCooldownFromError,
+  planUnifiedFallback,
+} from "__COOLDOWN_URI__";
+import factoryRouterPlugin, {
+  selectOptimalRoute,
+  getModelRoleScore,
+} from "__PLUGIN_URI__";
+
+// 1. model-benchmark.mjs unit tests
+assert.equal(percentile([], 95), null);
+assert.equal(percentile([100, 200, 300, 400, 500], 50), 300);
+assert.equal(percentile([100, 200, 300, 400, 500], 95), 500);
+
+const sampleJsonl = [
+  JSON.stringify({ type: "step_start", timestamp: 1000, part: {} }),
+  JSON.stringify({ type: "tool_use", timestamp: 1200, part: { tool: "skill", state: { status: "completed" } } }),
+  JSON.stringify({ type: "tool_use", timestamp: 1500, part: { tool: "read", state: { status: "completed" } } }),
+  JSON.stringify({ type: "text", timestamp: 1700, part: { text: "PONG", time: { start: 1700, end: 1710 } } }),
+  JSON.stringify({ type: "step_finish", timestamp: 1800, part: { cost: 0, tokens: { input: 100, output: 12, reasoning: 0, cache: { read: 0 } } } }),
+].join("\n");
+const parsed = parseOpenCodeJsonl(sampleJsonl, 1000);
+assert.equal(parsed.ttftMs, 500);
+assert.equal(parsed.finalText, "PONG");
+assert.equal(parsed.toolCalls.attempted, 1);
+assert.equal(parsed.toolCalls.succeeded, 1);
+assert.equal(parsed.tokens.output, 12);
+assert.equal(parsed.dbRecordedCost, 0);
+
+const maestroGood = scoreMaestroPlan("Phase 1: update src/config.mjs. Phase 2: wire src/server.mjs depending on config.mjs. Trade-off between in-memory Map (fast, lost on restart) and file store (disk latency). Preserve header X-Request-Nonce, keep zero external npm dependencies, enforce max_body_bytes = 262144.");
+assert.equal(maestroGood.passed, true);
+
+const auditGood = scoreAuditorFindings("1. auth.mjs isAuthorizedToken allows bypass when empty expectedToken or startsWith prefix match. 2. files.mjs readUserArtifact lacks path traversal containment check. 3. files.mjs readUserArtifact catch swallows errors returning empty string.");
+assert.equal(auditGood.detectedCount, 3);
+assert.equal(auditGood.falsePositives, 0);
+assert.equal(auditGood.passed, true);
+
+const writingGood = scoreWritingResponse(JSON.stringify({
+  en_summary: "Measuring p95 latency prevents slow endpoints from blocking coding tasks, while retry_on_errors separates HTTP 401 and HTTP 402 from transient rate limits.",
+  ar_msa: "\u064a\u062c\u0628 \u0642\u064a\u0627\u0633 \u0632\u0645\u0646 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 p95 \u0648\u0641\u0635\u0644 \u0623\u062e\u0637\u0627\u0621 HTTP 401 \u0648 HTTP 402 \u062f\u0627\u062e\u0644 retry_on_errors \u0639\u0646 \u0623\u0639\u0637\u0627\u0644 \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u0624\u0642\u062a\u0629.",
+  ar_egyptian: "\u0627\u0644\u0633\u064a\u0633\u062a\u0645 \u0628\u064a\u062d\u0648\u0644 \u0628\u0633\u0631\u0639\u0629 \u0639\u0644\u0649 \u0645\u0632\u0648\u062f \u062a\u0627\u0646\u064a \u0644\u0645\u0627 \u064a\u0631\u062c\u0639 \u062e\u0637\u0623 HTTP 429 \u0639\u0644\u0634\u0627\u0646 \u0627\u0644\u0634\u063a\u0644 \u0645\u0627 \u064a\u0642\u0641\u0634.",
+}));
+assert.equal(writingGood.passed, true);
+
+// Fast broken model cap <= 55
+const fastBroken = computeRoleBenchmarkScores({
+  sample_count: 5,
+  stage2_completed: 4,
+  task_pass_rate: 0.2,
+  tool_call_success_rate: 0.0,
+  reliability_rate: 1.0,
+  latency_ms: { p95: 800 },
+  writing_score: 0,
+  token_efficiency_score: 100,
+});
+assert.equal(fastBroken.confidence, "high");
+assert.ok(fastBroken.executor_score <= 55, "Broken model score must be capped <= 55, got " + fastBroken.executor_score);
+
+// 2. Cooldown Retry-After seconds, 401/402 providerWide, and total fallback budget
+const cd402 = parseCooldownFromError({ statusCode: 402, message: "Payment Required", headers: { "retry-after": "240" } }, 180000);
+assert.equal(cd402.providerWide, true);
+assert.equal(cd402.durationMs, 240000);
+
+const cd401 = parseCooldownFromError({ statusCode: 401, message: "Unauthorized" }, 180000);
+assert.equal(cd401.providerWide, true);
+
+const budgetPlan = planUnifiedFallback({
+  currentModel: "opencode/flint-v1.1-free",
+  agent: "executor",
+  fallbackConfig: {
+    enabled: true,
+    max_fallback_attempts: 10,
+    max_total_fallback_seconds: 180,
+    fallback_models: ["nvidia/minimaxai/minimax-m3.1-flash"],
+    agents: { executor: { max_total_fallback_seconds: 180, fallback_models: ["nvidia/minimaxai/minimax-m3.1-flash"] } },
+  },
+  elapsedFallbackMs: 181000,
+});
+assert.equal(budgetPlan.success, false);
+assert.equal(budgetPlan.reason, "fallback_budget_exceeded");
+
+// 3. Latency-aware & measured-score routing
+const synthAllow = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  models: {
+    "provA/slow-high-heuristic": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "alpha",
+      efficiency: "high",
+      role_scores: { maestro: 95, executor: 95, auditor: 95 },
+      benchmark_evidence: {
+        sample_count: 8,
+        measured_scores: { maestro_score: 70, executor_score: 62, auditor_score: 60 },
+        latency_ms: { p95: 55000 },
+      },
+    },
+    "provB/fast-proven": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "beta",
+      efficiency: "high",
+      role_scores: { maestro: 82, executor: 82, auditor: 82 },
+      benchmark_evidence: {
+        sample_count: 8,
+        measured_scores: { maestro_score: 88, executor_score: 90, auditor_score: 85 },
+        latency_ms: { p95: 9000 },
+      },
+    },
+    "provC/fast-proven-aud": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "gamma",
+      efficiency: "high",
+      role_scores: { maestro: 85, executor: 80, auditor: 88 },
+      benchmark_evidence: {
+        sample_count: 8,
+        measured_scores: { maestro_score: 86, executor_score: 80, auditor_score: 91 },
+        latency_ms: { p95: 11000 },
+      },
+    },
+  },
+};
+assert.equal(getModelRoleScore(synthAllow.models["provB/fast-proven"], "executor"), 90);
+const execPicked = selectOptimalRoute({ agent: "executor", allowlist: synthAllow });
+assert.equal(execPicked.baseId, "provB/fast-proven");
+const audPicked = selectOptimalRoute({ agent: "auditor", allowlist: synthAllow, excludeFamily: "gamma" });
+assert.equal(audPicked.baseId, "provB/fast-proven");
+
+// 4. Parent opencode/auto subagent inheritance + cross-family auditor
+fs.writeFileSync(path.join("__CFG_ESC__", "workflow", "allowlist.json"), JSON.stringify(synthAllow, null, 2), "utf8");
+const fbSynth = {
+  enabled: true,
+  active_preset: "strict-free-no-copilot",
+  cooldown_seconds: 180,
+  timeout_seconds: 90,
+  max_total_fallback_seconds: 210,
+  max_fallback_attempts: 5,
+  retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+  fallback_models: ["provB/fast-proven", "provC/fast-proven-aud"],
+  agents: {
+    executor: { timeout_seconds: 60, max_total_fallback_seconds: 180, fallback_models: ["provB/fast-proven", "provC/fast-proven-aud"] },
+    auditor: { timeout_seconds: 75, max_total_fallback_seconds: 210, fallback_models: ["provC/fast-proven-aud", "provB/fast-proven"] },
+  },
+};
+fs.writeFileSync(path.join("__CFG_ESC__", "opencode-fallback.jsonc"), JSON.stringify(fbSynth, null, 2), "utf8");
+
+const hooks = {};
+const switched = [];
+const sessModels = new Map([
+  ["parent-auto", { agent: "maestro", model: { providerID: "opencode", id: "auto" } }],
+  ["child-exec", { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } }],
+  ["child-aud", { agent: "auditor", model: { providerID: "opencode", id: "iceman-free" } }],
+]);
+let subExecTool = null;
+const dispose235 = await factoryRouterPlugin.setup({
+  location: { directory: "__PROJ_ESC__" },
+  session: {
+    hook: async (name, fn) => { hooks[name] = fn; return { dispose: async () => {} }; },
+    get: async ({ sessionID }) => sessModels.get(sessionID),
+    switchModel: async ({ sessionID, model }) => { switched.push({ sessionID, model }); },
+    wait: async () => {},
+  },
+  tool: {
+    transform: async (cb) => {
+      const reg = new Map([[
+        "subagent",
+        {
+          id: "subagent",
+          name: "subagent",
+          execute: async (input) => ({ output: { sessionID: input.mockChildId, status: "completed" } }),
+        },
+      ]]);
+      cb({ list: () => Array.from(reg.values()), update: (id, fn) => fn(reg.get(id)) });
+      subExecTool = reg.get("subagent");
+      return { dispose: async () => {} };
+    },
+  },
+});
+try {
+  await hooks.prompt({ sessionID: "parent-auto", prompt: { text: "Plan feature" } });
+  const spawnExecPromise = subExecTool.execute(
+    { agent: "executor", description: "run phase 1", mockChildId: "child-exec" },
+    { sessionID: "parent-auto", progress: async (u) => {} }
+  );
+  await spawnExecPromise;
+  // Re-bind via follow-up with explicit sessionID to test inherited child routing on prompt
+  await subExecTool.execute(
+    { agent: "executor", description: "run phase 1", sessionID: "child-exec", mockChildId: "child-exec" },
+    { sessionID: "parent-auto" }
+  );
+  await hooks.prompt({ sessionID: "child-exec", prompt: { text: "Implement phase 1" } });
+  const execSwitch = switched.find((s) => s.sessionID === "child-exec");
+  assert.ok(execSwitch && execSwitch.model.providerID === "provB", "Inherited auto child should route executor dynamically to provB/fast-proven, got " + JSON.stringify(execSwitch));
+} finally {
+  await dispose235();
+}
+
+console.log("V235_SUITE31_TESTS_OK");
+'@
+    $v235MjsBody = $v235MjsBody.
+        Replace('__BENCH_URI__', $benchUri).
+        Replace('__COOLDOWN_URI__', $v235CooldownUri).
+        Replace('__PLUGIN_URI__', $v235PluginUri).
+        Replace('__CFG_ESC__', $v235CfgEsc).
+        Replace('__PROJ_ESC__', $v235ProjEsc)
+    Write-Utf8NoBom -Path $testV235Mjs -Content $v235MjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v235Out = (& $nodeCmd.Source $testV235Mjs 2>&1 | Out-String)
+        $v235Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v235Exit -eq 0) -and ($v235Out -match 'V235_SUITE31_TESTS_OK')) ("v2.3.5 benchmark harness, Google billing gate, latency-aware routing, and bounded fallback budget tests passed ($($v235Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 30 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, and v2.3.2 subagent-recovery assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 31 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, and v2.3.5 benchmark/routing/Google-wizard assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

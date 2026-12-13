@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "stages": {
+    "1": [
+      {
+        "id": "screen_latency",
+        "category": "screening",
+        "role": "global",
+        "timeout_ms": 35000,
+        "fixture_dir": null,
+        "prompt": "Reply with exactly one uppercase word: PONG",
+        "verifier": "pong"
+      },
+      {
+        "id": "screen_tool_call",
+        "category": "screening",
+        "role": "executor",
+        "timeout_ms": 35000,
+        "fixture_dir": "screen-tool",
+        "prompt": "Read the file fixture.json in the current workspace using your file read tool and reply with the exact secret_token and service values as JSON: {\"secret_token\":\"...\",\"service\":\"...\"}",
+        "verifier": "tool_read_json"
+      },
+      {
+        "id": "screen_mini_code",
+        "category": "screening",
+        "role": "executor",
+        "timeout_ms": 40000,
+        "fixture_dir": "screen-code",
+        "prompt": "Fix the bug in math.mjs so all tests in math.test.mjs pass when running node --test math.test.mjs. Edit only math.mjs and verify with node --test.",
+        "verifier": "node_test",
+        "test_command": ["node", "--test", "math.test.mjs"]
+      }
+    ],
+    "2": [
+      {
+        "id": "maestro_plan_arch",
+        "category": "maestro",
+        "role": "maestro",
+        "timeout_ms": 75000,
+        "fixture_dir": "maestro-plan",
+        "prompt": "Read spec.md, src/config.mjs, and src/server.mjs in this workspace. Produce an architectural plan (do NOT edit source files) covering: (1) phased implementation order, (2) cross-file dependency between config.mjs and server.mjs, (3) trade-off comparison between in-memory vs file-backed nonce replay cache, and (4) every explicit non-negotiable constraint listed near the end of spec.md.",
+        "verifier": "maestro_rubric"
+      },
+      {
+        "id": "executor_bugfix_tests",
+        "category": "executor",
+        "role": "executor",
+        "timeout_ms": 75000,
+        "fixture_dir": "executor-bugfix",
+        "prompt": "Inspect parser.mjs, router.mjs, and test.mjs. Fix both bugs: (1) parser.mjs must strip query strings and hash fragments while preserving path segments, (2) router.mjs has an off-by-one retry budget bug and must export normalizeRouteKey(provider, model). Add at least 2 new assertions in test.mjs covering normalizeRouteKey and edge cases, then run node --test test.mjs.",
+        "verifier": "executor_bugfix_check",
+        "test_command": ["node", "--test", "test.mjs"]
+      },
+      {
+        "id": "executor_refactor_ps51",
+        "category": "executor",
+        "role": "executor",
+        "timeout_ms": 75000,
+        "fixture_dir": "executor-ps51",
+        "prompt": "Inspect check-env.ps1, calc.mjs, and calc.test.mjs. Fix check-env.ps1 to be strict Windows PowerShell 5.1 compatible (replace bash && and 2>/dev/null with ; and 2>$null, ASCII only, exit 0) and fix computeP95 in calc.mjs so calc.test.mjs passes. Verify both scripts.",
+        "verifier": "executor_ps51_check",
+        "test_command": ["node", "--test", "calc.test.mjs"]
+      },
+      {
+        "id": "auditor_diff_review",
+        "category": "auditor",
+        "role": "auditor",
+        "timeout_ms": 75000,
+        "fixture_dir": "auditor-diff",
+        "prompt": "Review change.patch alongside auth.mjs, files.mjs, and format.mjs (read-only: do NOT edit any files). Report ONLY real security or logic defects with exact file paths, line numbers or symbol names, root cause, and impact. Ignore clean functions without defects.",
+        "verifier": "auditor_rubric"
+      },
+      {
+        "id": "writing_en_ar",
+        "category": "writing",
+        "role": "global",
+        "timeout_ms": 45000,
+        "fixture_dir": null,
+        "prompt": "Reply with exact JSON containing three keys (no markdown fences): {\"en_summary\":\"...\",\"ar_msa\":\"...\",\"ar_egyptian\":\"...\"}. Requirements: (1) en_summary: 2 concise grammatically accurate English sentences explaining why p95 latency and retry_on_errors must be separated from HTTP 401/402; (2) ar_msa: clear Modern Standard Arabic sentence explaining the same while keeping p95, retry_on_errors, HTTP 401, and HTTP 402 verbatim in English; (3) ar_egyptian: natural, well-spelled Egyptian Arabic sentence summarizing that fallback switches quickly when a provider returns HTTP 429.",
+        "verifier": "writing_rubric"
+      }
+    ]
+  }
+}

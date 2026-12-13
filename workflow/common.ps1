@@ -554,6 +554,52 @@ function Get-ModelRoleScore {
         [Parameter(Mandatory = $true)]$ModelMeta,
         [string]$Role = 'global'
     )
+    # Prefer measured benchmark_evidence scores once sample threshold (>= 5) is met
+    $be = $null
+    if ($ModelMeta -is [System.Collections.IDictionary]) {
+        if ($ModelMeta.Contains('benchmark_evidence')) { $be = $ModelMeta['benchmark_evidence'] }
+    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['benchmark_evidence']) {
+        $be = $ModelMeta.benchmark_evidence
+    }
+    if ($be) {
+        $sc = 0
+        $blocked = $false
+        $ms = $null
+        if ($be -is [System.Collections.IDictionary]) {
+            if ($be.Contains('sample_count')) { $sc = [int]$be['sample_count'] }
+            if ($be.Contains('stage2_quota_blocked')) { $blocked = [bool]$be['stage2_quota_blocked'] }
+            if ($be.Contains('measured_scores')) { $ms = $be['measured_scores'] }
+        } else {
+            if ($be.PSObject.Properties['sample_count']) { $sc = [int]$be.sample_count }
+            if ($be.PSObject.Properties['stage2_quota_blocked']) { $blocked = [bool]$be.stage2_quota_blocked }
+            if ($be.PSObject.Properties['measured_scores']) { $ms = $be.measured_scores }
+        }
+        if ($sc -ge 5 -and (-not $blocked) -and $ms) {
+            if ($Role -in @('maestro', 'executor', 'auditor')) {
+                $rKey = "${Role}_score"
+                $rv = if ($ms -is [System.Collections.IDictionary]) {
+                    if ($ms.Contains($rKey)) { $ms[$rKey] } else { $null }
+                } else {
+                    $p = $ms.PSObject.Properties[$rKey]; if ($p) { $p.Value } else { $null }
+                }
+                if ($null -ne $rv) { return [int][Math]::Round([double]$rv) }
+            } else {
+                $vals = @()
+                foreach ($rk in @('maestro_score', 'executor_score', 'auditor_score')) {
+                    $v = if ($ms -is [System.Collections.IDictionary]) {
+                        if ($ms.Contains($rk)) { $ms[$rk] } else { $null }
+                    } else {
+                        $p = $ms.PSObject.Properties[$rk]; if ($p) { $p.Value } else { $null }
+                    }
+                    if ($null -ne $v) { $vals += [double]$v }
+                }
+                if ($vals.Count -gt 0) {
+                    return [int][Math]::Round((($vals | Measure-Object -Average).Average))
+                }
+            }
+        }
+    }
+
     $rs = $null
     if ($ModelMeta -is [System.Collections.IDictionary]) {
         if ($ModelMeta.Contains('role_scores')) { $rs = $ModelMeta['role_scores'] }
@@ -589,6 +635,37 @@ function Get-ModelRoleScore {
     return 70
 }
 
+function Get-ModelLatencyP95 {
+    param([Parameter(Mandatory = $true)]$ModelMeta)
+    $be = $null
+    if ($ModelMeta -is [System.Collections.IDictionary]) {
+        if ($ModelMeta.Contains('benchmark_evidence')) { $be = $ModelMeta['benchmark_evidence'] }
+    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['benchmark_evidence']) {
+        $be = $ModelMeta.benchmark_evidence
+    }
+    if ($be) {
+        $lat = if ($be -is [System.Collections.IDictionary]) {
+            if ($be.Contains('latency_ms')) { $be['latency_ms'] } else { $null }
+        } else {
+            $p = $be.PSObject.Properties['latency_ms']; if ($p) { $p.Value } else { $null }
+        }
+        if ($lat) {
+            $p95 = if ($lat -is [System.Collections.IDictionary]) {
+                if ($lat.Contains('p95')) { $lat['p95'] } else { $null }
+            } else {
+                $p2 = $lat.PSObject.Properties['p95']; if ($p2) { $p2.Value } else { $null }
+            }
+            if ($null -ne $p95) {
+                $n = 0.0
+                if ([double]::TryParse([string]$p95, [ref]$n) -and $n -gt 0) {
+                    return $n
+                }
+            }
+        }
+    }
+    return [double]::PositiveInfinity
+}
+
 function Build-ChainForPool {
     param(
         [Parameter(Mandatory = $true)]$Allowlist,
@@ -603,6 +680,7 @@ function Build-ChainForPool {
     $allowedClasses = @($presetObj.allowed_cost_classes)
     $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
     $scoreByBase = @{}
+    $latByBase = @{}
 
     foreach ($prop in $Allowlist.models.PSObject.Properties) {
         $baseId = $prop.Name
@@ -610,12 +688,13 @@ function Build-ChainForPool {
         if ($baseId -eq $ExcludeBaseId) { continue }
         if ($allowedClasses -notcontains $meta.cost_class) { continue }
         $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role
+        $latByBase[$baseId] = Get-ModelLatencyP95 -ModelMeta $meta
         $t = [int]$meta.tier
         if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
         $byTier[$t] += $baseId
     }
 
-    # Pre-interleave within each tier: strongest benchmark+efficiency score first per provider, then top providers first for this Role
+    # Pre-interleave within each tier: strongest score first, then lowest p95 latency per provider
     foreach ($tierKey in @($byTier.Keys)) {
         $tierList = @($byTier[$tierKey])
         if ($tierList.Count -le 1) { continue }
@@ -630,14 +709,15 @@ function Build-ChainForPool {
         $tProvStats = [System.Collections.Generic.List[object]]::new()
         $tBuckets = @{}
         foreach ($prov in $tBucketsRaw.Keys) {
-            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
             $topScore = [int]$scoreByBase[$sortedProvCands[0]]
-            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+            $topLat = [double]$latByBase[$sortedProvCands[0]]
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore; TopLat = $topLat })
             $q = [System.Collections.Generic.Queue[string]]::new()
             foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
             $tBuckets[$prov] = $q
         }
-        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
         $tierMixed = [System.Collections.Generic.List[string]]::new()
         while ($tierMixed.Count -lt $tierList.Count) {
             foreach ($prov in $tProvOrder) {
@@ -687,14 +767,15 @@ function Build-ChainForPool {
     $provStats = [System.Collections.Generic.List[object]]::new()
     $buckets = @{}
     foreach ($prov in $bucketsRaw.Keys) {
-        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false })
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
         $topScore = [int]$scoreByBase[$sortedItems[0]]
-        $provStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore })
+        $topLat = [double]$latByBase[$sortedItems[0]]
+        $provStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore; TopLat = $topLat })
         $q = [System.Collections.Generic.Queue[string]]::new()
         foreach ($si in $sortedItems) { $q.Enqueue($si) }
         $buckets[$prov] = $q
     }
-    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
 
     $interleaved = [System.Collections.Generic.List[string]]::new()
     while ($interleaved.Count -lt $selected.Count) {
@@ -793,19 +874,32 @@ function New-PresetFallbackConfig {
     $defaultBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
     $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength $globalMaxLen -Role 'global'
 
+    $roleBudgets = @{
+        maestro  = @{ timeout = 90; total = 240 }
+        executor = @{ timeout = 60; total = 180 }
+        auditor  = @{ timeout = 75; total = 210 }
+        build    = @{ timeout = 60; total = 180 }
+        plan     = @{ timeout = 90; total = 240 }
+    }
     $agentsSection = [ordered]@{}
     foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
         $agentsSection[$agentName] = [ordered]@{
-            fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role $agentName)
+            timeout_seconds             = $roleBudgets[$agentName].timeout
+            max_total_fallback_seconds  = $roleBudgets[$agentName].total
+            fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role $agentName)
         }
     }
     $agentsSection['build'] = [ordered]@{
-        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'executor')
+        timeout_seconds             = $roleBudgets['build'].timeout
+        max_total_fallback_seconds  = $roleBudgets['build'].total
+        fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'executor')
     }
     $maestroBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
     $agentsSection['plan'] = [ordered]@{
-        fallback_models = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'maestro')
+        timeout_seconds             = $roleBudgets['plan'].timeout
+        max_total_fallback_seconds  = $roleBudgets['plan'].total
+        fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'maestro')
     }
 
     $maxLen = $globalChain.Count
@@ -816,11 +910,12 @@ function New-PresetFallbackConfig {
     }
 
     $obj = [ordered]@{
-        enabled                = $true
-        active_preset          = $PresetName
-        cooldown_seconds       = 180
-        timeout_seconds        = 90
-        max_fallback_attempts  = [Math]::Max(10, $maxLen)
+        enabled                    = $true
+        active_preset              = $PresetName
+        cooldown_seconds           = 180
+        timeout_seconds            = 90
+        max_total_fallback_seconds = 210
+        max_fallback_attempts      = [Math]::Max(10, $maxLen)
         notify_on_fallback     = $true
         retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)
         retryable_error_patterns = @(
