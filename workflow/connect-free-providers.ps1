@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Interactive batch wizard to connect all 17 recommended zero-card free OpenCode providers,
+    Interactive batch wizard to connect recommended free and opt-in free-tier OpenCode providers,
     validate and import API keys safely without exposing secrets, probe models, and deploy live.
 #>
 
 param(
     [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
     [string[]]$Providers,
-    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways')]
+    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways', 'GoogleOnly')]
     [string]$Group = 'All',
     [switch]$ReconnectExisting,
     [switch]$StatusOnly,
@@ -129,7 +129,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://cloud.sambanova.ai/apis'
         SampleModel = 'sambanova/GLM-5.3'
-        Hint        = 'Sign in (Free Developer tier, no card) -> APIs -> Create API Key.'
+        Hint        = 'Developer Tier requires a credit card ($5 credit for 3 months, then pay-as-you-go capped; press Enter to skip unless billing cap verified).'
     },
     [pscustomobject]@{
         Order       = 10
@@ -198,9 +198,9 @@ $providerCatalog = @(
         Tag         = 'ExtraGateway'
         EnvName     = 'AMD_TOKENLAB_API_KEY'
         PrefixHint  = 'tl-'
-        KeyUrl      = 'https://developer.amd.com/'
+        KeyUrl      = 'https://notebooks.amd.com/tokenlab'
         SampleModel = 'amd-tokenlab/DeepSeek-V4.1-Flash'
-        Hint        = 'Join free AMD AI Developer Program (no card) -> Token Lab -> create API key (MI300X: DeepSeek-V4.1-Flash, Qwen3.8-27B, 20-30 RPM, ~1000 RPD).'
+        Hint        = 'Join AMD AI Developer Program (no card, 30-day points budget, 20 RPM) -> Token Lab -> create API key (tl-...).'
     },
     [pscustomobject]@{
         Order       = 16
@@ -211,8 +211,8 @@ $providerCatalog = @(
         EnvName     = 'INFERALL_API_KEY'
         PrefixHint  = ''
         KeyUrl      = 'https://inferall.ai/'
-        SampleModel = 'inferall/z-ai/glm-5.3-flash'
-        Hint        = 'Sign up (no card) -> API Keys (free GLM-5.3-Flash 1M, Nemotron-3-Ultra 550B).'
+        SampleModel = 'inferall/nvidia/nemotron-3.5-super-vl-120b-a12b'
+        Hint        = 'Sign up (no card: 25 free trial calls, then 25-50 open-NIM req/day; returns HTTP 402 if trial/billing state blocks) -> API Keys.'
     },
     [pscustomobject]@{
         Order       = 17
@@ -224,7 +224,19 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://pendra.ai/'
         SampleModel = 'pendra/deepseek-v4-flash'
-        Hint        = 'Sign up (no card) -> API Keys (free DeepSeek-V4-Flash 1M, Qwen3-Coder 30B, GPT-OSS-120B).'
+        Hint        = 'Personal-use restricted; worker models vary by account (press Enter to skip unless personal-use eligibility and working models are verified).'
+    },
+    [pscustomobject]@{
+        Order       = 18
+        Id          = 'google'
+        Label       = 'Google AI Studio'
+        CostClass   = 'google_free_tier_only'
+        Tag         = 'GoogleFreeTier'
+        EnvName     = 'GEMINI_API_KEY'
+        PrefixHint  = 'AIza'
+        KeyUrl      = 'https://aistudio.google.com/apikey'
+        SampleModel = 'google/gemini-3.5-flash-lite'
+        Hint        = 'Create GEMINI_API_KEY in Google AI Studio on a project with GCP Billing DISABLED (free-tier RPM/TPM/RPD quotas; prompts may be used by Google to improve products).'
     }
 )
 
@@ -477,16 +489,25 @@ if ($AuditSkills -and -not $StatusOnly) {
 
 $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
 
+$totalProviders = $providerCatalog.Count
+
 if ($StatusOnly) {
+    $googleGateConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -eq 'true')
     Write-Host '=== OPENCODE FREE PROVIDERS CONNECTION STATUS ===' -ForegroundColor Cyan
-    Write-Host ("  00. {0,-12} | {1,-16} | {2,-18} | Built-in 56 `$0/0 models (no key required)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
+    Write-Host ("  00. {0,-12} | {1,-16} | {2,-21} | Built-in free models (no key required; resetting 00:00 UTC)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
     foreach ($p in $providerCatalog) {
         $isConn = $credsByProvider.ContainsKey($p.Id)
         $statusText = if ($isConn) { 'CONNECTED' } else { 'NOT CONNECTED' }
         $color = if ($isConn) { 'Green' } else { 'Yellow' }
-        Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-18} | {4}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl) -ForegroundColor $color
+        $extraNote = ''
+        if ($p.Id -eq 'google') {
+            $gateStr = if ($googleGateConfirmed) { 'OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true' } else { 'gate=LOCKED (strict-free-no-copilot default)' }
+            $extraNote = " [$gateStr]"
+        }
+        Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-21} | {4}{5}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl, $extraNote) -ForegroundColor $color
     }
     Write-Host ''
+    Write-Host '  Note: Google Free Tier requires Billing DISABLED on the GCP project and explicit OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true opt-in.' -ForegroundColor Gray
     Write-Host '  Note: foxswat/opencode-qwen-auth v0.3.4 targets OpenCode v1 SDK (@opencode-ai/plugin ^1.0.150); not compatible with v2.4.5 plugins[].' -ForegroundColor Gray
     if ($AuditSkills) {
         Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
@@ -498,6 +519,7 @@ $selected = @($providerCatalog | Where-Object {
     if ($Group -eq 'StrictZeroOnly' -and $_.CostClass -ne 'zero_billing') { return $false }
     if ($Group -eq 'DevTiersOnly' -and $_.CostClass -ne 'dev_free_tier_only') { return $false }
     if ($Group -eq 'ExtraGateways' -and $_.Tag -ne 'ExtraGateway') { return $false }
+    if ($Group -eq 'GoogleOnly' -and $_.Id -ne 'google') { return $false }
     if ($Providers -and $Providers.Count -gt 0) { return ($Providers -contains $_.Id) }
     return $true
 })
@@ -508,7 +530,7 @@ if ($selected.Count -eq 0) {
 }
 
 Write-Host '======================================================================' -ForegroundColor Cyan
-Write-Host '   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD (17 FREE PROVIDERS)     ' -ForegroundColor Cyan
+Write-Host ("   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD ({0} PROVIDERS)          " -f $totalProviders) -ForegroundColor Cyan
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
@@ -526,7 +548,7 @@ foreach ($prov in $selected) {
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $ReconnectExisting) {
-        Write-Host ("[SKIP] {0}/17 {1,-12} already connected in OpenCode." -f $prov.Order, $prov.Id) -ForegroundColor Green
+        Write-Host ("[SKIP] {0}/{1} {2,-12} already connected in OpenCode." -f $prov.Order, $totalProviders, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -563,11 +585,16 @@ foreach ($prov in $selected) {
     }
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
-    Write-Host ("[{0}/17] Provider: {1} ({2}) | Policy: {3}" -f $prov.Order, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host ("[{0}/{1}] Provider: {2} ({3}) | Policy: {4}" -f $prov.Order, $totalProviders, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
     Write-Host "  Key URL : $($prov.KeyUrl)"
     Write-Host "  Steps   : $($prov.Hint)"
     if ($prov.CostClass -eq 'dev_free_tier_only') {
         Write-Host '  Notice  : Ensure you use a zero-card Free Developer account (no paid overage enabled).' -ForegroundColor Yellow
+    } elseif ($prov.CostClass -eq 'google_free_tier_only') {
+        Write-Host '  BILLING SAFETY DISCLOSURE (Google AI Studio Free Tier):' -ForegroundColor Yellow
+        Write-Host '    1. The GCP project backing this key MUST have Billing DISABLED (scripts cannot query GCP billing status via API).' -ForegroundColor Yellow
+        Write-Host '    2. Strict per-project RPM/TPM/RPD free-tier quota limits apply (resets Pacific midnight).' -ForegroundColor Yellow
+        Write-Host '    3. On Google AI Studio Free Tier, prompts & responses may be used by Google to improve its products.' -ForegroundColor Yellow
     }
 
     if ($WhatIf) {
@@ -644,12 +671,7 @@ foreach ($prov in $selected) {
         }
 
         $storedNow.Add($prov.Id)
-        if ($AuditSkills -and -not $StatusOnly) {
-    Invoke-SkillsAndPluginsAudit -RootDir $ConfigRoot
-    exit 0
-}
-
-$credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
+        $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
         break
     }
 }
@@ -683,6 +705,26 @@ if (-not $NoSync) {
             Write-Host '[PASS] Saved OPENCODE_DEV_FREE_TIERS_CONFIRMED=true in User environment.' -ForegroundColor Green
         } else {
             Write-Host '[INFO] Keeping dev-tier providers disabled (strict $0/0 routes only).' -ForegroundColor Gray
+        }
+    }
+
+    $googleConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -eq 'true')
+    if ($credsByProvider.ContainsKey('google') -and -not $googleConfirmed -and -not $NonInteractiveKeys) {
+        Write-Host ''
+        Write-Host '=== GOOGLE AI STUDIO FREE-TIER BILLING SAFETY OPT-IN ===' -ForegroundColor Yellow
+        Write-Host '  - Confirm GCP Billing is DISABLED on your AI Studio project (no script can verify this automatically).'
+        Write-Host '  - Confirm you accept free-tier RPM/TPM/RPD limits and Google free-tier product-improvement data terms.'
+        Write-Host '  - Default preset strict-free-no-copilot will NOT be changed automatically.'
+        $gAns = Read-Host -Prompt 'Confirm Google AI Studio Billing is DISABLED and save OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true? [y/N]'
+        if ($gAns -match '^(?i)y') {
+            $env:OPENCODE_GOOGLE_FREE_TIER_CONFIRMED = 'true'
+            [Environment]::SetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED', 'true', 'User')
+            $googleConfirmed = $true
+            Write-Host '[PASS] Saved OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true in User environment.' -ForegroundColor Green
+            Write-Host '  To enable free-plus-google on your live OpenCode profile (never repo default), run:' -ForegroundColor Cyan
+            Write-Host '    .\workflow\switch-models.ps1 -ConfigRoot "$env:USERPROFILE\.config\opencode" -Preset free-plus-google' -ForegroundColor Cyan
+        } else {
+            Write-Host '[INFO] Google key remains safely gated behind strict-free-no-copilot (not enabled in routing).' -ForegroundColor Gray
         }
     }
 
