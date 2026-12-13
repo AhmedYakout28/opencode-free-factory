@@ -24,7 +24,7 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
    - Running `.\workflow\sync-providers.ps1` **without** `-ProbeLive` validates full `models.json` cost metadata via `Test-ZeroCostMetadata` (rejecting any non-zero `input`, `output`, `cache_read`, `cache_write`, `reasoning`, `context_over_200k`, or `tiers` price component) and places candidates ONLY in `allowlist.pending_unverified_candidates` (never active in fallback chains).
    - Running `.\workflow\sync-providers.ps1 -ProbeLive` executes an isolated live `PONG` + `$0` cost check before promoting a model into `allowlist.models`, recording `live_verified_at_utc`, updating `score_provenance.live_probe`, and rebuilding `opencode-fallback.jsonc` atomically.
 4. **Stealth / OpenCode-Exclusive Models**:
-   - `opencode/flint-40b-free`, `opencode/iceman-free`, `opencode/hy4-flash-free`, `opencode/mimo-v2.6-flash-free`, `inferx/Agents-A1`, and `kilo/kilo-auto/free` have **no official published SWE-bench Verified rows** (`none (stealth/unpublished)`). Their routing weights carry provenance `live_probe_plus_heuristic` based on direct host probes plus `models.json` specs (`200K–1M` context, `tool_call: true`, `reasoning`).
+   - `opencode/flint-v1.1-free`, `opencode/iceman-free`, `opencode/hy4-flash-free`, `opencode/mimo-v2.6-flash-free`, `inferx/Agents-A1`, and `kilo/kilo-auto/free` have **no official published SWE-bench Verified rows** (`none (stealth/unpublished)`). Their routing weights carry provenance `live_probe_plus_heuristic` based on direct host probes plus `models.json` specs (`200K–1M` context, `tool_call: true`, `reasoning`).
 
 ---
 
@@ -75,7 +75,7 @@ Every model entry in [`allowlist.json`](./allowlist.json) includes a `score_prov
 
 | Rank | Model ID | Provider | Provenance Class | Role Weight *(Heuristic)* | Notes |
 |---:|---|---|---|---:|---|
-| **Primary** | `opencode/flint-40b-free#medium` *(adaptive `#high` on fix/security/complex)* | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
+| **Primary** | `opencode/flint-v1.1-free` *(adaptive `#medium`/`#high` on variant-capable fallbacks)* | `opencode` | `Live Probe + Heuristic` | **94** | Fast, cross-family from `maestro` & `auditor`, built-in `$0/0` |
 | 2 | `nvidia/minimaxai/minimax-m3.1-flash` | `nvidia` | `Published + Heuristic` | **94** | MiniMax M3 ~76.1-80.2% SWE-bench class; live `1899ms` (`$0.00`) on `40 RPM` NIM tier (zero TokenHarbor quota contention) |
 | 3 | `tokenharbor/deepseek-v4.1-flash:free` | `tokenharbor` | `Published + Heuristic` | **93** | Strong coding + tool execution; **9.7s** avg / **0** errors across 100 Stress Test #3 turns (`$0.00`) |
 | 4 | `nvidia/moonshotai/kimi-k3.1-pro` | `nvidia` | `Published + Heuristic` | **92** | Kimi-K3 ~76.8-80.2% SWE-bench Verified class; live `21495ms` (`$0.00`, `1M` ctx) |

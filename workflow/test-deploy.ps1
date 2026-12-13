@@ -170,7 +170,7 @@ try {
     $badFbObj.fallback_models = @(
         'opencode/nemotron-3.5-super-vl-free',
         'openrouter/nvidia/nemotron-3.5-super-vl:free',
-        'opencode/flint-40b-free',
+        'opencode/flint-v1.1-free',
         'opencode/iceman-free',
         'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'
     )
@@ -450,7 +450,7 @@ allowlist.pending_unverified_candidates = {
 
 const avail = new Map([
   ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high", "max"])],
-  ["opencode/flint-40b-free", new Set(["low", "medium", "high", "xhigh", "max"])],
+  ["opencode/flint-v1.1-free", new Set(["low", "medium", "high", "xhigh", "max"])],
   ["opencode/iceman-free", new Set([])],
   ["kilo/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["none", "medium", "high"])],
   ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
@@ -530,9 +530,9 @@ const rBlockedGoogle = selectOptimalRoute({
   allowlist,
   activePreset: "free-plus-google",
   env: {},
-  availableModels: new Map([["google/gemini-3.5-flash-lite", new Set(["low"])], ["opencode/flint-40b-free", new Set(["medium"])]]),
+  availableModels: new Map([["google/gemini-3.5-flash-lite", new Set(["low"])], ["opencode/flint-v1.1-free", new Set(["medium"])]]),
 });
-assert.equal(rBlockedGoogle.baseId, "opencode/flint-40b-free");
+assert.equal(rBlockedGoogle.baseId, "opencode/flint-v1.1-free");
 console.log("AUTO_ROUTER_UNIT_TESTS_OK");
 "@
     Write-Utf8NoBom -Path $testMjs -Content $mjsBody
@@ -608,8 +608,8 @@ const loaded = loadCooldownState("$cdStatePath", now);
 assert.equal(loaded.has("provider:opencode"), true);
 assert.equal(loaded.has("expired/model"), false);
 
-assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", loaded, now), true);
-assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", loaded, now + 40000000), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", loaded, now), true);
+assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", loaded, now + 40000000), false);
 
 assert.equal(isProjectFallbackDisabled("$disabledProjEsc"), true);
 assert.equal(isProjectFallbackDisabled("$enabledProjEsc"), false);
@@ -640,7 +640,7 @@ assert.notEqual(compactionPreempt.providerID, "opencode");
 
 // Scenario A: One healthy provider among cooled providers
 const threeProviderAvail = new Map([
-  ["opencode/flint-40b-free", new Set(["medium", "high"])],
+  ["opencode/flint-v1.1-free", new Set(["medium", "high"])],
   ["kilo/recursive/flint-v1.1:free", new Set(["medium", "high"])],
   ["tokenharbor/deepseek-v4.1-flash:free", new Set(["medium", "high"])],
 ]);
@@ -708,10 +708,10 @@ assert.throws(
 
 // Scenario C: Model-level cooldown vs provider-wide cooldown
 const sameProviderAvail = new Map([
-  ["opencode/flint-40b-free", new Set(["low", "medium", "high"])],
+  ["opencode/flint-v1.1-free", new Set(["low", "medium", "high"])],
   ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high"])],
 ]);
-const modelOnlyCool = new Map([["opencode/flint-40b-free", now + 60000]]);
+const modelOnlyCool = new Map([["opencode/flint-v1.1-free", now + 60000]]);
 const siblingRoute = selectOptimalRoute({
   agent: "executor",
   promptText: "Implement multi-file helper",
@@ -745,7 +745,7 @@ assert.throws(
 // Scenario D: Expired cooldown entries become eligible again (boundary & past expiry)
 const mixedExpiryCool = new Map([
   ["provider:opencode", now + 120000],
-  ["opencode/flint-40b-free", now + 60000],
+  ["opencode/flint-v1.1-free", now + 60000],
 ]);
 const atBoundaryRoute = selectOptimalRoute({
   agent: "executor",
@@ -758,7 +758,7 @@ const atBoundaryRoute = selectOptimalRoute({
   cooldownMap: mixedExpiryCool,
   nowMs: now + 120000,
 });
-assert.equal(atBoundaryRoute.baseId, "opencode/flint-40b-free");
+assert.equal(atBoundaryRoute.baseId, "opencode/flint-v1.1-free");
 const afterExpiryRoute = selectOptimalRoute({
   agent: "executor",
   promptText: "Implement multi-file helper",
@@ -770,7 +770,7 @@ const afterExpiryRoute = selectOptimalRoute({
   cooldownMap: mixedExpiryCool,
   nowMs: now + 120001,
 });
-assert.equal(afterExpiryRoute.baseId, "opencode/flint-40b-free");
+assert.equal(afterExpiryRoute.baseId, "opencode/flint-v1.1-free");
 
 // Scenario E: Plugin prompt hook fail-closed propagation (rethrows NoHealthyRouteError, 0 switchModel calls, logs event)
 const hookStatePath = path.join("$hookCfgEsc", "factory-auto-cooldown.state.json");
@@ -778,7 +778,7 @@ const liveNow = Date.now();
 saveCooldownState(hookStatePath, new Map([["provider:opencode", liveNow + 120000]]), liveNow);
 const capturedHooks = {};
 let switchCalls = 0;
-const fakeModels = new Map([["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "medium" }, { id: "high" }] }]]);
+const fakeModels = new Map([["flint-v1.1-free", { id: "flint-v1.1-free", cost: [], variants: [{ id: "medium" }, { id: "high" }] }]]);
 const fakeEditor = {
   list: () => [{ provider: { id: "opencode" }, models: fakeModels }],
   get: (pid) => (pid === "opencode" ? { id: "opencode", models: fakeModels } : undefined),
@@ -1055,7 +1055,7 @@ const fbCfg = {
   retryable_error_patterns: ["quota", "free-models-per-day"],
   agents: {
     executor: {
-      model: "opencode/flint-40b-free#high",
+      model: "opencode/flint-v1.1-free#high",
       fallback_models: [
         "kilo/recursive/flint-v1.1:free",
         "openrouter/recursive/flint-v1.1:free",
@@ -1071,11 +1071,11 @@ const statePath = path.join("$p0aCfgEsc", "atomic-cd.json");
 
 // 1. Model-level vs provider-wide cooldown + concurrent atomic save merge + restart reload
 const cdA = new Map();
-recordCooldown({ statePath, cooldownMap: cdA, target: "opencode/flint-40b-free", forceDurationMs: 60000, nowMs: now });
+recordCooldown({ statePath, cooldownMap: cdA, target: "opencode/flint-v1.1-free", forceDurationMs: 60000, nowMs: now });
 const cdB = new Map([["openrouter/recursive/flint-v1.1:free", now + 90000]]);
 saveCooldownState(statePath, cdB, now);
 const reloaded = loadCooldownState(statePath, now);
-assert.equal(reloaded.has("opencode/flint-40b-free"), true);
+assert.equal(reloaded.has("opencode/flint-v1.1-free"), true);
 assert.equal(reloaded.has("openrouter/recursive/flint-v1.1:free"), true);
 
 const pModelOnly = planUnifiedFallback({
@@ -1088,13 +1088,13 @@ const pModelOnly = planUnifiedFallback({
 assert.equal(pModelOnly.success, true);
 assert.equal(pModelOnly.baseId, "opencode/deepseek-v4.1-flash-free");
 
-// 2. Full 10.2h Seera Coffee replay: 0 ping-pong bounces to cooled opencode/flint-40b-free#high across 180s, 2h, 8h
+// 2. Full 10.2h Seera Coffee replay: 0 ping-pong bounces to cooled opencode/flint-v1.1-free#high across 180s, 2h, 8h
 const tenTwoHoursMs = 36875000;
 const cdSeera = new Map();
 recordCooldown({
   statePath,
   cooldownMap: cdSeera,
-  target: "opencode/flint-40b-free",
+  target: "opencode/flint-v1.1-free",
   errorObj: { type: "provider.free-limit", message: "FreeUsageLimitError", retryAfterMs: tenTwoHoursMs },
   defaultCooldownMs: 180000,
   nowMs: now,
@@ -1111,7 +1111,7 @@ assert.equal(cdSeera.get("provider:opencode"), now + tenTwoHoursMs);
 assert.equal(cdSeera.get("provider:openrouter"), now + tenTwoHoursMs);
 
 for (const offsetMs of [1000, 180000, 181000, 2 * 3600 * 1000, 8 * 3600 * 1000, tenTwoHoursMs - 1]) {
-  assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + offsetMs), true);
+  assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", cdSeera, now + offsetMs), true);
   assert.equal(isModelInActiveCooldown("opencode/deepseek-v4.1-flash-free", cdSeera, now + offsetMs), true);
   const hop = planUnifiedFallback({
     currentModel: "kilo/recursive/flint-v1.1:free",
@@ -1127,9 +1127,9 @@ for (const offsetMs of [1000, 180000, 181000, 2 * 3600 * 1000, 8 * 3600 * 1000, 
 
 // Expiry recovery boundary check
 const recoveredMap = loadCooldownState(statePath, now + tenTwoHoursMs);
-assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", recoveredMap, now + tenTwoHoursMs), false);
-assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + tenTwoHoursMs), false);
-assert.equal(isModelInActiveCooldown("opencode/flint-40b-free", cdSeera, now + tenTwoHoursMs + 1), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", recoveredMap, now + tenTwoHoursMs), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", cdSeera, now + tenTwoHoursMs), false);
+assert.equal(isModelInActiveCooldown("opencode/flint-v1.1-free", cdSeera, now + tenTwoHoursMs + 1), false);
 
 // 3. All candidates cooled -> deterministic earliest retry metadata
 const allCooledMap = new Map([
@@ -1139,7 +1139,7 @@ const allCooledMap = new Map([
   ["tokenharbor/deepseek-v4.1-flash:free", now + 450000],
 ]);
 const allCooledPlan = planUnifiedFallback({
-  currentModel: "opencode/flint-40b-free",
+  currentModel: "opencode/flint-v1.1-free",
   agent: "executor",
   fallbackConfig: fbCfg,
   cooldownMap: allCooledMap,
@@ -1232,7 +1232,7 @@ assert.throws(
   (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
 );
 const badSchemaPath = path.join("$p0aCfgEsc", "bad-schema.json");
-fs.writeFileSync(badSchemaPath, JSON.stringify({ "opencode/flint-40b-free": "not-a-number" }), "utf8");
+fs.writeFileSync(badSchemaPath, JSON.stringify({ "opencode/flint-v1.1-free": "not-a-number" }), "utf8");
 assert.throws(
   () => loadCooldownState(badSchemaPath, now),
   (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_STATE_CORRUPT"
@@ -1347,7 +1347,7 @@ try {
   const corruptRetryEvt = {
     sessionID: "ses-corrupt-r",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   };
   corruptHooks.retry(corruptRetryEvt);
@@ -1377,7 +1377,7 @@ const disposeNc = await factoryRouterPlugin.setup({
       ncHooks[n] = fn;
       return { dispose: async () => {} };
     },
-    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "executor" }),
     switchModel: async () => {
       ncSwitchCount++;
     },
@@ -1387,7 +1387,7 @@ try {
   const ncRetry = {
     sessionID: "ses-nc",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   };
   ncHooks.retry(ncRetry);
@@ -1426,7 +1426,7 @@ for (const failMode of ["prompt_fail", "switch_fail"]) {
         fHooks[n] = fn;
         return { dispose: async () => {} };
       },
-      get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+      get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "executor" }),
       wait: async () => {},
       switchModel: async () => {
         switchCalls++;
@@ -1454,11 +1454,11 @@ for (const failMode of ["prompt_fail", "switch_fail"]) {
   });
   try {
     const sid = "ses-" + failMode;
-    await fHooks.context({ sessionID: sid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+    await fHooks.context({ sessionID: sid, agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
     const r1 = {
       sessionID: sid,
       agent: "executor",
-      model: { providerID: "opencode", id: "flint-40b-free" },
+      model: { providerID: "opencode", id: "flint-v1.1-free" },
       error: { statusCode: 429, message: "rate limit" },
     };
     fHooks.retry(r1);
@@ -1512,7 +1512,7 @@ const disposeAc = await factoryRouterPlugin.setup({
       acHooks[n] = fn;
       return { dispose: async () => {} };
     },
-    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "executor" }),
     switchModel: async () => {
       acSwitchCount++;
     },
@@ -1522,7 +1522,7 @@ try {
   const acRetry = {
     sessionID: "ses-all-cooled",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   };
   acHooks.retry(acRetry);
@@ -1667,7 +1667,7 @@ const invSwitches = [];
 let invListener = null;
 const invQueue = [];
 let listMode = "prune";
-const invFakeModels = new Map([["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "high" }] }]]);
+const invFakeModels = new Map([["flint-v1.1-free", { id: "flint-v1.1-free", cost: [], variants: [{ id: "high" }] }]]);
 const invKiloModels = new Map([["recursive/flint-v1.1:free", { id: "recursive/flint-v1.1:free", cost: [], variants: [] }]]);
 const invOrModels = new Map([["recursive/flint-v1.1:free", { id: "recursive/flint-v1.1:free", cost: [], variants: [] }]]);
 const invThModels = new Map([["deepseek-v4.1-flash:free", { id: "deepseek-v4.1-flash:free", cost: [], variants: [] }]]);
@@ -1689,7 +1689,7 @@ const disposeInv = await factoryRouterPlugin.setup({
       if (listMode === "throw") throw new Error("transient inventory fetch error");
       return {
         data: [
-          { providerID: "opencode", modelID: "flint-40b-free", enabled: true, variants: [{ id: "high" }] },
+          { providerID: "opencode", modelID: "flint-v1.1-free", enabled: true, variants: [{ id: "high" }] },
           // kilo/recursive/flint-v1.1:free intentionally omitted (removed)
           { providerID: "openrouter", modelID: "recursive/flint-v1.1:free", enabled: false, variants: [] },
           { providerID: "tokenharbor", modelID: "deepseek-v4.1-flash:free", enabled: true, variants: [] },
@@ -1699,7 +1699,7 @@ const disposeInv = await factoryRouterPlugin.setup({
   },
   session: {
     hook: async (n, fn) => { invHooks[n] = fn; return { dispose: async () => {} }; },
-    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "executor" }),
     switchModel: async (arg) => { invSwitches.push(arg); },
     prompt: async () => {},
   },
@@ -1735,7 +1735,7 @@ try {
   const rInv1 = {
     sessionID: "ses-inv-1",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   };
   invHooks.retry(rInv1);
@@ -1752,7 +1752,7 @@ try {
   const rInv2 = {
     sessionID: "ses-inv-2",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   };
   invHooks.retry(rInv2);
@@ -1881,7 +1881,7 @@ const disposePlugin = await factoryRouterPlugin.setup({
   tool: { transform: async (fn) => { fn(editor); return { dispose: async () => {} }; } },
   session: {
     hook: async (n, fn) => { hooks[n] = fn; return { dispose: async () => {} }; },
-    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "executor" }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "executor" }),
     switchModel: async () => {},
   },
 });
@@ -2599,7 +2599,7 @@ const disposePlugin = await factoryRouterPlugin.setup({
   tool: { transform: async (fn) => { fn(editor); return { dispose: async () => {} }; } },
   session: {
     hook: async () => ({ dispose: async () => {} }),
-    get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free" }, agent: "maestro" }),
+    get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free" }, agent: "maestro" }),
     switchModel: async () => {},
   },
   event: {
@@ -2809,7 +2809,7 @@ console.log("P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK");
     $executorPrimary = $executorModelMatch.Groups[1].Value.Trim()
     $auditorPrimary = $auditorModelMatch.Groups[1].Value.Trim()
 
-    Assert-True ($executorPrimary -eq 'opencode/flint-40b-free#medium') "agents/executor.md pins opencode/flint-40b-free#medium (got: $executorPrimary)"
+    Assert-True ($executorPrimary -eq 'opencode/flint-v1.1-free') "agents/executor.md pins opencode/flint-v1.1-free (got: $executorPrimary)"
     Assert-True (($maestroPrimary -match 'deepseek') -and ($executorPrimary -match 'flint') -and ($auditorPrimary -match 'iceman') -and ($maestroPrimary -ne $executorPrimary) -and ($executorPrimary -ne $auditorPrimary) -and ($maestroPrimary -ne $auditorPrimary)) "Cross-family primary models remain distinct (maestro=$maestroPrimary, executor=$executorPrimary, auditor=$auditorPrimary)"
 
     Assert-True (($maestroP1Raw -match 'Acceptance Checks') -and ($maestroP1Raw -match 'browser-qa\.mjs')) 'agents/maestro.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
@@ -2843,8 +2843,8 @@ import path from "node:path";
 import factoryRouterPlugin, { resolveAdaptiveExecutorEffort } from "$p1PluginUri";
 
 const supported = new Set(["low", "medium", "high"]);
-const pinnedMedium = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
-const pinnedHigh = { providerID: "opencode", id: "flint-40b-free", variant: "high" };
+const pinnedMedium = { providerID: "opencode", id: "flint-v1.1-free", variant: "medium" };
+const pinnedHigh = { providerID: "opencode", id: "flint-v1.1-free", variant: "high" };
 
 // 1. Standard UI/feature prompt -> #medium (default_medium)
 const stdFromHigh = resolveAdaptiveExecutorEffort({
@@ -3028,9 +3028,9 @@ assert.equal(unsup.reason, "unsupported_variant");
 const hooks = {};
 const switchCalls = [];
 let activeAgent = "executor";
-let activeModel = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
+let activeModel = { providerID: "opencode", id: "flint-v1.1-free", variant: "medium" };
 const fakeModels = new Map([
-  ["flint-40b-free", { id: "flint-40b-free", cost: [], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+  ["flint-v1.1-free", { id: "flint-v1.1-free", cost: [], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
   ["deepseek-v4.1-flash-free", { id: "deepseek-v4.1-flash-free", cost: [], variants: [{ id: "low" }, { id: "high" }] }],
   ["iceman-free", { id: "iceman-free", cost: [], variants: [] }],
 ]);
@@ -3077,11 +3077,11 @@ try {
 
   // Fix prompt on statically pinned executor switches #medium -> #high and logs adaptive_effort
   activeAgent = "executor";
-  activeModel = { providerID: "opencode", id: "flint-40b-free", variant: "medium" };
+  activeModel = { providerID: "opencode", id: "flint-v1.1-free", variant: "medium" };
   await hooks.prompt({ sessionID: "p1-fix-sess", prompt: { text: "Fix failed unit test and exit code 1 error" } });
   assert.equal(switchCalls.length, 1);
   assert.equal(switchCalls[0].sessionID, "p1-fix-sess");
-  assert.deepEqual(switchCalls[0].model, { providerID: "opencode", id: "flint-40b-free", variant: "high" });
+  assert.deepEqual(switchCalls[0].model, { providerID: "opencode", id: "flint-v1.1-free", variant: "high" });
 
   const logPath = path.join("$p1CfgEsc", "factory-auto-router.log");
   const logLines = fs
@@ -3094,8 +3094,8 @@ try {
       e.event === "adaptive_effort" &&
       e.sessionID === "p1-fix-sess" &&
       e.agent === "executor" &&
-      e.from === "opencode/flint-40b-free#medium" &&
-      e.target === "opencode/flint-40b-free#high" &&
+      e.from === "opencode/flint-v1.1-free#medium" &&
+      e.target === "opencode/flint-v1.1-free#high" &&
       e.reason === "fix_escalation"
   );
   assert.ok(adaptEntry, "Expected adaptive_effort log entry for statically pinned executor switch");
@@ -3541,7 +3541,7 @@ function makeRuntime({ toolsMap = new Map(), onPrompt = null, onSwitch = null, c
         hooks[n] = fn;
         return { dispose: async () => {} };
       },
-      get: async () => ({ model: { providerID: "opencode", id: "flint-40b-free", variant: "medium" }, agent: "executor" }),
+      get: async () => ({ model: { providerID: "opencode", id: "flint-v1.1-free", variant: "medium" }, agent: "executor" }),
       wait: async () => {},
       switchModel: async (arg) => {
         if (onSwitch) onSwitch(arg);
@@ -3614,7 +3614,7 @@ const rt2 = makeRuntime({
       type: "session.execution.failed",
       data: {
         sessionID: "ses-dedupe-1",
-        model: { providerID: "opencode", id: "flint-40b-free" },
+        model: { providerID: "opencode", id: "flint-v1.1-free" },
         error: { message: "Free usage limit reached", retryAfterMs: 3600000 },
       },
     });
@@ -3622,13 +3622,13 @@ const rt2 = makeRuntime({
 });
 const disposeRt2 = await factoryRouterPlugin.setup(rt2.ctx);
 try {
-  await rt2.hooks.context({ sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  await rt2.hooks.context({ sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
   const quotaErr = { type: "provider.free-limit", message: "Free usage limit reached", retryAfterMs: 3600000 };
-  const retryEvt = { sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: quotaErr };
+  const retryEvt = { sessionID: "ses-dedupe-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: quotaErr };
   // Fire old rt1 + active rt2 hooks; only rt2 must emit logs/switches!
   rt1.hooks.retry(retryEvt);
   rt2.hooks.retry(retryEvt);
-  rt2.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-dedupe-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: quotaErr } });
+  rt2.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-dedupe-1", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: quotaErr } });
   await new Promise((r) => setTimeout(r, 120));
 
   const logs3 = readNewLogs(0);
@@ -3664,14 +3664,14 @@ const syncTools = new Map([
         const cid = input.sessionID || "child-sync-" + seqChild;
         if (ctxArg && ctxArg.progress) await ctxArg.progress({ sessionID: cid });
         if (subMode === "bg_start") {
-          await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+          await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
           return { output: { sessionID: cid, status: "running" }, metadata: { sessionID: cid, status: "running" } };
         }
-        await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+        await syncHooks.context({ sessionID: cid, agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
         setTimeout(() => {
           syncPush({
             type: "session.execution.failed",
-            data: { sessionID: cid, model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached", retryAfterMs: 3600000 } },
+            data: { sessionID: cid, model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { message: "Free usage limit reached", retryAfterMs: 3600000 } },
           });
         }, 35);
         if (subMode === "non_throwing_fail") {
@@ -3742,7 +3742,7 @@ try {
   setTimeout(() => {
     syncPush({
       type: "session.execution.failed",
-      data: { sessionID: bgCid, model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached" } },
+      data: { sessionID: bgCid, model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { message: "Free usage limit reached" } },
     });
   }, 40);
   const bgNoticePrompt = {
@@ -3765,7 +3765,7 @@ try {
     JSON.stringify({ enabled: true, retry_on_errors: [429], retryable_error_patterns: ["free usage limit"], fallback_models: [] }),
     "utf8"
   );
-  syncHooks.retry({ sessionID: exhCid, agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: { message: "Free usage limit reached" } });
+  syncHooks.retry({ sessionID: exhCid, agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { message: "Free usage limit reached" } });
   const unmaskedPrompt = {
     sessionID: "parent-maestro",
     metadata: { source: "subagent", childID: exhCid, agent: "executor", state: "error" },
@@ -4027,12 +4027,12 @@ sucPush = rtSuc.pushEvent;
 const disposeSuc = await factoryRouterPlugin.setup(rtSuc.ctx);
 try {
   await sucTools.get("subagent").execute({ agent: "executor", background: true, description: "suc unlock test" }, { sessionID: "parent-suc" });
-  await sucHooks.context({ sessionID: "child-suc-v233", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  await sucHooks.context({ sessionID: "child-suc-v233", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
   // Trigger failover dispatch on child-suc-v233 (sets awaitingExecution=true)
   sucHooks.retry({
     sessionID: "child-suc-v233",
     agent: "executor",
-    model: { providerID: "opencode", id: "flint-40b-free" },
+    model: { providerID: "opencode", id: "flint-v1.1-free" },
     error: { statusCode: 429, message: "rate limit" },
   });
   sucPush({ type: "session.execution.failed", data: { sessionID: "child-suc-v233", error: { statusCode: 429, message: "rate limit" } } });
@@ -4088,13 +4088,13 @@ const cwB = makeRuntime({
 const disposeCwA = await factoryRouterPlugin.setup(cwA.ctx);
 const disposeCwB = await factoryRouterPlugin.setup(cwB.ctx);
 try {
-  await cwA.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
-  await cwB.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" } });
+  await cwA.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
+  await cwB.hooks.context({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
   const cwErr = { statusCode: 429, message: "rate limit" };
-  cwA.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr });
-  cwB.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr });
-  cwA.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr } });
-  cwB.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-40b-free" }, error: cwErr } });
+  cwA.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: cwErr });
+  cwB.hooks.retry({ sessionID: "ses-cw-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: cwErr });
+  cwA.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: cwErr } });
+  cwB.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses-cw-1", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: cwErr } });
   await new Promise((r) => setTimeout(r, 140));
 
   const cwLogs = readNewLogs(0);

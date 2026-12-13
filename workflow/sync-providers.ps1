@@ -132,7 +132,7 @@ function Get-HeuristicRoleScores {
         published_benchmark = $pubBench
         has_published       = $hasPublished
         is_auto_router      = $isAutoRouter
-        role_scores         = [ordered]@{
+        role_scores         = [pscustomobject][ordered]@{
             maestro  = $m
             executor = $e
             auditor  = $a
