@@ -1,7 +1,7 @@
 ---
 description: Implements exactly one approved phase. Full file and shell access. Reports facts only.
 mode: subagent
-model: opencode/flint-40b-free#medium
+model: opencode/flint-v1.1-free
 permissions:
   - action: subagent
     resource: "*"

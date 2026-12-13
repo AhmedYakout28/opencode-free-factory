@@ -6,7 +6,7 @@ Verified multi-agent OpenCode workflow combining **3 lean roles** (`maestro`, `e
 
 - **Lean 3-Role Crew (`agents/*.md`, 3 distinct live-verified families at `$0.00` cost)**:
   - `maestro` -> `opencode/deepseek-v4.1-flash-free#high` (Orch = Orchestrator + Planner combined; `edit: deny` outside `.opencode/work/**`, `shell: deny`).
-  - `executor` -> `opencode/flint-40b-free#medium` (Coder; defaults to `#medium` for fast throughput while `factory-auto-router` adaptively escalates to `#high` on fix/security/complex prompts via `OPENCODE_EXECUTOR_EFFORT=medium|high|auto`; runs every phase's Contract-First `Acceptance Checks` before reporting).
+  - `executor` -> `opencode/flint-v1.1-free` (Coder; adaptive `#medium`/`#high` effort applies automatically via `factory-auto-router` on variant-capable fallback models via `OPENCODE_EXECUTOR_EFFORT=medium|high|auto`; runs every phase's Contract-First `Acceptance Checks` before reporting).
   - `auditor` -> `opencode/iceman-free` (Independent cross-family Critic + Verifier combined; `edit: deny` outside `.opencode/work/**`; audits plans once, independently re-executes every phase's `Acceptance Checks` including `workflow/browser-qa.mjs` for web UIs, inspects `git diff`, and rejects fake/literal-only assertions).
 - **The 3 Quota-Saving Rules**:
   1. **Adaptive Triage (Step 0)**: Small 1-2 file fixes use `FAST-TRACK` (`plan -> execute -> audit`, skipping plan critique); larger features use `FULL-2-GATE` (1 plan audit, max 1 fix round per phase before escalating).

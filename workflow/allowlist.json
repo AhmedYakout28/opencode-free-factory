@@ -2,9 +2,9 @@
     "schema_version":  1,
     "catalog_snapshot":  {
                              "cli_version":  "2.4.5",
-                             "captured_at_utc":  "2026-12-06T09:16:27Z",
-                             "model_count":  1322,
-                             "sha256":  "c9dc3c6664b722f046eb55a8b91711801efde54664a8d55142186539b4593f00"
+                             "captured_at_utc":  "2026-12-13T19:31:15Z",
+                             "model_count":  1347,
+                             "sha256":  "fe638246e2f59ce64a63beb1c870f16167fef1764165ad98ea0d264f5ccf4198"
                          },
     "allowed_variants":  [
                              "low",
@@ -78,7 +78,16 @@
                                    "inferx/Ornith-1.0-35B-FP8":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "inferx/Qwen3.6-27B-FP8":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
                                    "inferx/Qwen3-Coder-Next-FP8-no-thinking":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
-                                   "inferx/Qwen3.6-35B-A3B-fp8-no-thinking":  "Failed live probe during sync-providers (exit=1, timedOut=False)"
+                                   "inferx/Qwen3.6-35B-A3B-fp8-no-thinking":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/zai-glm-5-3":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/zai-glm-5-3-flash":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "mistral/zai-glm-5-4":  "Failed live probe during sync-providers (exit=1, timedOut=False)",
+                                   "pendra/deepseek-v4-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "pendra/glm-4.7-flash":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "pendra/qwen3.6:27b":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "pendra/qwen3-coder:30b":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "pendra/gpt-oss:120b":  "Failed live probe during sync-providers (exit=124, timedOut=True)",
+                                   "sambanova/gemma-4-31B-it":  "Failed live probe during sync-providers (exit=1, timedOut=False)"
                                },
     "presets":  {
                     "strict-free-no-copilot":  {
@@ -173,24 +182,24 @@
                                                                                     },
                                                                "notes":  "Live-verified free completion (cost=0); tier 1 fallback"
                                                            },
-                   "opencode/flint-40b-free":  {
-                                                   "cost_class":  "zero_billing",
-                                                   "tier":  1,
-                                                   "family":  "flint",
-                                                   "efficiency":  "high",
-                                                   "role_scores":  {
-                                                                       "maestro":  82,
-                                                                       "executor":  94,
-                                                                       "auditor":  80
-                                                                   },
-                                                   "score_provenance":  {
-                                                                            "type":  "live_probe_plus_heuristic",
-                                                                            "published_benchmark":  "none (stealth/unpublished)",
-                                                                            "live_probe":  "PONG+read verified (2026-12-05, cost=0)",
-                                                                            "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                        },
-                                                   "notes":  "Live-verified completion \u0026 read tool-call (cost=0); executor default"
-                                               },
+                   "opencode/flint-v1.1-free":  {
+                                                    "cost_class":  "zero_billing",
+                                                    "tier":  1,
+                                                    "family":  "flint",
+                                                    "efficiency":  "high",
+                                                    "role_scores":  {
+                                                                        "maestro":  82,
+                                                                        "executor":  94,
+                                                                        "auditor":  80
+                                                                    },
+                                                    "score_provenance":  {
+                                                                             "type":  "live_probe_plus_heuristic",
+                                                                             "published_benchmark":  "none (stealth/unpublished)",
+                                                                             "live_probe":  "PONG verified (2026-12-13, 6129ms, cost=0); upstream replacement for opencode/flint-40b-free",
+                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                         },
+                                                    "notes":  "Live-verified completion (cost=0); executor default (upstream replacement for opencode/flint-40b-free)"
+                                                },
                    "opencode/iceman-free":  {
                                                 "cost_class":  "zero_billing",
                                                 "tier":  1,
@@ -1182,6 +1191,158 @@
                                                                                                         "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                                                     },
                                                                                "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (7783ms)"
-                                                                           }
+                                                                           },
+                   "amd-tokenlab/DeepSeek-V4.1-Flash":  {
+                                                            "cost_class":  "zero_billing",
+                                                            "tier":  2,
+                                                            "family":  "deepseek",
+                                                            "efficiency":  "high",
+                                                            "role_scores":  {
+                                                                                "maestro":  96,
+                                                                                "executor":  93,
+                                                                                "auditor":  93
+                                                                            },
+                                                            "score_provenance":  {
+                                                                                     "type":  "published_benchmark_plus_heuristic",
+                                                                                     "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
+                                                                                     "live_probe":  "PONG verified (8264ms, cost=0)",
+                                                                                     "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                 },
+                                                            "live_verified_at_utc":  "2026-12-08T01:53:36Z",
+                                                            "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (8264ms)"
+                                                        },
+                   "amd-tokenlab/DeepSeek-V4-Flash":  {
+                                                          "cost_class":  "zero_billing",
+                                                          "tier":  2,
+                                                          "family":  "deepseek",
+                                                          "efficiency":  "high",
+                                                          "role_scores":  {
+                                                                              "maestro":  94,
+                                                                              "executor":  91,
+                                                                              "auditor":  91
+                                                                          },
+                                                          "score_provenance":  {
+                                                                                   "type":  "published_benchmark_plus_heuristic",
+                                                                                   "published_benchmark":  "DeepSeek-V4 series ~80.6% SWE-bench Verified class (published card/leaderboard range)",
+                                                                                   "live_probe":  "PONG verified (2205ms, cost=0)",
+                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                               },
+                                                          "live_verified_at_utc":  "2026-12-08T01:53:38Z",
+                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2205ms)"
+                                                      },
+                   "amd-tokenlab/Qwen3.8-27B":  {
+                                                    "cost_class":  "zero_billing",
+                                                    "tier":  2,
+                                                    "family":  "qwen",
+                                                    "efficiency":  "high",
+                                                    "role_scores":  {
+                                                                        "maestro":  86,
+                                                                        "executor":  89,
+                                                                        "auditor":  86
+                                                                    },
+                                                    "score_provenance":  {
+                                                                             "type":  "published_benchmark_plus_heuristic",
+                                                                             "published_benchmark":  "Qwen3.8 Flash/27B card prior",
+                                                                             "live_probe":  "PONG verified (5006ms, cost=0)",
+                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                         },
+                                                    "live_verified_at_utc":  "2026-12-08T01:53:43Z",
+                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (5006ms)"
+                                                },
+                   "amd-tokenlab/Gemma-4-31B-IT":  {
+                                                       "cost_class":  "zero_billing",
+                                                       "tier":  2,
+                                                       "family":  "gemma",
+                                                       "efficiency":  "medium",
+                                                       "role_scores":  {
+                                                                           "maestro":  81,
+                                                                           "executor":  82,
+                                                                           "auditor":  83
+                                                                       },
+                                                       "score_provenance":  {
+                                                                                "type":  "published_benchmark_plus_heuristic",
+                                                                                "published_benchmark":  "Gemma-4 open-weight card baseline",
+                                                                                "live_probe":  "PONG verified (6570ms, cost=0)",
+                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                            },
+                                                       "live_verified_at_utc":  "2026-12-08T01:53:50Z",
+                                                       "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (6570ms)"
+                                                   },
+                   "amd-tokenlab/MiniCPM-V-4.7-35B-A3B":  {
+                                                              "cost_class":  "zero_billing",
+                                                              "tier":  2,
+                                                              "family":  "other",
+                                                              "efficiency":  "high",
+                                                              "role_scores":  {
+                                                                                  "maestro":  82,
+                                                                                  "executor":  78,
+                                                                                  "auditor":  79
+                                                                              },
+                                                              "score_provenance":  {
+                                                                                       "type":  "live_probe_plus_heuristic",
+                                                                                       "published_benchmark":  "none (stealth/unpublished)",
+                                                                                       "live_probe":  "PONG verified (3093ms, cost=0)",
+                                                                                       "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                   },
+                                                              "live_verified_at_utc":  "2026-12-08T01:53:53Z",
+                                                              "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (3093ms)"
+                                                          },
+                   "inferall/nvidia/nemotron-3-ultra-550b-a55b":  {
+                                                                      "cost_class":  "zero_billing",
+                                                                      "tier":  2,
+                                                                      "family":  "nemotron",
+                                                                      "efficiency":  "medium",
+                                                                      "role_scores":  {
+                                                                                          "maestro":  93,
+                                                                                          "executor":  88,
+                                                                                          "auditor":  94
+                                                                                      },
+                                                                      "score_provenance":  {
+                                                                                               "type":  "published_benchmark_plus_heuristic",
+                                                                                               "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                               "live_probe":  "PONG verified (4224ms, cost=0)",
+                                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                           },
+                                                                      "live_verified_at_utc":  "2026-12-08T01:53:57Z",
+                                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (4224ms)"
+                                                                  },
+                   "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
+                                                                           "cost_class":  "zero_billing",
+                                                                           "tier":  2,
+                                                                           "family":  "nemotron",
+                                                                           "efficiency":  "high",
+                                                                           "role_scores":  {
+                                                                                               "maestro":  89,
+                                                                                               "executor":  90,
+                                                                                               "auditor":  88
+                                                                                           },
+                                                                           "score_provenance":  {
+                                                                                                    "type":  "published_benchmark_plus_heuristic",
+                                                                                                    "published_benchmark":  "Nemotron-3.5 Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
+                                                                                                    "live_probe":  "PONG verified (2984ms, cost=0)",
+                                                                                                    "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                                },
+                                                                           "live_verified_at_utc":  "2026-12-08T01:54:00Z",
+                                                                           "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (2984ms)"
+                                                                       },
+                   "inferall/nvidia/nemotron-3.5-lightning-30b-a3b":  {
+                                                                          "cost_class":  "zero_billing",
+                                                                          "tier":  2,
+                                                                          "family":  "nemotron",
+                                                                          "efficiency":  "high",
+                                                                          "role_scores":  {
+                                                                                              "maestro":  76,
+                                                                                              "executor":  83,
+                                                                                              "auditor":  75
+                                                                                          },
+                                                                          "score_provenance":  {
+                                                                                                   "type":  "published_benchmark_plus_heuristic",
+                                                                                                   "published_benchmark":  "Nemotron-3.5 Lightning ~51.5% SWE-bench class (published NVIDIA card)",
+                                                                                                   "live_probe":  "PONG verified (1754ms, cost=0)",
+                                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
+                                                                                               },
+                                                                          "live_verified_at_utc":  "2026-12-08T01:54:02Z",
+                                                                          "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1754ms)"
+                                                                      }
                }
 }

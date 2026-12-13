@@ -726,7 +726,7 @@ async function killProcessTree(child) {
 
 async function removeDirWithRetry(dirPath) {
   if (!dirPath) return;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 15; attempt++) {
     try {
       fs.rmSync(dirPath, { recursive: true, force: true });
       return;

@@ -554,18 +554,36 @@ function Get-ModelRoleScore {
         [Parameter(Mandatory = $true)]$ModelMeta,
         [string]$Role = 'global'
     )
-    if ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores'] -and $ModelMeta.role_scores) {
+    $rs = $null
+    if ($ModelMeta -is [System.Collections.IDictionary]) {
+        if ($ModelMeta.Contains('role_scores')) { $rs = $ModelMeta['role_scores'] }
+    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores']) {
         $rs = $ModelMeta.role_scores
-        if ($Role -in @('maestro', 'executor', 'auditor')) {
-            $rp = $rs.PSObject.Properties[$Role]
-            if ($rp -and $null -ne $rp.Value) {
-                return [int]$rp.Value
+    }
+    if ($rs) {
+        if ($rs -is [System.Collections.IDictionary]) {
+            if ($Role -in @('maestro', 'executor', 'auditor')) {
+                if ($rs.Contains($Role) -and $null -ne $rs[$Role]) {
+                    return [int]$rs[$Role]
+                }
+            } else {
+                $mVal = if ($rs.Contains('maestro') -and $null -ne $rs['maestro']) { [double]$rs['maestro'] } else { 70.0 }
+                $eVal = if ($rs.Contains('executor') -and $null -ne $rs['executor']) { [double]$rs['executor'] } else { 70.0 }
+                $aVal = if ($rs.Contains('auditor') -and $null -ne $rs['auditor']) { [double]$rs['auditor'] } else { 70.0 }
+                return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
             }
         } else {
-            $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
-            $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
-            $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
-            return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
+            if ($Role -in @('maestro', 'executor', 'auditor')) {
+                $rp = $rs.PSObject.Properties[$Role]
+                if ($rp -and $null -ne $rp.Value) {
+                    return [int]$rp.Value
+                }
+            } else {
+                $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
+                $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
+                $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
+                return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
+            }
         }
     }
     return 70
