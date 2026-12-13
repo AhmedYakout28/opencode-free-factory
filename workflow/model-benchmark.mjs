@@ -862,7 +862,7 @@ export function renderBenchmarkMarkdown(report) {
   return lines.join("\n");
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     stage: "all",
     models: DEFAULT_BENCHMARK_CANDIDATES,
@@ -873,6 +873,7 @@ function parseArgs(argv) {
     maxFinalists: 10,
     repeatScreen: 1,
     repeatStage2: 1,
+    providerDelayMs: 1500,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -885,11 +886,12 @@ function parseArgs(argv) {
     else if (a === "--max-finalists") opts.maxFinalists = Number(argv[++i]) || 10;
     else if (a === "--repeat-screen") opts.repeatScreen = Math.max(1, Number(argv[++i]) || 1);
     else if (a === "--repeat-stage2") opts.repeatStage2 = Math.max(1, Number(argv[++i]) || 1);
+    else if (a === "--provider-delay-ms") opts.providerDelayMs = Math.max(0, Number(argv[++i]) || 0);
   }
   return opts;
 }
 
-async function runProviderSerialized(items, concurrency, fn) {
+async function runProviderSerialized(items, concurrency, fn, delayMs = 0) {
   // Never run two concurrent requests against the same provider!
   const queues = new Map();
   for (const item of items) {
@@ -903,8 +905,11 @@ async function runProviderSerialized(items, concurrency, fn) {
   async function worker() {
     while (idx < providerList.length) {
       const q = providerList[idx++];
-      for (const item of q) {
-        results.push(await fn(item));
+      for (let i = 0; i < q.length; i++) {
+        results.push(await fn(q[i]));
+        if (delayMs > 0 && i < q.length - 1) {
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
       }
     }
   }
@@ -947,7 +952,7 @@ async function main() {
         const r = await runSingleBenchmarkTask(cliPath, opts.tasksDir, item.modelRef, 1, item.task);
         console.log(`[S1] ${r.model_id} | ${r.task_id} -> ${r.status} (${r.latency_ms}ms)`);
         return r;
-      });
+      }, opts.providerDelayMs);
       runs.push(...newRuns);
     }
   }
@@ -985,7 +990,7 @@ async function main() {
         const r = await runSingleBenchmarkTask(cliPath, opts.tasksDir, item.modelRef, 2, item.task);
         console.log(`[S2] ${r.model_id} | ${r.task_id} -> ${r.status} (${r.latency_ms}ms)`);
         return r;
-      });
+      }, opts.providerDelayMs);
       runs.push(...newRuns2);
     }
   }

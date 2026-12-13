@@ -4235,6 +4235,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  parseArgs,
   percentile,
   parseOpenCodeJsonl,
   scoreMaestroPlan,
@@ -4252,6 +4253,8 @@ import factoryRouterPlugin, {
 } from "__PLUGIN_URI__";
 
 // 1. model-benchmark.mjs unit tests
+assert.equal(parseArgs([]).providerDelayMs, 1500);
+assert.equal(parseArgs(["--provider-delay-ms", "2500"]).providerDelayMs, 2500);
 assert.equal(percentile([], 95), null);
 assert.equal(percentile([100, 200, 300, 400, 500], 50), 300);
 assert.equal(percentile([100, 200, 300, 400, 500], 95), 500);
@@ -4307,6 +4310,18 @@ assert.equal(cd402.durationMs, 240000);
 
 const cd401 = parseCooldownFromError({ statusCode: 401, message: "Unauthorized" }, 180000);
 assert.equal(cd401.providerWide, true);
+assert.equal(cd401.durationMs, 3600000);
+
+const cdInferAllDaily = parseCooldownFromError(
+  {
+    statusCode: 402,
+    message: "25/25 free calls used today. Cap is per account, not per model. 25 more at 00:00 UTC.",
+  },
+  180000,
+  Date.UTC(2026, 11, 13, 22, 0, 0)
+);
+assert.equal(cdInferAllDaily.providerWide, true);
+assert.equal(cdInferAllDaily.durationMs, 7200000);
 
 const budgetPlan = planUnifiedFallback({
   currentModel: "opencode/flint-v1.1-free",

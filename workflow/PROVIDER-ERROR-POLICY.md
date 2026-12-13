@@ -43,5 +43,5 @@ Not all `429` or limit errors have the same blast radius:
 When providers return reset hints, `lib/cooldown-fallback.js` checks in order:
 1. Numeric `retryAfterMs` / `retry_after_ms` fields on structured OpenCode error payloads.
 2. Standard HTTP `Retry-After` seconds (`headers["retry-after"]`, `retryAfterSeconds`, or `Retry-After: <seconds>`) — converted to milliseconds (`seconds * 1000`).
-3. Provider default floor (`cooldown_seconds = 180` -> `180,000ms`), clamped to `MAX_COOLDOWN_MS` (`12h`).
+3. Daily UTC-reset lockouts (`00:00 UTC`, `free-models-per-day`, `free calls used today`) compute remaining time until the next UTC midnight, and HTTP `401`/`402` failures without a `Retry-After` header enforce a `60m` (`3,600,000ms`) provider-wide lockout floor; all other errors use the default floor (`cooldown_seconds = 180` -> `180,000ms`), clamped to `MAX_COOLDOWN_MS` (`12h`).
 4. Bounded per-role total fallback budget (`max_total_fallback_seconds`: `executor = 180s`, `auditor = 210s`, `maestro = 240s`) prevents sequential timeouts across 19 backups from hanging a turn for 20+ minutes.
