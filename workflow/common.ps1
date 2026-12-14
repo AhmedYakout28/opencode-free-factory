@@ -681,6 +681,7 @@ function Build-ChainForPool {
     $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
     $scoreByBase = @{}
     $latByBase = @{}
+    $fastByBase = @{}
 
     foreach ($prop in $Allowlist.models.PSObject.Properties) {
         $baseId = $prop.Name
@@ -689,6 +690,7 @@ function Build-ChainForPool {
         if ($allowedClasses -notcontains $meta.cost_class) { continue }
         $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role
         $latByBase[$baseId] = Get-ModelLatencyP95 -ModelMeta $meta
+        $fastByBase[$baseId] = if ($Role -eq 'executor' -and (-not [double]::IsPositiveInfinity($latByBase[$baseId])) -and $latByBase[$baseId] -le 45000 -and $scoreByBase[$baseId] -ge 70) { 1 } else { 0 }
         $t = [int]$meta.tier
         if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
         $byTier[$t] += $baseId
@@ -709,15 +711,16 @@ function Build-ChainForPool {
         $tProvStats = [System.Collections.Generic.List[object]]::new()
         $tBuckets = @{}
         foreach ($prov in $tBucketsRaw.Keys) {
-            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+            $topFast = [int]$fastByBase[$sortedProvCands[0]]
             $topScore = [int]$scoreByBase[$sortedProvCands[0]]
             $topLat = [double]$latByBase[$sortedProvCands[0]]
-            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore; TopLat = $topLat })
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
             $q = [System.Collections.Generic.Queue[string]]::new()
             foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
             $tBuckets[$prov] = $q
         }
-        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
         $tierMixed = [System.Collections.Generic.List[string]]::new()
         while ($tierMixed.Count -lt $tierList.Count) {
             foreach ($prov in $tProvOrder) {
@@ -767,15 +770,16 @@ function Build-ChainForPool {
     $provStats = [System.Collections.Generic.List[object]]::new()
     $buckets = @{}
     foreach ($prov in $bucketsRaw.Keys) {
-        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+        $topFast = [int]$fastByBase[$sortedItems[0]]
         $topScore = [int]$scoreByBase[$sortedItems[0]]
         $topLat = [double]$latByBase[$sortedItems[0]]
-        $provStats.Add([pscustomobject]@{ Prov = $prov; TopScore = $topScore; TopLat = $topLat })
+        $provStats.Add([pscustomobject]@{ Prov = $prov; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
         $q = [System.Collections.Generic.Queue[string]]::new()
         foreach ($si in $sortedItems) { $q.Enqueue($si) }
         $buckets[$prov] = $q
     }
-    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
 
     $interleaved = [System.Collections.Generic.List[string]]::new()
     while ($interleaved.Count -lt $selected.Count) {

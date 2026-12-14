@@ -910,6 +910,8 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
     networkFailures: [],
     httpErrors: [],
     brokenImages: [],
+    unappliedUtilityClasses: [],
+    mojibakeHits: [],
     interactionErrors: [],
     assertionErrors: [],
     errors: [],
@@ -1194,6 +1196,64 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
           }
         }
 
+        const unappliedUtilityClasses = [];
+        const twUtilityRe = /^(?:items-|justify-|gap-|grid-cols-|space-[xy]-|p-\d|px-\d|py-\d|mt-\d|mb-\d|mx-|rounded-(?:sm|md|lg|xl|2xl|3xl|full)$|bg-|text-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|center|left|right)|(?:sm|md|lg|xl):)/;
+        const classedEls = Array.from(document.querySelectorAll('body [class]')).slice(0, 300);
+        for (const el of classedEls) {
+          if (unappliedUtilityClasses.length >= 15) break;
+          const clsList = Array.from(el.classList || []);
+          if (clsList.includes('hidden')) continue;
+          const hasTw = clsList.some((c) => twUtilityRe.test(c));
+          if (!hasTw) continue;
+          const cs = getComputedStyle(el);
+          const disp = (cs.display || '').toLowerCase();
+          if (disp === 'none') continue;
+          const hasOverride = (re) => clsList.some((c) => re.test(c));
+          let miss = null;
+          if (clsList.includes('flex') && !disp.includes('flex')) {
+            miss = { expected: 'display:flex', actual: disp };
+          } else if (clsList.includes('grid') && !disp.includes('grid')) {
+            miss = { expected: 'display:grid', actual: disp };
+          } else if (clsList.some((c) => /^grid-cols-[2-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)grid-cols-1$/)) {
+            const tracks = String(cs.gridTemplateColumns || '').trim().split(/\s+/).filter(Boolean);
+            if (!cs.gridTemplateColumns || cs.gridTemplateColumns === 'none' || tracks.length < 2) {
+              miss = { expected: 'grid-cols>=2', actual: cs.gridTemplateColumns || 'none' };
+            }
+          } else if ((disp.includes('flex') || disp.includes('grid')) && clsList.some((c) => /^gap-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)gap-0$/)) {
+            const cg = cs.columnGap || 'normal';
+            const rg = cs.rowGap || 'normal';
+            if ((cg === 'normal' || parseFloat(cg) === 0) && (rg === 'normal' || parseFloat(rg) === 0)) {
+              miss = { expected: 'gap>0', actual: rg + '/' + cg };
+            }
+          } else if (clsList.some((c) => /^p-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)p-0$/)) {
+            if (parseFloat(cs.paddingTop) === 0 && parseFloat(cs.paddingLeft) === 0) {
+              miss = { expected: 'padding>0', actual: '0px' };
+            }
+          } else if (clsList.some((c) => /^px-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)px-0$/)) {
+            if (parseFloat(cs.paddingLeft) === 0 && parseFloat(cs.paddingRight) === 0) {
+              miss = { expected: 'padding-x>0', actual: '0px' };
+            }
+          } else if (clsList.some((c) => /^py-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)py-0$/)) {
+            if (parseFloat(cs.paddingTop) === 0 && parseFloat(cs.paddingBottom) === 0) {
+              miss = { expected: 'padding-y>0', actual: '0px' };
+            }
+          } else if (clsList.some((c) => /^rounded-(?:sm|md|lg|xl|2xl|3xl|full)$/.test(c)) && !hasOverride(/(?:^|:)rounded-none$/)) {
+            if (parseFloat(cs.borderTopLeftRadius) === 0) {
+              miss = { expected: 'border-radius>0', actual: '0px' };
+            }
+          }
+          if (miss) {
+            unappliedUtilityClasses.push({ tag: el.tagName.toLowerCase(), ...miss, sample: clsList.slice(0, 5).join(' ') });
+          }
+        }
+
+        const mojibakeRe = /(?:\u00f0\u0178|\u00ef\u00bf\u00bd|(?:\u00d8[\u0080-\u00bf]|\u00d9[\u0080-\u00bf]){2,})/g;
+        const mojibakeSet = new Set();
+        for (const mm of bodyText.matchAll(mojibakeRe)) {
+          if (mm[0]) mojibakeSet.add(mm[0].slice(0, 24));
+          if (mojibakeSet.size >= 5) break;
+        }
+
         return {
           brokenImages,
           overflow: { overflow, scrollWidth, innerWidth },
@@ -1202,7 +1262,9 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
           computedDir,
           missingSelectors,
           invalidSelectors,
-          missingTexts
+          missingTexts,
+          unappliedUtilityClasses,
+          mojibakeHits: Array.from(mojibakeSet)
         };
       })()`,
     });
@@ -1221,6 +1283,8 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
     check.brokenImages = Array.isArray(dom.brokenImages) ? dom.brokenImages : [];
     check.overflow = dom.overflow && typeof dom.overflow === 'object' ? dom.overflow : check.overflow;
     check.rtlOk = dom.rtlOk ?? check.rtlOk;
+    check.unappliedUtilityClasses = Array.isArray(dom.unappliedUtilityClasses) ? dom.unappliedUtilityClasses : [];
+    check.mojibakeHits = Array.isArray(dom.mojibakeHits) ? dom.mojibakeHits : [];
 
     for (const inv of Array.isArray(dom.invalidSelectors) ? dom.invalidSelectors : []) {
       check.assertionErrors.push(`Invalid selector (${inv.selector}): ${inv.error || 'SyntaxError'}`);
@@ -1251,6 +1315,12 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
   for (const nf of check.networkFailures) check.errors.push(`Network failure (${nf.errorText}): ${nf.url || nf.type}`);
   for (const he of check.httpErrors) check.errors.push(`HTTP ${he.status}: ${he.url}`);
   for (const bi of check.brokenImages) check.errors.push(`Broken image: ${bi.src || bi.resolvedSrc || '<missing src>'}`);
+  if (check.unappliedUtilityClasses.length >= 3) {
+    check.errors.push(`Unapplied CSS utility classes detected (${check.unappliedUtilityClasses.length} elements have Tailwind-style utility classes with unstyled computed layout/spacing/radius — install/import Tailwind CSS or replace with defined CSS classes)`);
+  }
+  if (check.mojibakeHits.length > 0) {
+    check.errors.push(`Encoding corruption (mojibake) detected in rendered text (${check.mojibakeHits.slice(0, 3).join(', ')})`);
+  }
   for (const ie of check.interactionErrors) check.errors.push(ie);
   for (const ae of check.assertionErrors) check.errors.push(ae);
 

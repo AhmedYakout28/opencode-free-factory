@@ -679,7 +679,7 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  78,
-                                                                          "executor":  89,
+                                                                          "executor":  78,
                                                                           "auditor":  81
                                                                       },
                                                       "score_provenance":  {
@@ -695,7 +695,7 @@
                                                                                  "stage2_quota_blocked":  false,
                                                                                  "measured_scores":  {
                                                                                                          "maestro_score":  91,
-                                                                                                         "executor_score":  89,
+                                                                                                         "executor_score":  78,
                                                                                                          "auditor_score":  81,
                                                                                                          "writing_score":  100,
                                                                                                          "sample_count":  8,
@@ -711,7 +711,9 @@
                                                                                  "tool_call_success_rate":  1,
                                                                                  "reliability_rate":  1,
                                                                                  "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
-                                                                                 "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
+                                                                                 "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING",
+                                                                                 "multi_turn_burst_limited":  true,
+                                                                                 "notes":  "Stress Test #4 observed 7/7 multi-turn Executor burst failures within 23-90s on Cohere Trial key; capped executor_score to 78 as fast backup behind sustained zero-error routes."
                                                                              }
                                                   },
                    "cohere/north-mini-code-1-0":  {

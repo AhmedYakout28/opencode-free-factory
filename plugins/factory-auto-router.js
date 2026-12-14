@@ -605,6 +605,7 @@ export default {
     }
     const autoSessions = new Map();
     const inheritedAutoChildren = new Map();
+    const childToParentSession = new Map();
     const sessionLastExecutorFamily = new Map();
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
@@ -1100,8 +1101,26 @@ export default {
 
           st.lastDispatchKey = dispatchKey;
           st.attemptCount++;
-          st.triedBaseIds.add(parseModelRef(chosen.failedModel || st.currentModel).baseId);
+          const failedRef = chosen.failedModel || st.currentModel;
+          if (failedRef) {
+            try {
+              st.triedBaseIds.add(parseModelRef(failedRef).baseId);
+            } catch {}
+          }
           st.currentModel = effectiveModel;
+          if (mapAgentToRole(st.agent) === "executor") {
+            try {
+              const fbAllow = readFactoryState(configRoot, projectDir).allowlist;
+              const fbMeta = fbAllow && fbAllow.models && fbAllow.models[chosen.baseId];
+              if (fbMeta && fbMeta.family) {
+                sessionLastExecutorFamily.set(sessionID, fbMeta.family);
+                const parentSess = childToParentSession.get(sessionID);
+                if (parentSess) {
+                  sessionLastExecutorFamily.set(parentSess, fbMeta.family);
+                }
+              }
+            } catch {}
+          }
           st.pending = null;
           st.active = false;
           st.awaitingExecution = true;
@@ -1786,6 +1805,11 @@ export default {
                 event.type === "session.step.ended"
               ) {
                 clearSessionTimer(st);
+                if (event.type === "session.step.ended") {
+                  st.fallbackStartedAtMs = 0;
+                  st.attemptCount = 0;
+                  st.triedBaseIds.clear();
+                }
               } else if (event.type === "session.execution.failed") {
                 if ((st.dispatch || st.awaitingExecution) && event.data && event.data.model) {
                   let evtBase = "";
@@ -1891,6 +1915,7 @@ export default {
                   fallbackSessions.delete(sessionID);
                   autoSessions.delete(sessionID);
                   inheritedAutoChildren.delete(sessionID);
+                  childToParentSession.delete(sessionID);
                   sessionLastExecutorFamily.delete(sessionID);
                   sessionBindings.delete(sessionID);
                 }
@@ -2096,6 +2121,9 @@ export default {
                   const bindChildIfKnown = (cid) => {
                     if (!cid) return;
                     childSessionID = cid;
+                    if (sessId) {
+                      childToParentSession.set(childSessionID, sessId);
+                    }
                     const parentIsAuto = Boolean(
                       (sessId && (autoSessions.has(sessId) || inheritedAutoChildren.has(sessId))) ||
                         (input && typeof input.model === "string" && input.model === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`)
