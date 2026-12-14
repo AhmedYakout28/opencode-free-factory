@@ -328,6 +328,46 @@ export function getModelLatencyP95(meta) {
   return Number.isFinite(n) && n > 0 ? n : Infinity;
 }
 
+export function resolveAllowlistModelMeta(allowlist, baseId) {
+  if (!allowlist || !allowlist.models || !baseId) return null;
+  if (allowlist.models[baseId]) return allowlist.models[baseId];
+  const slashIdx = String(baseId).indexOf("/");
+  if (slashIdx < 1) return null;
+  const prov = baseId.slice(0, slashIdx);
+  const id = baseId.slice(slashIdx + 1);
+  const dotVariant = `${prov}/${id.replace(/(\d+)-(\d+)(?!\d)/g, "$1.$2")}`;
+  if (dotVariant !== baseId && allowlist.models[dotVariant]) return allowlist.models[dotVariant];
+  const dashVariant = `${prov}/${id.replace(/(\d+)\.(\d+)(?!\d)/g, "$1-$2")}`;
+  if (dashVariant !== baseId && allowlist.models[dashVariant]) return allowlist.models[dashVariant];
+  return null;
+}
+
+function resolveMaxSessionRecoveries(fallbackConfig) {
+  const maxAttempts =
+    fallbackConfig && Number.isFinite(Number(fallbackConfig.max_fallback_attempts))
+      ? Math.max(1, Number(fallbackConfig.max_fallback_attempts))
+      : 10;
+  return Math.max(maxAttempts * 3, 15);
+}
+
+function isSessionRecoveryCapExceeded(st, fallbackConfig, sessionID, configRoot) {
+  const cap = resolveMaxSessionRecoveries(fallbackConfig);
+  if ((Number(st.totalRecoveryDispatches) || 0) < cap) return false;
+  st.pending = null;
+  st.awaitingExecution = false;
+  st.awaitingExecutionUntilMs = 0;
+  st.recoveryFailed = true;
+  appendAutoLog(configRoot, {
+    event: "fallback_recovery_cap_exceeded",
+    sessionID,
+    agent: st.agent,
+    from: st.currentModel,
+    totalRecoveryDispatches: st.totalRecoveryDispatches,
+    cap,
+  });
+  return true;
+}
+
 function isCostClassConfirmed(costClass, env) {
   const e = env || {};
   if (costClass === "copilot_entitlement") {
@@ -713,6 +753,7 @@ export default {
           agent,
           currentModel: modelRef,
           attemptCount: 0,
+          totalRecoveryDispatches: 0,
           triedBaseIds: new Set(),
           pending: null,
           dispatch: null,
@@ -1018,6 +1059,9 @@ export default {
           }
           if (isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs)) {
             const { fallbackConfig } = readFactoryState(configRoot, projectDir);
+            if (isSessionRecoveryCapExceeded(st, fallbackConfig, sessionID, configRoot)) {
+              return;
+            }
             if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
             const replan = planUnifiedFallback({
               currentModel: st.currentModel || planned.failedModel,
@@ -1101,6 +1145,7 @@ export default {
 
           st.lastDispatchKey = dispatchKey;
           st.attemptCount++;
+          st.totalRecoveryDispatches++;
           const failedRef = chosen.failedModel || st.currentModel;
           if (failedRef) {
             try {
@@ -1111,7 +1156,7 @@ export default {
           if (mapAgentToRole(st.agent) === "executor") {
             try {
               const fbAllow = readFactoryState(configRoot, projectDir).allowlist;
-              const fbMeta = fbAllow && fbAllow.models && fbAllow.models[chosen.baseId];
+              const fbMeta = resolveAllowlistModelMeta(fbAllow, chosen.baseId);
               if (fbMeta && fbMeta.family) {
                 sessionLastExecutorFamily.set(sessionID, fbMeta.family);
                 const parentSess = childToParentSession.get(sessionID);
@@ -1210,6 +1255,9 @@ export default {
           return;
         }
         if (stateCfg.fallbackConfig.enabled === false) return;
+        if (isSessionRecoveryCapExceeded(st, stateCfg.fallbackConfig, sessionID, configRoot)) {
+          return;
+        }
 
         if (st.currentModel) {
           try {
@@ -1469,6 +1517,7 @@ export default {
             st.cancelled = false;
             st.pending = null;
             st.attemptCount = 0;
+            st.totalRecoveryDispatches = 0;
             st.triedBaseIds.clear();
             st.recoveryFailed = false;
             st.lastDispatchKey = "";
@@ -1805,7 +1854,12 @@ export default {
                 event.type === "session.step.ended"
               ) {
                 clearSessionTimer(st);
-                if (event.type === "session.step.ended") {
+                if (
+                  event.type === "session.step.ended" &&
+                  !st.pending &&
+                  !st.dispatch &&
+                  !st.awaitingExecution
+                ) {
                   st.fallbackStartedAtMs = 0;
                   st.attemptCount = 0;
                   st.triedBaseIds.clear();
@@ -1862,6 +1916,7 @@ export default {
                   if (
                     !isProjectFallbackDisabled(projectDir) &&
                     stateCfg.fallbackConfig.enabled !== false &&
+                    !isSessionRecoveryCapExceeded(st, stateCfg.fallbackConfig, sessionID, configRoot) &&
                     isRetryableFallbackError(
                       event.data.error,
                       stateCfg.fallbackConfig.retry_on_errors,
@@ -2181,7 +2236,7 @@ export default {
                   const awaitSubagentFallbackRecovery = async (cid, errPayload) => {
                     if (!cid || disposed) return null;
                     let st = fallbackSessions.get(cid);
-                    const baselineAttempts = st ? Number(st.attemptCount) || 0 : 0;
+                    const baselineRecoveries = st ? Number(st.totalRecoveryDispatches) || 0 : 0;
 
                     if (!(st && (st.pending || st.dispatch || st.awaitingExecution))) {
                       let retryableErr = false;
@@ -2207,7 +2262,7 @@ export default {
                               st.pending ||
                               st.dispatch ||
                               st.awaitingExecution ||
-                              st.attemptCount > baselineAttempts)
+                              st.totalRecoveryDispatches > baselineRecoveries)
                           ) {
                             break;
                           }
@@ -2218,7 +2273,7 @@ export default {
 
                     st = fallbackSessions.get(cid);
                     if (!st || st.cancelled || st.recoveryFailed) return null;
-                    if (!(st.pending || st.dispatch || st.awaitingExecution || st.attemptCount > baselineAttempts)) {
+                    if (!(st.pending || st.dispatch || st.awaitingExecution || st.totalRecoveryDispatches > baselineRecoveries)) {
                       return null;
                     }
 
