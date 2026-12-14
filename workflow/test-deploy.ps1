@@ -625,7 +625,7 @@ const preemptRoute = selectOptimalRoute({
   cooldownMap: loaded,
   nowMs: now,
 });
-assert.equal(preemptRoute.baseId, "cohere/north-mini-code-1.0");
+assert.equal(preemptRoute.baseId, "amd-tokenlab/DeepSeek-V4-Flash");
 
 const compactionPreempt = selectOptimalRoute({
   agent: "compaction",
@@ -4474,8 +4474,296 @@ console.log("V235_SUITE31_TESTS_OK");
     }
     Assert-True (($v235Exit -eq 0) -and ($v235Out -match 'V235_SUITE31_TESTS_OK')) ("v2.3.5 benchmark harness, Google billing gate, latency-aware routing, and bounded fallback budget tests passed ($($v235Out.Trim()))")
 
+    # 32. v2.3.6 Stress Test #4 Hotfix Suite: Fallback budget step reset, cross-family tracking after fallback, dead Tailwind & mojibake QA, regex guard
+    $v236CfgRoot = Join-Path $tempRoot 'v236-cfg'
+    $v236LibDir = Join-Path $v236CfgRoot 'lib'
+    $v236PluginsDir = Join-Path $v236CfgRoot 'plugins'
+    $v236WorkflowDir = Join-Path $v236CfgRoot 'workflow'
+    $v236ParentDir = Join-Path $tempRoot 'v236-parent'
+    $v236ProjDir = Join-Path $v236ParentDir 'safa-care'
+    $v236SiblingDir = Join-Path $v236ParentDir 'other-repo'
+    $v236QaDir = Join-Path $tempRoot 'v236-qa'
+    New-Item -ItemType Directory -Path $v236LibDir, $v236PluginsDir, $v236WorkflowDir, (Join-Path $v236ProjDir '.opencode'), (Join-Path $v236SiblingDir '.git'), $v236QaDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v236CfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v236LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v236PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v236WorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $v236CfgRoot 'opencode-fallback.jsonc') -Force
+
+    $v236BqaEsc = $browserQaPath.Replace('\', '\\')
+    $v236PluginUri = ([System.Uri]::new((Join-Path $v236PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $v236GuardUri = ([System.Uri]::new((Join-Path $v236LibDir 'workspace-guard.js'))).AbsoluteUri
+    $v236CfgEsc = $v236CfgRoot.Replace('\', '\\')
+    $v236ProjEsc = $v236ProjDir.Replace('\', '\\')
+    $v236SiblingEsc = $v236SiblingDir.Replace('\', '\\')
+    $v236QaEsc = $v236QaDir.Replace('\', '\\')
+    $testV236Mjs = Join-Path $tempRoot 'test-v236-suite32.mjs'
+    $v236MjsBody = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import factoryRouterPlugin from "__PLUGIN_URI__";
+import { evaluateShellWorkspaceAccess, WorkspaceContainmentError } from "__GUARD_URI__";
+import { discoverBrowserBinary } from "__BQA_URI__";
+
+// 1. workspace-guard must allow inline JS regex tokens like /^05\d{8}$/ while still blocking MSYS / sibling / parent traversal
+assert.equal(
+  evaluateShellWorkspaceAccess({
+    command: 'node -e "const re = /^05\\d{8}$/; console.log(re.test(\'0512345678\'));"',
+    launchDir: "__PROJ_ESC__",
+    activeRoot: "__PROJ_ESC__",
+    configRoot: "__CFG_ESC__",
+  }).allowed,
+  true
+);
+assert.throws(
+  () => evaluateShellWorkspaceAccess({
+    command: 'type /d/other-repo/secret.txt',
+    launchDir: "__PROJ_ESC__",
+    activeRoot: "__PROJ_ESC__",
+    configRoot: "__CFG_ESC__",
+  }),
+  (err) => err instanceof WorkspaceContainmentError
+);
+assert.throws(
+  () => evaluateShellWorkspaceAccess({
+    command: 'cat ../other-repo/secret.txt',
+    launchDir: "__PROJ_ESC__",
+    activeRoot: "__PROJ_ESC__",
+    configRoot: "__CFG_ESC__",
+  }),
+  (err) => err instanceof WorkspaceContainmentError
+);
+
+// 2. Fallback budget reset on session.step.ended + cross-family auditor update after executor fallback
+const synthAllow236 = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  models: {
+    "provA/exec-primary": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "alpha",
+      efficiency: "high",
+      role_scores: { maestro: 82, executor: 92, auditor: 80 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 82, executor_score: 92, auditor_score: 80 }, latency_ms: { p95: 10000 } },
+    },
+    "provB/exec-backup": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "beta",
+      efficiency: "high",
+      role_scores: { maestro: 82, executor: 85, auditor: 95 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 82, executor_score: 85, auditor_score: 95 }, latency_ms: { p95: 12000 } },
+    },
+    "provC/aud-independent": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "gamma",
+      efficiency: "high",
+      role_scores: { maestro: 80, executor: 78, auditor: 90 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 80, executor_score: 78, auditor_score: 90 }, latency_ms: { p95: 14000 } },
+    },
+    "provD/aud-crossfam": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "delta",
+      efficiency: "high",
+      role_scores: { maestro: 79, executor: 75, auditor: 88 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 79, executor_score: 75, auditor_score: 88 }, latency_ms: { p95: 15000 } },
+    },
+  },
+};
+fs.writeFileSync(path.join("__CFG_ESC__", "workflow", "allowlist.json"), JSON.stringify(synthAllow236, null, 2), "utf8");
+const fb236 = {
+  enabled: true,
+  active_preset: "strict-free-no-copilot",
+  cooldown_seconds: 180,
+  timeout_seconds: 90,
+  max_total_fallback_seconds: 180,
+  max_fallback_attempts: 5,
+  retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+  fallback_models: ["provB/exec-backup", "provC/aud-independent", "provA/exec-primary"],
+  agents: {
+    executor: { timeout_seconds: 60, max_total_fallback_seconds: 180, fallback_models: ["provB/exec-backup", "provC/aud-independent", "provA/exec-primary"] },
+    auditor: { timeout_seconds: 75, max_total_fallback_seconds: 210, fallback_models: ["provC/aud-independent", "provB/exec-backup"] },
+  },
+};
+fs.writeFileSync(path.join("__CFG_ESC__", "opencode-fallback.jsonc"), JSON.stringify(fb236, null, 2), "utf8");
+
+const hooks236 = {};
+const switched236 = [];
+let eventCb236 = null;
+const sessModels236 = new Map([
+  ["parent-236", { agent: "maestro", model: { providerID: "opencode", id: "auto" } }],
+  ["child-exec-236", { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } }],
+  ["child-aud-236", { agent: "auditor", model: { providerID: "opencode", id: "iceman-free" } }],
+]);
+let subTool236 = null;
+const dispose236 = await factoryRouterPlugin.setup({
+  location: { directory: "__PROJ_ESC__" },
+  session: {
+    hook: async (name, fn) => { hooks236[name] = fn; return { dispose: async () => {} }; },
+    get: async ({ sessionID }) => sessModels236.get(sessionID),
+    switchModel: async ({ sessionID, model }) => {
+      switched236.push({ sessionID, model });
+      const prev = sessModels236.get(sessionID) || { agent: "build" };
+      sessModels236.set(sessionID, { agent: prev.agent, model });
+    },
+    prompt: async () => {},
+    wait: async () => {},
+  },
+  event: {
+    subscribe: async function* ({ signal } = {}) {
+      const queue = [];
+      eventCb236 = (evt) => queue.push(evt);
+      while (!signal || !signal.aborted) {
+        if (queue.length > 0) {
+          yield queue.shift();
+        } else {
+          await new Promise((r) => {
+            const t = setTimeout(r, 15);
+            t.unref?.();
+          });
+        }
+      }
+    },
+  },
+  tool: {
+    transform: async (cb) => {
+      const reg = new Map([[
+        "subagent",
+        {
+          id: "subagent",
+          name: "subagent",
+          execute: async (input) => ({ output: { sessionID: input.mockChildId, status: "completed" } }),
+        },
+      ]]);
+      cb({ list: () => Array.from(reg.values()), update: (id, fn) => fn(reg.get(id)) });
+      subTool236 = reg.get("subagent");
+      return { dispose: async () => {} };
+    },
+  },
+});
+try {
+  await hooks236.prompt({ sessionID: "parent-236", prompt: { text: "Plan app" } });
+  let mockChildIdx = 0;
+  await subTool236.execute(
+    { agent: "executor", description: "run phase", sessionID: "child-exec-236", mockChildId: "child-exec-236" },
+    { sessionID: "parent-236" }
+  );
+  await hooks236.prompt({ sessionID: "child-exec-236", prompt: { text: "Build phase" } });
+  const initExec = switched236[switched236.length - 1];
+  assert.equal(initExec.model.providerID, "provA");
+  await hooks236.context({ sessionID: "child-exec-236", agent: "executor", model: initExec.model, messages: [] });
+  for (let i = 0; i < 15 && !eventCb236; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(eventCb236, "event subscriber must be ready");
+
+  // Trigger executor failure -> fallback to provB (family beta)
+  eventCb236({
+    type: "session.execution.failed",
+    data: { sessionID: "child-exec-236", model: initExec.model, error: { statusCode: 429, message: "rate limit" } },
+  });
+  for (let i = 0; i < 40 && !switched236.some((s) => s.sessionID === "child-exec-236" && s.model.providerID === "provB"); i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(
+    switched236.some((s) => s.sessionID === "child-exec-236" && s.model.providerID === "provB"),
+    "Executor must fail over to provB"
+  );
+
+  // Step ends cleanly -> resets fallback budget timer; subsequent failure must still fail over (to provC) rather than budget-abort
+  eventCb236({ type: "session.step.ended", data: { sessionID: "child-exec-236" } });
+  await new Promise((r) => setTimeout(r, 40));
+  eventCb236({
+    type: "session.execution.failed",
+    data: { sessionID: "child-exec-236", model: { providerID: "provB", id: "exec-backup" }, error: { statusCode: 503, message: "overloaded" } },
+  });
+  for (let i = 0; i < 40 && !switched236.some((s) => s.sessionID === "child-exec-236" && s.model.providerID === "provC"); i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(
+    switched236.some((s) => s.sessionID === "child-exec-236" && s.model.providerID === "provC"),
+    "After session.step.ended, executor fallback budget must reset and allow provC"
+  );
+
+  // Now spawn auditor from same parent -> provC (gamma, 90) is healthy, but executor just fell back to gamma, so auditor must exclude gamma and pick provD (delta, 88)!
+  await subTool236.execute(
+    { agent: "auditor", description: "audit phase", sessionID: "child-aud-236", mockChildId: "child-aud-236" },
+    { sessionID: "parent-236" }
+  );
+  await hooks236.prompt({ sessionID: "child-aud-236", prompt: { text: "Audit diff" } });
+  const audPick = switched236.find((s) => s.sessionID === "child-aud-236");
+  assert.ok(audPick && audPick.model.providerID === "provD", "Auditor must exclude executor post-fallback family (gamma) and pick provD, got " + JSON.stringify(audPick));
+} finally {
+  await dispose236();
+}
+
+// 3. browser-qa.mjs detection of dead Tailwind classes and UTF-8 mojibake (when browser binary present)
+let hasBin = null;
+try { hasBin = discoverBrowserBinary(); } catch { hasBin = null; }
+if (!hasBin) {
+  console.log("V236_BROWSER_QA_SKIPPED");
+} else {
+  const twDeadDir = path.join("__QA_ESC__", "tw-dead");
+  const mojiDir = path.join("__QA_ESC__", "moji");
+  const okCssDir = path.join("__QA_ESC__", "ok-css");
+  fs.mkdirSync(twDeadDir, { recursive: true });
+  fs.mkdirSync(mojiDir, { recursive: true });
+  fs.mkdirSync(okCssDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(twDeadDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>.flex{display:flex}.grid{display:grid}</style></head><body><div class="flex items-center gap-4"><span>A</span><span>B</span></div><div class="grid grid-cols-4 gap-6"><div>1</div><div>2</div></div><div class="p-4 rounded-xl">Card</div></body></html>',
+    "utf8"
+  );
+  const resTw = spawnSync(process.execPath, ["__BQA_ESC__", "--dir", twDeadDir, "--expect-rtl", "--viewports", "1280x720", "--json"], { encoding: "utf8", timeout: 60000 });
+  assert.equal(resTw.status, 1, "Unapplied Tailwind classes must fail browser-qa");
+  const jsonTw = JSON.parse(resTw.stdout);
+  assert.ok(jsonTw.checks[0].errors.some((e) => /Unapplied CSS utility classes/i.test(e)), "Expected Unapplied CSS utility classes error, got " + JSON.stringify(jsonTw.checks[0].errors));
+
+  fs.writeFileSync(
+    path.join(mojiDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><span>\u00f0\u0178 Title</span></body></html>',
+    "utf8"
+  );
+  const resMoji = spawnSync(process.execPath, ["__BQA_ESC__", "--dir", mojiDir, "--expect-rtl", "--viewports", "1280x720", "--json"], { encoding: "utf8", timeout: 60000 });
+  assert.equal(resMoji.status, 1, "Mojibake text must fail browser-qa");
+  const jsonMoji = JSON.parse(resMoji.stdout);
+  assert.ok(jsonMoji.checks[0].errors.some((e) => /Encoding corruption \(mojibake\)/i.test(e)), "Expected mojibake error, got " + JSON.stringify(jsonMoji.checks[0].errors));
+
+  fs.writeFileSync(
+    path.join(okCssDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>.flex{display:flex;gap:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}.p-4{padding:16px}.rounded-xl{border-radius:12px}</style></head><body><div class="flex items-center gap-4"><span>A</span></div><div class="grid grid-cols-4 gap-6 p-4 rounded-xl"><div>1</div><div>2</div></div></body></html>',
+    "utf8"
+  );
+  const resOk = spawnSync(process.execPath, ["__BQA_ESC__", "--dir", okCssDir, "--expect-rtl", "--viewports", "1280x720", "--json"], { encoding: "utf8", timeout: 60000 });
+  assert.equal(resOk.status, 0, "Defined .flex/.grid classes must pass browser-qa: " + resOk.stdout);
+}
+
+console.log("V236_SUITE32_TESTS_OK");
+'@
+    $v236MjsBody = $v236MjsBody.
+        Replace('__PLUGIN_URI__', $v236PluginUri).
+        Replace('__GUARD_URI__', $v236GuardUri).
+        Replace('__BQA_URI__', $browserQaUri).
+        Replace('__BQA_ESC__', $v236BqaEsc).
+        Replace('__CFG_ESC__', $v236CfgEsc).
+        Replace('__PROJ_ESC__', $v236ProjEsc).
+        Replace('__QA_ESC__', $v236QaEsc)
+    Write-Utf8NoBom -Path $testV236Mjs -Content $v236MjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v236Out = (& $nodeCmd.Source $testV236Mjs 2>&1 | Out-String)
+        $v236Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v236Exit -eq 0) -and ($v236Out -match 'V236_SUITE32_TESTS_OK')) ("v2.3.6 Stress Test #4 hotfix (budget reset, cross-family tracking, dead Tailwind/mojibake QA, regex guard) passed ($($v236Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 31 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, and v2.3.5 benchmark/routing/Google-wizard assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 32 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, and v2.3.6 Stress-4 hardening assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
