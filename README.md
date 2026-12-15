@@ -1,15 +1,15 @@
-# OpenCode Free Factory v2.3
+# OpenCode Free Factory v2.4
 
 > **Zero-cost, fail-closed multi-agent engineering factory for OpenCode.**
-> Turns free cloud LLM endpoints into a resilient, self-healing 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, and unverified AI edits with **\$0.00 API cost**.
+> Turns free cloud LLM endpoints into a resilient, self-healing 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
 
 [![CI (PS 5.1 & PS 7)](https://github.com/AhmedYakout28/opencode-free-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedYakout28/opencode-free-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Verified Cost](https://img.shields.io/badge/API%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
-[![Stress Tested](https://img.shields.io/badge/Stress%20Tested-109.3M%20Tokens%20%7C%200%20Exhaustions-orange.svg)](#production-stress-test-results)
-[![Regression Suite](https://img.shields.io/badge/Tests-30%20Isolated%20Suites-informational.svg)](#documentation--regression-suite)
+[![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
+[![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
+[![Regression Suite](https://img.shields.io/badge/Tests-37%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
 
-[Problems It Solves](#problems-it-solves) · [Key Features](#key-features) · [Architecture](#system-architecture) · [Stress-Test Results](#production-stress-test-results) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
+[Problems It Solves](#problems-it-solves) · [What's New in v2.4](#whats-new-in-v24-phases-14) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
 ---
 
@@ -29,9 +29,9 @@
 ## Key Features
 
 - **Lean 3-Role Cross-Family Crew (`agents/*.md`)**:
-  - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate, and a hard `<= 150`-line plan cap (`edit: deny` outside `.opencode/work/**`, `shell: deny`).
-  - **`executor`** (*Coder*): Defaults to `opencode/flint-40b-free#medium` (with adaptive `#high` escalation on fix/security/complex prompts), implements one phase with bounded reads, executes Contract-First `Acceptance Checks` (including `workflow/browser-qa.mjs`), and calls `prune` proactively.
-  - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`edit: deny` outside `.opencode/work/**`) conducting 1-pass plan critique, independent re-execution of `Acceptance Checks`, semantic `git diff` auditing, and rejection of fake/literal-only assertions.
+  - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate (ingesting `00-spec.md` when created via `/brainstorm`), and a hard `<= 150`-line plan cap (`edit: deny` outside `.opencode/work/**`, `shell: deny`).
+  - **`executor`** (*Coder*): Defaults to `opencode/flint-v1.1-free` (with adaptive `#medium`/`#high` effort and fast `p95`-aware fallback under `opencode/auto`), implements one phase cleanly under `Single-Writer` locking, executes Contract-First `Acceptance Checks` (including `workflow/browser-qa.mjs`), and calls `prune` proactively.
+  - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`opencode/iceman-free`, `edit: deny` outside `.opencode/work/**`, capped at max `1` concurrent auditor) conducting 1-pass plan critique, independent re-execution of `Acceptance Checks`, semantic `git diff` auditing, and rejection of fake/literal-only assertions.
 - **Unified Router, Round-Robin Failover & Runtime Guards (`plugins/factory-auto-router.js` + `lib/*`)**:
   - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`; `"medium"` avoids silent `#low` downgrade), plus adaptive executor effort (`OPENCODE_EXECUTOR_EFFORT=medium|high|auto`, default `auto`).
   - **Unified Multi-Provider Failover (`lib/cooldown-fallback.js`)**: Single active failover engine across provider-interleaved `opencode-fallback.jsonc` chains on `401/402/408/429/500/502/503/504/529` and quota/tenant patterns (`provider.free-limit`, `free-models-per-day`, `tenant quota exceeded`), persisting `retryAfterMs` lockouts (`3m`–`12h`) in `factory-auto-cooldown.state.json` *(replaces `opencode-runtime-fallback`, removed in v2.3)*.
@@ -40,10 +40,21 @@
   - Zero-dependency Node >= 22 Chrome DevTools Protocol (CDP) runner (`--dir <dist-or-root>` ephemeral `127.0.0.1` server or `--url <local-url>`) verifying console/runtime errors, HTTP >= 400 / failed requests, broken `<img>` tags, horizontal overflow, optional `--expect-rtl`, and `--click` / `--assert-selector` / `--assert-text` checks.
 - **Context Pruning (`opencode.json`)**:
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
-- **14-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
-  - Safely imports zero-card free API keys without printing secrets, probes candidate models live before admission (`pending_unverified_candidates` isolation), verifies `$0` cost across nested tiers/cache fields, and ranks chains per role.
-- **Dynamic Skill Auto-Discovery + Curated Community Pack (`workflow/deploy.ps1`, `install-community-skills.ps1`)**:
-  - Bundles 4 ultra-lean Tier-S skills (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`), auto-discovers user skills across `~/.config/opencode/skills`, `~/.agents/skills`, and `~/.claude/skills` at deploy time, and offers a 1-command sparse-checkout installer for 10 verified community skills.
+- **18-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
+  - Safely imports API keys without printing secrets (including **Google AI Studio** opt-in behind explicit free-tier & billing-disabled confirmation), probes candidate models live before admission (`pending_unverified_candidates` isolation), classifies policies accurately (`free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.), and ranks chains per role.
+- **Role-Mapped Selective Skill Router + 18 Community Skills (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
+  - Bundles 4 ultra-lean Tier-S skills (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`), selects `1–3` task- and role-appropriate skills at runtime, rejects safety-policy overrides and conflicting meta-workflows (`gsd`, `bmad-method`, `addy-agent-skills`, `ecc`), offers 5 categorized packs (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) across **18** community skills, and supports optional `-IncludeGeminiSkills` syncing at deploy time.
+
+---
+
+## What's New in `v2.4` (Phases 1–4)
+
+| Phase | Delivered Capabilities | Key Files |
+|---|---|---|
+| **Phase 1 — Foundation & Visibility** | Versioned redacted telemetry (`v:1` JSONL + rotation); atomic **Checkpoint/Resume 2.0** (`checkpoint.v1.json`, `executor_done_unaudited` vs `auditor_passed`, artifact SHA-256 & Git HEAD validation, race-safe `/resume` lock); in-OpenCode **`/factory-status`** + read-only PowerShell Doctor; Windows `grep` regex-escape containment fix | [`lib/telemetry.js`](./lib/telemetry.js), [`lib/checkpoint.js`](./lib/checkpoint.js), [`commands/factory-status.md`](./commands/factory-status.md), [`workflow/factory-status.ps1`](./workflow/factory-status.ps1), [`lib/workspace-guard.js`](./lib/workspace-guard.js) |
+| **Phase 2 — Intelligence & Skills** | Periodic **Watchdog** stall detector distinguishing active cooldowns/tools & `p95` budgets from true hangs (+ verified owned-PID cleanup); **Route Explainability** traces; selective **`1–3` Skill Router** + 5 categorized packs (`18` community skills) | [`lib/watchdog.js`](./lib/watchdog.js), [`lib/skill-router.js`](./lib/skill-router.js), [`plugins/factory-auto-router.js`](./plugins/factory-auto-router.js), [`workflow/install-community-skills.ps1`](./workflow/install-community-skills.ps1) |
+| **Phase 3 — Orchestration & Spec Discovery** | Strictly read-only **`/brainstorm`** entrypoint emitting capped `00-spec.md` for `/build`; **Read-Only Task DAG** enforcing max `2` concurrent read-only lookups, max `1` active `auditor`, `Single-Writer` executor exclusivity, upstream failure cancellation, bounded `abortGraceMs`, and parent-interrupt propagation | [`commands/brainstorm.md`](./commands/brainstorm.md), [`lib/task-graph.js`](./lib/task-graph.js), [`agents/maestro.md`](./agents/maestro.md), [`commands/build.md`](./commands/build.md) |
+| **Phase 4 — Opt-In Adaptive Quality & A/B Gates** | Opt-in rolling telemetry quality scorer (`OPENCODE_ADAPTIVE_RANKING=true`, `minSamples >= 10`, hysteresis `4`, role-isolated `baseId::role` buckets, cooldown penalty, `15s` mtime-cached reads); controlled `opencode-dcp` A/B CLI (`--ab-dcp-report`, `--ab-adaptive-report`) keeping `65%` default until verified | [`lib/adaptive-ranking.js`](./lib/adaptive-ranking.js), [`workflow/model-benchmark.mjs`](./workflow/model-benchmark.mjs), [`workflow/MODEL-BENCHMARKS-GUIDE.md`](./workflow/MODEL-BENCHMARKS-GUIDE.md) |
 
 ---
 
@@ -69,6 +80,18 @@ flowchart TD
 ```
 
 ---
+
+## Verification, Benchmark & Stress-Test Summary
+
+> **Cost & Evidence Note**: Automated offline CI verifies configuration invariants, guards, schemas, and mocked runtime flows; live model latency/quality requires real provider runs. Local `opencode.db` cost (`$0.0000`) never replaces verifying zero external billing on each provider's console.
+
+| Verification Layer | Measured Coverage & Observed Result | Evidence Source |
+|---|---|---|
+| **Automated Regression Suite (`v2.4.0`)** | **`37 / 37` isolated test suites PASS** on both **Windows PowerShell 5.1** and **PowerShell 7** CI (`46` managed files verified end-to-end across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, and headless Chromium QA) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Factory Config Health Check** | **`12 / 12` checks (`FAIL=0`)**: strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
+| **Real-Workload Model Benchmarks (`v2.3.5`)** | **`152` live runs** across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
+| **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan & Decisions](./ai-collab/rounds/007/plan.md) |
+| **Production Stress Tests (#1 – #4)** | **4 full-stack / bilingual web apps** built end-to-end at `$0.0000` DB cost (detailed breakdown below: `24/24` Vitest + `22/22` Playwright on `noor-dental`; `36/36` automated checks + `0` budget exhaustions on `safa-care-portal`) | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) |
 
 ## Production Stress-Test Results
 
@@ -115,6 +138,14 @@ Verified end-to-end across all `4` build phases (`React 18 + Vite 5 + strict Typ
 
 - **Live fixes shipped (`PR #6`, `PR #7`, `PR #8`)**: Workspace Guard read-only runtime asset allowlist (`v2.3.1`), Layer 1/2 silent subagent quota failover & `Error` stringification (`v2.3.2`), plus `scripts/` + `package.json` QA preservation, fast DeepSeek executor priority, adaptive `#medium` preempt effort, `session.step.started` lease unlock, and multiline CSS comment guard (`v2.3.3`).
 
+### Stress Test #4 — `safa-care-portal` Bilingual Medical Clinic Portal (`v2.3.6 -> v2.3.7`)
+Verified end-to-end on strict zero-cost routing with live Playwright/Browser QA verification (`RTL`/`LTR` language switcher, specialty filters, instant cost estimator, booking validation, and print view):
+
+| Metric | Observed Result | Notes & Verification |
+|---|---|---|
+| **Final Deliverable Verification** | **36/36 Automated Tests + Clean Build + Browser QA** | Bilingual `AR`/`EN` layout toggle, zero uncompiled Tailwind classes, zero UTF-8 mojibake, clean print CSS |
+| **Fallback & Session Resilience** | **`0` `fallback_budget_exceeded`** | Validated per-step fallback budget reset + `awaitSubagentFallbackRecovery` across long multi-phase turns (fixes shipped in `PR #12` & `PR #14`) |
+
 ---
 
 ## Fail-Closed Billing Gates & `NoHealthyRouteError`
@@ -157,12 +188,18 @@ Set-Location .\opencode-free-factory
 ### Optional Next Steps
 
 ```powershell
-# Optional: Connect additional free external providers
+# Optional: Connect additional free external providers (18-provider wizard, including Google AI Studio opt-in)
 .\workflow\connect-free-providers.ps1
 
-# Optional: Install the 10 curated community skills, then refresh deployed AGENTS.md
-.\workflow\install-community-skills.ps1
-.\workflow\deploy.ps1 -ReloadService
+# Optional: Install curated community skills (by pack or all 18), then deploy + optional Gemini skill bridge
+.\workflow\install-community-skills.ps1 -Pack CoreQuality
+.\workflow\deploy.ps1 -IncludeGeminiSkills -ReloadService
+
+# Optional: In-OpenCode workflows after launch
+# /brainstorm <idea>   -> read-only discovery -> .opencode/work/<slug>/00-spec.md
+# /build <task>        -> Checkpoint-backed 3-role build
+# /resume              -> crash-safe resume from highest verified checkpoint
+# /factory-status      -> read-only health, active route, cooldowns & telemetry summary
 ```
 
 ### macOS / Linux Compatibility Note
@@ -192,10 +229,13 @@ opencode-free-factory/
 
 - [Workflow Operations Guide](./workflow/README.md) — Health checks, model switching, provider sync (`-ProbeLive`), and live smoke tests
 - [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills, Dynamic Skill Auto-Discovery, and the 18-skill categorized community catalog
-- [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — 14 supported zero-card free providers & extra gateways
-- [Model Benchmarks Guide](./workflow/MODEL-BENCHMARKS-GUIDE.md) — Role-weighted scoring across `maestro`, `executor`, and `auditor`
+- [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — **18** documented providers & free-tier classifications (`permanent_zero_billing`, `free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.)
+- [Model Benchmarks Guide](./workflow/MODEL-BENCHMARKS-GUIDE.md) — `152` live benchmark runs, role-weighted scoring, and Phase 4 controlled A/B optimization protocol
+- [Provider Error Policy](./workflow/PROVIDER-ERROR-POLICY.md) — HTTP status (`401`/`402`/`413`/`429`/`5xx`) classification and `Retry-After` cooldown handling
+- [v2.4 Architecture Plan & Decisions](./ai-collab/rounds/007/plan.md) — Gate-1 blueprint, role-mapped skill matrix, and [Decision Log](./ai-collab/rounds/007/decision.md)
 - [Round 004 Seera Coffee Forensic Report](./ai-collab/rounds/004/codex-review-brief.md) — Complete `19`-session telemetry, root causes, and `v2.3` Co-Design Gate 1
 - [Round 005 Routing & Effort Audit](./ai-collab/rounds/005/p1-routing-audit.md) — OpenCode `v2.4.5` variant resolution analysis and `OPENCODE_EXECUTOR_EFFORT` A/B protocol
+- [Round 006 Noor Dental Stress Report](./ai-collab/rounds/006/noor-dental-stress-test-report.md) — Full `noor-dental` 4-phase trace and post-`v2.3.3` speedup analysis
 
 Verify your local checkout anytime under Windows PowerShell 5.1 or PowerShell 7:
 

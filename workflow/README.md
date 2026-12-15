@@ -1,8 +1,8 @@
-# OpenCode Free Factory v2.3 (Unified Router + Lean 3-Role Orch + DCP Edition)
+# OpenCode Free Factory v2.4 (Unified Router, Checkpoint 2.0, Watchdog, DAG & Opt-In A/B)
 
-Verified multi-agent OpenCode workflow combining **3 lean roles** (`maestro`, `executor`, `auditor`), **unified routing/failover (`plugins/factory-auto-router.js` + `opencode-dcp`)**, **application-layer Workspace & Executor Guards**, and **fail-closed billing gates**.
+Verified multi-agent OpenCode workflow combining **3 lean roles** (`maestro`, `executor`, `auditor`), **unified routing/failover (`plugins/factory-auto-router.js` + `opencode-dcp`)**, **Checkpoint/Resume 2.0 + Watchdog + Read-Only Task DAG**, and **fail-closed billing gates**.
 
-## Architecture Overview (v2.3)
+## Architecture Overview (v2.4)
 
 - **Lean 3-Role Crew (`agents/*.md`, 3 distinct live-verified families at `$0.00` cost)**:
   - `maestro` -> `opencode/deepseek-v4.1-flash-free#high` (Orch = Orchestrator + Planner combined; `edit: deny` outside `.opencode/work/**`, `shell: deny`).
@@ -34,7 +34,11 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 ### Provider Verification, Benchmark Ranking & Skills Guides
 - **Live-verified zero-billing routes**: `opencode/*` (7 models + controlled fallback) and `openrouter/*:free` (cross-provider fallback verified live).
 - **Account-gated / unverified routes on default host**: `github-copilot/*`, `google/*`, and `dev_free_tier_only` (`groq`, `sambanova`, `mistral`) are disabled by default and fail closed unless their confirmation env vars are explicitly set. Do not treat them as live-verified until your own account completes `smoke-test.ps1`.
-- **Adding providers & ranking fallback chains**: Run `.\workflow\connect-free-providers.ps1` to connect the **14** free external providers & gateways (`All` or `-Group ExtraGateways`), probe live models (`sync-providers.ps1 -ProbeLive` is required for active admission; non-probed discovery stores metadata candidates in `pending_unverified_candidates` only), rank them per role (`maestro`, `executor`, `auditor`), deploy, and audit skills. See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md), [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md), and [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md).
+- **Adding providers & ranking fallback chains**: Run `.\workflow\connect-free-providers.ps1` to connect the **18** supported providers & gateways (`All`, `-Group GoogleOnly`, or `-Group ExtraGateways`), probe live models (`sync-providers.ps1 -ProbeLive` is required for active admission; non-probed discovery stores metadata candidates in `pending_unverified_candidates` only), rank them per role (`maestro`, `executor`, `auditor`), deploy, and audit skills. See [PROVIDERS-CATALOG.md](./PROVIDERS-CATALOG.md), [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md), [PROVIDER-ERROR-POLICY.md](./PROVIDER-ERROR-POLICY.md), and [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md).
+- **`v2.4` Observability, Continuity & Orchestration Modules**:
+  - **Diagnostics & Continuity**: [`commands/factory-status.md`](../commands/factory-status.md) + `.\workflow\factory-status.ps1` (`-Json`), [`lib/telemetry.js`](../lib/telemetry.js), and [`lib/checkpoint.js`](../lib/checkpoint.js) (`inspect`, `resume-plan`, `lock`).
+  - **Watchdog, Selective Skills & Task DAG**: [`lib/watchdog.js`](../lib/watchdog.js), [`lib/skill-router.js`](../lib/skill-router.js), [`commands/brainstorm.md`](../commands/brainstorm.md), and [`lib/task-graph.js`](../lib/task-graph.js) (`validate`, `plan`).
+  - **Opt-In Adaptive Quality & Controlled A/B**: [`lib/adaptive-ranking.js`](../lib/adaptive-ranking.js) (`OPENCODE_ADAPTIVE_RANKING=true`) and `node .\workflow\model-benchmark.mjs --ab-dcp-report <file.json>` / `--ab-adaptive-report <file.json>`.
 
 ## Honest Privacy & Security Boundaries
 
@@ -52,10 +56,14 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 # 1. Validate 3-role crew, billing gates, full round-robin interleaving, secret hygiene, and live catalog
 powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1
 
-# 2. Interactive batch wizard: connect 14 free external providers/gateways, auto-sync, deploy & audit skills
+# 2. Interactive batch wizard: connect 18 providers/gateways (including -Group GoogleOnly), auto-sync, deploy & audit skills
 .\workflow\connect-free-providers.ps1 -StatusOnly
 .\workflow\connect-free-providers.ps1 -Group ExtraGateways
 .\workflow\connect-free-providers.ps1 -AuditSkills
+
+# Inspect operational status & telemetry read-only:
+.\workflow\factory-status.ps1
+.\workflow\factory-status.ps1 -Json
 
 # 3. Dynamically admit $0/0 tool-call models from newly connected OpenCode providers & rebuild chains (-ProbeLive required to activate)
 .\workflow\sync-providers.ps1 -ProbeLive
@@ -85,7 +93,9 @@ $env:OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED = 'true'
 # 8. Show dashboard (with optional -SyncProviders) / launch OpenCode
 .\workflow\start-factory.ps1 -NoOpenCode
 
-# 9. Run deterministic headless Browser QA (Node >= 22, zero npm deps) or override adaptive executor effort
+# 9. Run deterministic headless Browser QA (Node >= 22, zero npm deps), A/B evaluation, or effort opt-ins
 node .\workflow\browser-qa.mjs --dir .\dist --expect-rtl
+node .\workflow\model-benchmark.mjs --ab-dcp-report .\runs-dcp.json
 $env:OPENCODE_EXECUTOR_EFFORT = 'auto'   # A/B flag: medium | high | auto
+$env:OPENCODE_ADAPTIVE_RANKING = 'false' # Opt-in telemetry ranking ('true' to enable)
 ```
