@@ -6268,6 +6268,32 @@ assert.ok(boostAdj.delta >= 4 && boostAdj.delta <= ADAPTIVE_MAX_DELTA);
 const demoteAdj = computeAdaptiveRouteAdjustment({ baseScore: 88, routeMetrics: metrics["provC/flaky-c"] });
 assert.ok(demoteAdj.delta <= -4 && demoteAdj.delta >= -ADAPTIVE_MAX_DELTA);
 
+// Cooldown penalty reduces score even with partial successes (F2)
+const cooledMetrics = summarizeTelemetryRouteMetrics([
+  ...Array.from({ length: 10 }, () => ({ event: "session_step_completed", data: { model: "provD/cooled", durationMs: 2000 } })),
+  ...Array.from({ length: 8 }, () => ({ event: "cooldown_recorded", data: { target: "provD/cooled" } })),
+]);
+assert.equal(cooledMetrics["provD/cooled"].cooldownRate, 0.8);
+const cooledAdj = computeAdaptiveRouteAdjustment({ baseScore: 85, routeMetrics: cooledMetrics["provD/cooled"] });
+assert.ok(cooledAdj.delta <= -4, "frequent cooldown_recorded must penalize adaptive score");
+
+// Role-isolated bucketing avoids cross-role contamination (F4)
+const roleIsoMetrics = summarizeTelemetryRouteMetrics([
+  ...Array.from({ length: 10 }, () => ({ event: "route_outcome", data: { baseId: "provE/role-iso", agent: "executor", ok: false } })),
+  ...Array.from({ length: 10 }, () => ({ event: "route_outcome", data: { baseId: "provE/role-iso", agent: "auditor", ok: true, auditFirstPass: true } })),
+]);
+const roleAllow = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  models: {
+    "provE/role-iso": { cost_class: "zero_billing", family: "famE", role_scores: { executor: 82, auditor: 82 } },
+    "provF/steady": { cost_class: "zero_billing", family: "famF", role_scores: { executor: 80, auditor: 84 } },
+  },
+};
+const execIsolated = selectOptimalRoute({ agent: "executor", allowlist: roleAllow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, adaptiveMetrics: roleIsoMetrics });
+const audIsolated = selectOptimalRoute({ agent: "auditor", allowlist: roleAllow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, adaptiveMetrics: roleIsoMetrics });
+assert.equal(execIsolated.baseId, "provF/steady", "bad executor outcomes demote role-iso for executor");
+assert.equal(audIsolated.baseId, "provE/role-iso", "good auditor outcomes promote role-iso for auditor despite executor failures");
+
 // 2. selectOptimalRoute opt-in safety + strict zero-billing + cross-family preservation
 const p4Allow = {
   presets: {

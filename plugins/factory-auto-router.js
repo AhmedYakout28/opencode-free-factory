@@ -40,6 +40,7 @@ import {
 import {
   TELEMETRY_SCHEMA_VERSION,
   emitTelemetryEvent,
+  getTelemetryPath,
   readRecentTelemetryEvents,
   redactTelemetryValue,
 } from "../lib/telemetry.js";
@@ -49,6 +50,7 @@ import {
   ADAPTIVE_MAX_DELTA,
   DEFAULT_DCP_THRESHOLD_PCT,
   summarizeTelemetryRouteMetrics,
+  resolveAdaptiveRouteMetrics,
   computeAdaptiveRouteAdjustment,
   evaluateDcpAbExperiment,
   evaluateAdaptiveAbComparison,
@@ -136,10 +138,15 @@ export {
   ADAPTIVE_MAX_DELTA,
   DEFAULT_DCP_THRESHOLD_PCT,
   summarizeTelemetryRouteMetrics,
+  resolveAdaptiveRouteMetrics,
   computeAdaptiveRouteAdjustment,
   evaluateDcpAbExperiment,
   evaluateAdaptiveAbComparison,
 };
+
+function isAdaptiveRankingEnabled(env) {
+  return Boolean(env && env.OPENCODE_ADAPTIVE_RANKING === "true");
+}
 
 const PLUGIN_ID = "factory-auto-router";
 const AUTO_PROVIDER_ID = "opencode";
@@ -480,6 +487,7 @@ export function selectOptimalRoute({
     : [];
   const role = mapAgentToRole(agent);
   const complexity = classifyPromptComplexity(promptText, fileCount);
+  const adaptiveEnabled = isAdaptiveRankingEnabled(env);
 
   const excludedCounts = {
     broken: 0,
@@ -516,20 +524,18 @@ export function selectOptimalRoute({
       continue;
     }
 
-    const isAdaptiveEnabled = Boolean(env && env.OPENCODE_ADAPTIVE_RANKING === "true");
     const baseScore = getModelRoleScore(meta, role);
     let effectiveScore = baseScore;
     let adaptiveInfo = {
-      enabled: isAdaptiveEnabled,
+      enabled: adaptiveEnabled,
       applied: false,
       delta: 0,
       samples: 0,
-      reason: isAdaptiveEnabled ? "no_metrics" : "opt_in_disabled",
+      reason: adaptiveEnabled ? "no_metrics" : "opt_in_disabled",
     };
-    if (isAdaptiveEnabled && adaptiveMetrics) {
-      const routeStats =
-        adaptiveMetrics instanceof Map ? adaptiveMetrics.get(baseId) : adaptiveMetrics[baseId];
-      const adj = computeAdaptiveRouteAdjustment({ baseScore, routeMetrics: routeStats || null });
+    if (adaptiveEnabled && adaptiveMetrics) {
+      const routeStats = resolveAdaptiveRouteMetrics(adaptiveMetrics, baseId, role);
+      const adj = computeAdaptiveRouteAdjustment({ baseScore, routeMetrics: routeStats });
       effectiveScore = adj.effectiveScore;
       adaptiveInfo = {
         enabled: true,
@@ -648,7 +654,7 @@ export function selectOptimalRoute({
     activeNonCooledCount: activeCandidates.length,
     excludedCounts,
     adaptiveRanking: chosen.adaptiveInfo || {
-      enabled: Boolean(env && env.OPENCODE_ADAPTIVE_RANKING === "true"),
+      enabled: adaptiveEnabled,
       applied: false,
       delta: 0,
       samples: 0,
@@ -814,6 +820,7 @@ export default {
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
     const loggedWatchdogRecoveries = new Map();
+    let cachedAdaptiveMetrics = null;
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
@@ -1031,6 +1038,31 @@ export default {
       if (agent) st.agent = agent;
       if (modelRef) st.currentModel = modelRef;
       return st;
+    };
+
+    const getCachedAdaptiveMetrics = (nowMs = Date.now()) => {
+      if (!isAdaptiveRankingEnabled(process.env)) return null;
+      const telemetryPath = getTelemetryPath(configRoot);
+      let mtimeMs = 0;
+      let size = 0;
+      try {
+        const st = fs.statSync(telemetryPath);
+        mtimeMs = Number(st.mtimeMs) || 0;
+        size = Number(st.size) || 0;
+      } catch {
+        return cachedAdaptiveMetrics ? cachedAdaptiveMetrics.metrics : null;
+      }
+      if (
+        cachedAdaptiveMetrics &&
+        cachedAdaptiveMetrics.mtimeMs === mtimeMs &&
+        cachedAdaptiveMetrics.size === size &&
+        nowMs - cachedAdaptiveMetrics.computedAtMs < 15000
+      ) {
+        return cachedAdaptiveMetrics.metrics;
+      }
+      const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 200 }), { nowMs });
+      cachedAdaptiveMetrics = { mtimeMs, size, computedAtMs: nowMs, metrics };
+      return metrics;
     };
 
     const getSessionWatchdogBudget = (st, agentName, modelRef) => {
@@ -1891,10 +1923,7 @@ export default {
             inheritedAuto && inheritedAuto.parentSessionID
               ? sessionLastExecutorFamily.get(inheritedAuto.parentSessionID) || ""
               : sessionLastExecutorFamily.get(input.sessionID) || "";
-          const adaptiveMetrics =
-            process.env.OPENCODE_ADAPTIVE_RANKING === "true"
-              ? summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 200 }), { nowMs })
-              : null;
+          const adaptiveMetrics = getCachedAdaptiveMetrics(nowMs);
           const route = selectOptimalRoute({
             agent: activeAgent,
             promptText: text,
