@@ -12,7 +12,8 @@ param(
     [switch]$WhatIf,
     [string]$Rollback,
     [switch]$ReloadService,
-    [switch]$OfflineCatalogOnly
+    [switch]$OfflineCatalogOnly,
+    [switch]$IncludeGeminiSkills
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +34,8 @@ $managedFiles = @(
     'lib\executor-guard.js',
     'lib\telemetry.js',
     'lib\checkpoint.js',
+    'lib\watchdog.js',
+    'lib\skill-router.js',
     'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',
@@ -222,6 +225,33 @@ foreach ($rel in $managedFiles) {
     Copy-FileEnsuringDir -Src $src -Dst (Join-Path $TargetRoot $rel)
 }
 Write-Host "[PASS] Deployed $($managedFiles.Count) v2 files to '$TargetRoot'." -ForegroundColor Green
+
+if ($IncludeGeminiSkills) {
+    $effectiveHome = Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot
+    $geminiSkillsRoot = Join-Path $effectiveHome '.gemini\config\skills'
+    $targetSkillsDir = Join-Path $TargetRoot 'skills'
+    $curatedBridge = @(
+        'karpathy-skills', 'ponytail', 'archify', 'graphify', 'understand-anything',
+        'playwright-skill', 'awesome-design-md', 'diagram-design', 'humanizer', 'rtk',
+        'cloudflare-security-audit', 'caveman'
+    )
+    if (Test-Path $geminiSkillsRoot) {
+        $mirrored = 0
+        foreach ($gName in $curatedBridge) {
+            $srcSkillMd = Join-Path $geminiSkillsRoot "$gName\SKILL.md"
+            $dstDir = Join-Path $targetSkillsDir $gName
+            $dstSkillMd = Join-Path $dstDir 'SKILL.md'
+            if ((Test-Path $srcSkillMd) -and -not (Test-Path $dstSkillMd)) {
+                $gMeta = Get-SkillFrontmatterMetadata -SkillFilePath $srcSkillMd
+                if ($gMeta.Valid -and -not (Test-DormantLocalSkill -SkillName $gMeta.Name -FolderName $gName)) {
+                    Copy-FileEnsuringDir -Src $srcSkillMd -Dst $dstSkillMd
+                    $mirrored++
+                }
+            }
+        }
+        Write-Host "[PASS] Gemini Skill Bridge mirrored $mirrored curated skill(s) into '$targetSkillsDir'." -ForegroundColor Green
+    }
+}
 
 # Dynamic Skill Auto-Discovery (injects into deployed AGENTS.md only; repo AGENTS.md stays untouched)
 if ($SkillScanRoots -and $SkillScanRoots.Count -gt 0) {

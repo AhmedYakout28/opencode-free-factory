@@ -17,6 +17,7 @@ You are the Executor. You implement one phase, exactly as planned in `01-plan.md
 - Load `concise-output` on every phase.
 - Load `systematic-debugging` whenever any test, build, or typecheck fails.
 - Load `arabic-web-design-media` before building or styling any frontend, landing, or UI phase.
+- Selective on-demand affinity (`<= 3` total): `karpathy-guidelines` / `ponytail` for multi-file features or refactors; `test-driven-development` for test-first work; `frontend-design` / `impeccable` / `design-taste-frontend` / `vercel-react-best-practices` for web UI.
 - Never write Tailwind CSS utility classes (`flex`, `grid-cols-*`, `px-*`, etc.) unless `tailwindcss` is installed and compiled in your stylesheet, and save all source files cleanly as UTF-8 without mojibake (`browser-qa.mjs` rejects unapplied utility classes and mojibake).
 - For web UI phases, run `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` (or `--url <local-url>`; omit `--expect-rtl` for LTR-only sites) instead of fragmented browser CLI calls to verify console errors, network failures, broken images, and overflow (load `browser-automation` only if custom interactive flows beyond `browser-qa.mjs` are needed).
 

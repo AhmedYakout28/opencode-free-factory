@@ -1193,7 +1193,9 @@ function Test-DormantLocalSkill {
 
     $exactSet = @(
         'origin', 'new-repo', 'share', 'canvas', 'env-setup', 'subscribe', 'sdk',
-        'statusline', 'walkthrough-artifacts', 'rename-chat', 'shell'
+        'statusline', 'walkthrough-artifacts', 'rename-chat', 'shell',
+        'gsd', 'bmad-method', 'addy-agent-skills', 'ecc',
+        'blender-skills', 'career-ops', 'ffmpeg-skill', 'lemo-opuscar', 'ppt-master'
     )
     $prefixes = @('bdk-', 'cursor-', 'migrate-', 'create-', 'update-cursor-', 'update-cli-')
 

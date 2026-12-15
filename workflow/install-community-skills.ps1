@@ -8,6 +8,8 @@
 param(
     [string]$TargetSkillsRoot,
     [string[]]$Skills,
+    [ValidateSet('All', 'CoreQuality', 'PlanningArch', 'DesignUI', 'ReactWeb', 'QADocs')]
+    [string[]]$Pack,
     [switch]$Force,
     [switch]$List,
     [switch]$WhatIf,
@@ -28,114 +30,211 @@ $bundledProtected = @('concise-output', 'systematic-debugging', 'strict-verifica
 
 $catalog = @(
     [pscustomobject]@{
-        Id      = 'ui-ux-pro-max'
-        Name    = 'ui-ux-pro-max'
-        Repo    = 'nextlevelbuilder/ui-ux-pro-max-skill'
-        Branch  = 'main'
-        Subpath = '.claude/skills/ui-ux-pro-max'
+        Id       = 'ui-ux-pro-max'
+        Name     = 'ui-ux-pro-max'
+        Repo     = 'nextlevelbuilder/ui-ux-pro-max-skill'
+        Branch   = 'main'
+        Subpath  = '.claude/skills/ui-ux-pro-max'
+        Pack     = 'DesignUI'
         Category = 'Design'
-        Note    = 'Design intelligence: 80 styles, 194 palettes, 74 font pairings, 141 UX rules'
+        Note     = 'Design intelligence: 80 styles, 194 palettes, 74 font pairings, 141 UX rules'
     },
     [pscustomobject]@{
-        Id      = 'impeccable'
-        Name    = 'impeccable'
-        Repo    = 'pbakaus/impeccable'
-        Branch  = 'main'
-        Subpath = '.opencode/skills/impeccable'
+        Id       = 'impeccable'
+        Name     = 'impeccable'
+        Repo     = 'pbakaus/impeccable'
+        Branch   = 'main'
+        Subpath  = '.opencode/skills/impeccable'
+        Pack     = 'DesignUI'
         Category = 'Design'
-        Note    = 'Native OpenCode design vocabulary, critique, polish, and anti-slop craft'
+        Note     = 'Native OpenCode design vocabulary, critique, polish, and anti-slop craft'
     },
     [pscustomobject]@{
-        Id      = 'frontend-design'
-        Name    = 'frontend-design'
-        Repo    = 'anthropics/skills'
-        Branch  = 'main'
-        Subpath = 'skills/frontend-design'
+        Id       = 'frontend-design'
+        Name     = 'frontend-design'
+        Repo     = 'anthropics/skills'
+        Branch   = 'main'
+        Subpath  = 'skills/frontend-design'
+        Pack     = 'DesignUI'
         Category = 'Design'
-        Note    = 'Distinctive intentional aesthetic direction and typography'
+        Note     = 'Distinctive intentional aesthetic direction and typography'
     },
     [pscustomobject]@{
-        Id      = 'taste-skill'
-        Name    = 'design-taste-frontend'
-        Repo    = 'Leonxlnx/taste-skill'
-        Branch  = 'main'
-        Subpath = 'skills/taste-skill'
+        Id       = 'taste-skill'
+        Name     = 'design-taste-frontend'
+        Repo     = 'Leonxlnx/taste-skill'
+        Branch   = 'main'
+        Subpath  = 'skills/taste-skill'
+        Pack     = 'DesignUI'
         Category = 'Design'
-        Note    = 'Anti-slop art direction and layout taste (frontmatter name: design-taste-frontend)'
+        Note     = 'Anti-slop art direction and layout taste (frontmatter name: design-taste-frontend)'
     },
     [pscustomobject]@{
-        Id      = 'web-design-guidelines'
-        Name    = 'web-design-guidelines'
-        Repo    = 'vercel-labs/agent-skills'
-        Branch  = 'main'
-        Subpath = 'skills/web-design-guidelines'
+        Id       = 'diagram-design'
+        Name     = 'diagram-design'
+        Repo     = 'cathrynlavery/diagram-design'
+        Branch   = 'main'
+        Subpath  = 'skills/diagram-design'
+        Pack     = 'DesignUI'
+        Category = 'Design'
+        Note     = 'Crisp editorial HTML + SVG architecture and flow diagrams'
+    },
+    [pscustomobject]@{
+        Id       = 'web-design-guidelines'
+        Name     = 'web-design-guidelines'
+        Repo     = 'vercel-labs/agent-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/web-design-guidelines'
+        Pack     = 'ReactWeb'
         Category = 'React/Web'
-        Note    = 'Vercel Web Interface Guidelines UI and accessibility audit'
+        Note     = 'Vercel Web Interface Guidelines UI and accessibility audit'
     },
     [pscustomobject]@{
-        Id      = 'react-best-practices'
-        Name    = 'vercel-react-best-practices'
-        Repo    = 'vercel-labs/agent-skills'
-        Branch  = 'main'
-        Subpath = 'skills/react-best-practices'
+        Id       = 'react-best-practices'
+        Name     = 'vercel-react-best-practices'
+        Repo     = 'vercel-labs/agent-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/react-best-practices'
+        Pack     = 'ReactWeb'
         Category = 'React/Web'
-        Note    = '70 React and Next.js performance optimization rules'
+        Note     = '70 React and Next.js performance optimization rules'
     },
     [pscustomobject]@{
-        Id      = 'composition-patterns'
-        Name    = 'vercel-composition-patterns'
-        Repo    = 'vercel-labs/agent-skills'
-        Branch  = 'main'
-        Subpath = 'skills/composition-patterns'
+        Id       = 'composition-patterns'
+        Name     = 'vercel-composition-patterns'
+        Repo     = 'vercel-labs/agent-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/composition-patterns'
+        Pack     = 'ReactWeb'
         Category = 'React/Web'
-        Note    = 'Scalable React component composition and React 19 patterns'
+        Note     = 'Scalable React component composition and React 19 patterns'
     },
     [pscustomobject]@{
-        Id      = 'test-driven-development'
-        Name    = 'test-driven-development'
-        Repo    = 'obra/superpowers'
-        Branch  = 'main'
-        Subpath = 'skills/test-driven-development'
+        Id       = 'test-driven-development'
+        Name     = 'test-driven-development'
+        Repo     = 'obra/superpowers'
+        Branch   = 'main'
+        Subpath  = 'skills/test-driven-development'
+        Pack     = 'CoreQuality'
         Category = 'Engineering'
-        Note    = 'Red-Green-Refactor TDD discipline before implementation'
+        Note     = 'Red-Green-Refactor TDD discipline before implementation'
     },
     [pscustomobject]@{
-        Id      = 'brainstorming'
-        Name    = 'brainstorming'
-        Repo    = 'obra/superpowers'
-        Branch  = 'main'
-        Subpath = 'skills/brainstorming'
+        Id       = 'karpathy-skills'
+        Name     = 'karpathy-guidelines'
+        Repo     = 'forrestchang/andrej-karpathy-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/karpathy-guidelines'
+        Pack     = 'CoreQuality'
         Category = 'Engineering'
-        Note    = 'Requirement discovery and creative design alignment before coding'
+        Note     = 'Simplicity first, surgical minimal diffs, goal-driven verification'
     },
     [pscustomobject]@{
-        Id      = 'caveman'
-        Name    = 'caveman'
-        Repo    = 'JuliusBrussee/caveman'
-        Branch  = 'main'
-        Subpath = 'skills/caveman'
+        Id       = 'ponytail'
+        Name     = 'ponytail'
+        Repo     = 'DietrichGebert/ponytail'
+        Branch   = 'main'
+        Subpath  = 'skills/ponytail'
+        Pack     = 'CoreQuality'
+        Category = 'Engineering'
+        Note     = 'YAGNI discipline: smallest complete change, zero bloat'
+    },
+    [pscustomobject]@{
+        Id       = 'caveman'
+        Name     = 'caveman'
+        Repo     = 'JuliusBrussee/caveman'
+        Branch   = 'main'
+        Subpath  = 'skills/caveman'
+        Pack     = 'CoreQuality'
         Category = 'Efficiency'
-        Note    = 'Ultra-terse output mode saving ~65% output tokens'
+        Note     = 'Ultra-terse output mode saving ~65% output tokens'
+    },
+    [pscustomobject]@{
+        Id       = 'brainstorming'
+        Name     = 'brainstorming'
+        Repo     = 'obra/superpowers'
+        Branch   = 'main'
+        Subpath  = 'skills/brainstorming'
+        Pack     = 'PlanningArch'
+        Category = 'Planning'
+        Note     = 'Requirement discovery and creative design alignment before coding'
+    },
+    [pscustomobject]@{
+        Id       = 'grilling'
+        Name     = 'grilling'
+        Repo     = 'mattpocock/skills'
+        Branch   = 'main'
+        Subpath  = 'skills/productivity/grilling'
+        Pack     = 'PlanningArch'
+        Category = 'Planning'
+        Note     = 'Design-tree interview to resolve requirements and trade-offs'
+    },
+    [pscustomobject]@{
+        Id       = 'archify'
+        Name     = 'archify'
+        Repo     = 'tt-a1i/archify'
+        Branch   = 'main'
+        Subpath  = 'archify'
+        Pack     = 'PlanningArch'
+        Category = 'Architecture'
+        Note     = 'Codebase architecture diagnosis and visual walkthroughs'
+    },
+    [pscustomobject]@{
+        Id       = 'graphify'
+        Name     = 'graphify'
+        Repo     = 'Graphify-Labs/graphify'
+        Branch   = 'v8'
+        Subpath  = 'skills/graphify'
+        Pack     = 'PlanningArch'
+        Category = 'Architecture'
+        Note     = 'AST knowledge graph mapping before broad raw file scans'
+    },
+    [pscustomobject]@{
+        Id       = 'playwright-skill'
+        Name     = 'playwright-skill'
+        Repo     = 'lackeyjb/playwright-skill'
+        Branch   = 'main'
+        Subpath  = 'skills/playwright-skill'
+        Pack     = 'QADocs'
+        Category = 'QA'
+        Note     = 'Browser E2E automation beyond smoke checks'
+    },
+    [pscustomobject]@{
+        Id       = 'humanizer'
+        Name     = 'humanizer'
+        Repo     = 'blader/humanizer'
+        Branch   = 'main'
+        Subpath  = 'skills/humanizer'
+        Pack     = 'QADocs'
+        Category = 'Docs'
+        Note     = 'Removes AI writing cliches and filler from docs and copy'
     }
 )
 
 if ($List) {
-    Write-Host '=== CURATED COMMUNITY SKILLS CATALOG (10 VERIFIED SKILLS) ===' -ForegroundColor Cyan
-    Write-Host ("{0,-24} | {1,-11} | {2,-36} | {3}" -f 'Folder Id', 'Category', 'GitHub Repo', 'Notes')
-    Write-Host ('-' * 110)
+    Write-Host "=== CURATED COMMUNITY SKILLS CATALOG ($($catalog.Count) VERIFIED SKILLS / 5 PACKS) ===" -ForegroundColor Cyan
+    Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f 'Folder Id', 'Pack', 'GitHub Repo', 'Notes')
+    Write-Host ('-' * 116)
     foreach ($item in $catalog) {
-        Write-Host ("{0,-24} | {1,-11} | {2,-36} | {3}" -f $item.Id, $item.Category, $item.Repo, $item.Note)
+        Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f $item.Id, $item.Pack, $item.Repo, $item.Note)
     }
     exit 0
 }
 
 $selected = @($catalog)
+if ($Pack -and $Pack.Count -gt 0 -and -not ($Pack -contains 'All')) {
+    $packSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $Pack) {
+        if (-not [string]::IsNullOrWhiteSpace($p)) { [void]$packSet.Add($p.Trim()) }
+    }
+    $selected = @($selected | Where-Object { $packSet.Contains($_.Pack) })
+}
 if ($Skills -and $Skills.Count -gt 0) {
     $filterSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($s in $Skills) {
         if (-not [string]::IsNullOrWhiteSpace($s)) { [void]$filterSet.Add($s.Trim()) }
     }
-    $selected = @($catalog | Where-Object { $filterSet.Contains($_.Id) -or $filterSet.Contains($_.Name) })
+    $selected = @($selected | Where-Object { $filterSet.Contains($_.Id) -or $filterSet.Contains($_.Name) })
     if ($selected.Count -eq 0) {
         Write-Host ("[FAIL] No curated skills matched: " + ($Skills -join ', ')) -ForegroundColor Red
         exit 1
