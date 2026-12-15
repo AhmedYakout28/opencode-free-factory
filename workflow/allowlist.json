@@ -723,7 +723,7 @@
                                                       "efficiency":  "high",
                                                       "role_scores":  {
                                                                           "maestro":  78,
-                                                                          "executor":  80,
+                                                                          "executor":  78,
                                                                           "auditor":  80
                                                                       },
                                                       "score_provenance":  {
@@ -732,7 +732,7 @@
                                                                                "live_probe":  "PONG verified (942ms, cost=0)",
                                                                                "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                            },
-                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (942ms)"
+                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (942ms) | Aligned executor cap (78) with cohere/north-mini-code-1.0 multi-turn burst limit observed in Stress Test #4."
                                                   },
                    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free":  {
                                                                        "cost_class":  "zero_billing",

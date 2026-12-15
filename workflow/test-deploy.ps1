@@ -4672,7 +4672,8 @@ try {
     "Executor must fail over to provB"
   );
 
-  // Step ends cleanly -> resets fallback budget timer; subsequent failure must still fail over (to provC) rather than budget-abort
+  // Step starts and ends cleanly -> clears awaitingExecution and resets fallback budget timer; subsequent failure must still fail over (to provC) rather than budget-abort
+  eventCb236({ type: "session.step.started", data: { sessionID: "child-exec-236", agent: "executor", model: { providerID: "provB", id: "exec-backup" } } });
   eventCb236({ type: "session.step.ended", data: { sessionID: "child-exec-236" } });
   await new Promise((r) => setTimeout(r, 40));
   eventCb236({
@@ -4762,8 +4763,296 @@ console.log("V236_SUITE32_TESTS_OK");
     }
     Assert-True (($v236Exit -eq 0) -and ($v236Out -match 'V236_SUITE32_TESTS_OK')) ("v2.3.6 Stress Test #4 hotfix (budget reset, cross-family tracking, dead Tailwind/mojibake QA, regex guard) passed ($($v236Out.Trim()))")
 
+    # 33. v2.3.7 Debate Review Hardening Suite: regex guard tightening, step.ended race & cap, alias normalization, browser-qa grid escape fix
+    $realAl33 = Get-Allowlist -ConfigRoot $SourceRoot
+    Assert-True ([int]$realAl33.models.'cohere/north-mini-code-1-0'.role_scores.executor -le 78) ("cohere/north-mini-code-1-0 alias executor score aligned <= 78 (got: $($realAl33.models.'cohere/north-mini-code-1-0'.role_scores.executor))")
+
+    $v237CfgRoot = Join-Path $tempRoot 'v237-cfg'
+    $v237LibDir = Join-Path $v237CfgRoot 'lib'
+    $v237PluginsDir = Join-Path $v237CfgRoot 'plugins'
+    $v237WorkflowDir = Join-Path $v237CfgRoot 'workflow'
+    $v237ProjDir = Join-Path $tempRoot 'v237-proj'
+    $v237QaDir = Join-Path $tempRoot 'v237-qa'
+    New-Item -ItemType Directory -Path $v237LibDir, $v237PluginsDir, $v237WorkflowDir, (Join-Path $v237ProjDir '.opencode'), $v237QaDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v237CfgRoot 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v237LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v237PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v237WorkflowDir 'allowlist.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination (Join-Path $v237CfgRoot 'opencode-fallback.jsonc') -Force
+
+    $v237PluginUri = ([System.Uri]::new((Join-Path $v237PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $v237GuardUri = ([System.Uri]::new((Join-Path $v237LibDir 'workspace-guard.js'))).AbsoluteUri
+    $v237BqaEsc = $browserQaPath.Replace('\', '\\')
+    $v237CfgEsc = $v237CfgRoot.Replace('\', '\\')
+    $v237ProjEsc = $v237ProjDir.Replace('\', '\\')
+    $v237QaEsc = $v237QaDir.Replace('\', '\\')
+    $testV237Mjs = Join-Path $tempRoot 'test-v237-suite33.mjs'
+    $v237MjsBody = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import factoryRouterPlugin, { resolveAllowlistModelMeta } from "__PLUGIN_URI__";
+import { evaluateShellWorkspaceAccess, WorkspaceContainmentError } from "__GUARD_URI__";
+import { discoverBrowserBinary } from "__BQA_URI__";
+
+// 1. workspace-guard tight regex disambiguation: keep legit inline regex, block crafted $, \, and /.../g system paths
+assert.equal(
+  evaluateShellWorkspaceAccess({
+    command: 'node -e "const re = /^05\\d{8}$/; console.log(re.test(\'0512345678\'));"',
+    launchDir: "__PROJ_ESC__",
+    activeRoot: "__PROJ_ESC__",
+    configRoot: "__CFG_ESC__",
+  }).allowed,
+  true
+);
+for (const blockedCmd of [
+  "type /Windows/System32/drivers/etc/$hosts",
+  "type \\Windows\\System32\\cmd.exe$",
+  "type /Windows/System32/g",
+]) {
+  assert.throws(
+    () =>
+      evaluateShellWorkspaceAccess({
+        command: blockedCmd,
+        launchDir: "__PROJ_ESC__",
+        activeRoot: "__PROJ_ESC__",
+        configRoot: "__CFG_ESC__",
+      }),
+    (err) => err instanceof WorkspaceContainmentError,
+    "Must block crafted path traversal: " + blockedCmd
+  );
+}
+
+// 2. resolveAllowlistModelMeta dot/dash alias normalization
+const aliasAllow = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  models: {
+    "provA/model-a": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "alpha",
+      efficiency: "high",
+      role_scores: { maestro: 82, executor: 92, auditor: 80 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 82, executor_score: 92, auditor_score: 80 }, latency_ms: { p95: 9000 } },
+    },
+    "provB/north-mini-code-1.0": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "beta-alias",
+      efficiency: "high",
+      role_scores: { maestro: 80, executor: 85, auditor: 92 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 80, executor_score: 85, auditor_score: 92 }, latency_ms: { p95: 11000 } },
+    },
+    "provC/aud-c": {
+      cost_class: "zero_billing",
+      tier: 2,
+      family: "gamma",
+      efficiency: "high",
+      role_scores: { maestro: 79, executor: 78, auditor: 89 },
+      benchmark_evidence: { sample_count: 8, measured_scores: { maestro_score: 79, executor_score: 78, auditor_score: 89 }, latency_ms: { p95: 12000 } },
+    },
+  },
+};
+assert.equal(resolveAllowlistModelMeta(aliasAllow, "provB/north-mini-code-1-0")?.family, "beta-alias");
+assert.equal(resolveAllowlistModelMeta(aliasAllow, "provB/north-mini-code-1.0")?.family, "beta-alias");
+
+fs.writeFileSync(path.join("__CFG_ESC__", "workflow", "allowlist.json"), JSON.stringify(aliasAllow, null, 2), "utf8");
+const backupChain = Array.from({ length: 18 }, (_, i) => (i % 2 === 0 ? `provRec/m${i}` : `provAlt/m${i}`));
+const fb237 = {
+  enabled: true,
+  active_preset: "strict-free-no-copilot",
+  cooldown_seconds: 1,
+  timeout_seconds: 90,
+  max_total_fallback_seconds: 180,
+  max_fallback_attempts: 1,
+  retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+  fallback_models: ["provB/north-mini-code-1-0", ...backupChain, "provC/aud-c", "provA/model-a"],
+  agents: {
+    executor: {
+      timeout_seconds: 60,
+      max_total_fallback_seconds: 180,
+      fallback_models: ["provB/north-mini-code-1-0", ...backupChain, "provC/aud-c", "provA/model-a"],
+    },
+    auditor: { timeout_seconds: 75, max_total_fallback_seconds: 210, fallback_models: ["provB/north-mini-code-1-0", "provC/aud-c"] },
+  },
+};
+fs.writeFileSync(path.join("__CFG_ESC__", "opencode-fallback.jsonc"), JSON.stringify(fb237, null, 2), "utf8");
+
+const hooks237 = {};
+const switched237 = [];
+let eventCb237 = null;
+const sessModels237 = new Map([
+  ["parent-237", { agent: "maestro", model: { providerID: "opencode", id: "auto" } }],
+  ["child-sub-237", { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } }],
+  ["child-aud-237", { agent: "auditor", model: { providerID: "opencode", id: "iceman-free" } }],
+  ["cap-237", { agent: "executor", model: { providerID: "provRec", id: "seed" } }],
+]);
+const sessTexts237 = new Map();
+let subTool237 = null;
+let throwOnSubFollowUp = false;
+
+const dispose237 = await factoryRouterPlugin.setup({
+  location: { directory: "__PROJ_ESC__" },
+  session: {
+    hook: async (name, fn) => { hooks237[name] = fn; return { dispose: async () => {} }; },
+    get: async ({ sessionID }) => sessModels237.get(sessionID),
+    switchModel: async ({ sessionID, model }) => {
+      switched237.push({ sessionID, model });
+      const prev = sessModels237.get(sessionID) || { agent: "executor" };
+      sessModels237.set(sessionID, { agent: prev.agent, model });
+    },
+    prompt: async ({ sessionID }) => {
+      if (sessionID === "child-sub-237") {
+        setTimeout(() => {
+          eventCb237?.({ type: "session.step.started", data: { sessionID, agent: "executor", model: { providerID: "provB", id: "north-mini-code-1-0" } } });
+          eventCb237?.({ type: "session.step.ended", data: { sessionID } });
+          sessTexts237.set(sessionID, [{ type: "assistant", parts: [{ type: "text", text: "SUBAGENT_RECOVERED_AFTER_STEP_RESET" }] }]);
+          setTimeout(() => eventCb237?.({ type: "session.execution.succeeded", data: { sessionID } }), 25);
+        }, 35);
+      }
+    },
+    context: async ({ sessionID }) => sessTexts237.get(sessionID) || [],
+    wait: async () => {},
+  },
+  event: {
+    subscribe: async function* ({ signal } = {}) {
+      const queue = [];
+      eventCb237 = (evt) => queue.push(evt);
+      while (!signal || !signal.aborted) {
+        if (queue.length > 0) {
+          yield queue.shift();
+        } else {
+          await new Promise((r) => {
+            const t = setTimeout(r, 15);
+            t.unref?.();
+          });
+        }
+      }
+    },
+  },
+  tool: {
+    transform: async (cb) => {
+      const reg = new Map([[
+        "subagent",
+        {
+          id: "subagent",
+          name: "subagent",
+          execute: async (input) => {
+            if (throwOnSubFollowUp && input.sessionID === "child-sub-237") {
+              throwOnSubFollowUp = false;
+              eventCb237?.({ type: "session.execution.failed", data: { sessionID: "child-sub-237", model: { providerID: "provA", id: "model-a" }, error: { statusCode: 429, message: "rate limit" } } });
+              const err = new Error("HTTP 429 rate limit");
+              err.statusCode = 429;
+              throw err;
+            }
+            return { output: { sessionID: input.mockChildId, status: "completed" } };
+          },
+        },
+      ]]);
+      cb({ list: () => Array.from(reg.values()), update: (id, fn) => fn(reg.get(id)) });
+      subTool237 = reg.get("subagent");
+      return { dispose: async () => {} };
+    },
+  },
+});
+
+try {
+  for (let i = 0; i < 20 && !eventCb237; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(eventCb237, "event subscriber must initialize");
+
+  // 3. step.ended race guard + subagent totalRecoveryDispatches + alias-normalized cross-family update
+  await hooks237.prompt({ sessionID: "parent-237", prompt: { text: "Plan" } });
+  await subTool237.execute(
+    { agent: "executor", description: "spawn phase", sessionID: "child-sub-237", mockChildId: "child-sub-237" },
+    { sessionID: "parent-237" }
+  );
+  await hooks237.prompt({ sessionID: "child-sub-237", prompt: { text: "Run" } });
+  const initSub = switched237.find((s) => s.sessionID === "child-sub-237");
+  assert.equal(initSub?.model.providerID, "provA");
+  await hooks237.context({ sessionID: "child-sub-237", agent: "executor", model: initSub.model, messages: [] });
+
+  throwOnSubFollowUp = true;
+  const subRes = await subTool237.execute(
+    { agent: "executor", description: "run phase", sessionID: "child-sub-237", mockChildId: "child-sub-237" },
+    { sessionID: "parent-237" }
+  );
+  assert.equal(subRes?.metadata?.recoveredByFactoryRouter, true, "awaitSubagentFallbackRecovery must succeed via totalRecoveryDispatches even after step.ended resets attemptCount");
+  assert.match(subRes.content, /SUBAGENT_RECOVERED_AFTER_STEP_RESET/);
+
+  // Parent spawns auditor -> provB (beta-alias) has higher auditor_score (92), but executor fell back to provB/north-mini-code-1-0 -> resolved via alias normalization -> auditor must exclude beta-alias and pick provC!
+  await subTool237.execute(
+    { agent: "auditor", description: "audit", sessionID: "child-aud-237", mockChildId: "child-aud-237" },
+    { sessionID: "parent-237" }
+  );
+  await hooks237.prompt({ sessionID: "child-aud-237", prompt: { text: "Audit" } });
+  const audRes = switched237.find((s) => s.sessionID === "child-aud-237");
+  assert.equal(audRes?.model.providerID, "provC", "Auditor must exclude normalized post-fallback family beta-alias and pick provC, got " + JSON.stringify(audRes));
+
+  // 4. step.ended must NOT wipe attemptCount/fallbackStartedAtMs while awaitingExecution is still true; plus per-turn hard cap (15) halts spin
+  await hooks237.context({ sessionID: "cap-237", agent: "executor", model: { providerID: "provRec", id: "seed" }, messages: [] });
+  for (let step = 0; step < 15; step++) {
+    const beforeLen = switched237.length;
+    eventCb237({ type: "session.execution.failed", data: { sessionID: "cap-237", error: { statusCode: 503, message: "overloaded" } } });
+    for (let w = 0; w < 30 && switched237.length === beforeLen; w++) await new Promise((r) => setTimeout(r, 15));
+    assert.ok(switched237.length > beforeLen, "Dispatch " + (step + 1) + " should succeed");
+    // Premature step.ended while still awaitingExecution must NOT reset step state
+    eventCb237({ type: "session.step.ended", data: { sessionID: "cap-237" } });
+    // Complete real step to allow next attemptCount=0 cycle up to cap=15
+    const cur = sessModels237.get("cap-237").model;
+    eventCb237({ type: "session.step.started", data: { sessionID: "cap-237", agent: "executor", model: cur } });
+    eventCb237({ type: "session.step.ended", data: { sessionID: "cap-237" } });
+  }
+  const beforeCapLen = switched237.length;
+  eventCb237({ type: "session.execution.failed", data: { sessionID: "cap-237", error: { statusCode: 503, message: "overloaded" } } });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(switched237.length, beforeCapLen, "16th recovery dispatch in one turn must be halted by totalRecoveryDispatches safety cap");
+  const logRaw = fs.readFileSync(path.join("__CFG_ESC__", "factory-auto-router.log"), "utf8");
+  assert.match(logRaw, /"event":"fallback_recovery_cap_exceeded"/);
+} finally {
+  await dispose237();
+}
+
+// 5. browser-qa.mjs regression guard for double-escaped \\s+ and \\d on multi-column grid
+let hasBin = null;
+try { hasBin = discoverBrowserBinary(); } catch { hasBin = null; }
+if (hasBin) {
+  const realGridDir = path.join("__QA_ESC__", "real-grid");
+  fs.mkdirSync(realGridDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(realGridDir, "index.html"),
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>.grid{display:grid;gap:24px}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:768px){.md\\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}.gap-6{gap:1.5rem}</style></head><body><div class="grid grid-cols-2 md:grid-cols-4 gap-6"><div>1</div><div>2</div><div>3</div><div>4</div></div></body></html>',
+    "utf8"
+  );
+  const resGrid = spawnSync(process.execPath, ["__BQA_ESC__", "--dir", realGridDir, "--expect-rtl", "--viewports", "1440x900", "--json"], { encoding: "utf8", timeout: 60000 });
+  assert.equal(resGrid.status, 0, "Real responsive grid-cols-2 md:grid-cols-4 must pass browser-qa: " + resGrid.stdout);
+  const jsonGrid = JSON.parse(resGrid.stdout);
+  assert.equal(jsonGrid.checks[0].unappliedUtilityClasses.length, 0, "Must report zero unappliedUtilityClasses on real 4-col grid, got " + JSON.stringify(jsonGrid.checks[0].unappliedUtilityClasses));
+}
+
+console.log("V237_SUITE33_TESTS_OK");
+'@
+    $v237MjsBody = $v237MjsBody.
+        Replace('__PLUGIN_URI__', $v237PluginUri).
+        Replace('__GUARD_URI__', $v237GuardUri).
+        Replace('__BQA_URI__', $browserQaUri).
+        Replace('__BQA_ESC__', $v237BqaEsc).
+        Replace('__CFG_ESC__', $v237CfgEsc).
+        Replace('__PROJ_ESC__', $v237ProjEsc).
+        Replace('__QA_ESC__', $v237QaEsc)
+    Write-Utf8NoBom -Path $testV237Mjs -Content $v237MjsBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v237Out = (& $nodeCmd.Source $testV237Mjs 2>&1 | Out-String)
+        $v237Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v237Exit -eq 0) -and ($v237Out -match 'V237_SUITE33_TESTS_OK')) ("v2.3.7 Debate Review hardening (regex guard, step.ended race & cap, alias normalization, browser-qa grid fix) passed ($($v237Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 32 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, and v2.3.6 Stress-4 hardening assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 33 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, and v2.3.7 Debate-Review hardening assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -1197,7 +1197,7 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
         }
 
         const unappliedUtilityClasses = [];
-        const twUtilityRe = /^(?:items-|justify-|gap-|grid-cols-|space-[xy]-|p-\d|px-\d|py-\d|mt-\d|mb-\d|mx-|rounded-(?:sm|md|lg|xl|2xl|3xl|full)$|bg-|text-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|center|left|right)|(?:sm|md|lg|xl):)/;
+        const twUtilityRe = /^(?:items-|justify-|gap-|grid-cols-|space-[xy]-|p-\\d|px-\\d|py-\\d|mt-\\d|mb-\\d|mx-|rounded-(?:sm|md|lg|xl|2xl|3xl|full)$|bg-|text-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|center|left|right)|(?:sm|md|lg|xl):)/;
         const classedEls = Array.from(document.querySelectorAll('body [class]')).slice(0, 300);
         for (const el of classedEls) {
           if (unappliedUtilityClasses.length >= 15) break;
@@ -1214,26 +1214,26 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
             miss = { expected: 'display:flex', actual: disp };
           } else if (clsList.includes('grid') && !disp.includes('grid')) {
             miss = { expected: 'display:grid', actual: disp };
-          } else if (clsList.some((c) => /^grid-cols-[2-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)grid-cols-1$/)) {
-            const tracks = String(cs.gridTemplateColumns || '').trim().split(/\s+/).filter(Boolean);
+          } else if (clsList.some((c) => /^grid-cols-[2-9]\\d*$/.test(c)) && !hasOverride(/(?:^|:)grid-cols-1$/)) {
+            const tracks = String(cs.gridTemplateColumns || '').trim().split(/\\s+/).filter(Boolean);
             if (!cs.gridTemplateColumns || cs.gridTemplateColumns === 'none' || tracks.length < 2) {
               miss = { expected: 'grid-cols>=2', actual: cs.gridTemplateColumns || 'none' };
             }
-          } else if ((disp.includes('flex') || disp.includes('grid')) && clsList.some((c) => /^gap-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)gap-0$/)) {
+          } else if ((disp.includes('flex') || disp.includes('grid')) && clsList.some((c) => /^gap-[1-9]\\d*$/.test(c)) && !hasOverride(/(?:^|:)gap-0$/)) {
             const cg = cs.columnGap || 'normal';
             const rg = cs.rowGap || 'normal';
             if ((cg === 'normal' || parseFloat(cg) === 0) && (rg === 'normal' || parseFloat(rg) === 0)) {
               miss = { expected: 'gap>0', actual: rg + '/' + cg };
             }
-          } else if (clsList.some((c) => /^p-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)p-0$/)) {
+          } else if (clsList.some((c) => /^p-[1-9]\\d*$/.test(c)) && !hasOverride(/(?:^|:)p-0$/)) {
             if (parseFloat(cs.paddingTop) === 0 && parseFloat(cs.paddingLeft) === 0) {
               miss = { expected: 'padding>0', actual: '0px' };
             }
-          } else if (clsList.some((c) => /^px-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)px-0$/)) {
+          } else if (clsList.some((c) => /^px-[1-9]\\d*$/.test(c)) && !hasOverride(/(?:^|:)px-0$/)) {
             if (parseFloat(cs.paddingLeft) === 0 && parseFloat(cs.paddingRight) === 0) {
               miss = { expected: 'padding-x>0', actual: '0px' };
             }
-          } else if (clsList.some((c) => /^py-[1-9]\d*$/.test(c)) && !hasOverride(/(?:^|:)py-0$/)) {
+          } else if (clsList.some((c) => /^py-[1-9]\\d*$/.test(c)) && !hasOverride(/(?:^|:)py-0$/)) {
             if (parseFloat(cs.paddingTop) === 0 && parseFloat(cs.paddingBottom) === 0) {
               miss = { expected: 'padding-y>0', actual: '0px' };
             }
