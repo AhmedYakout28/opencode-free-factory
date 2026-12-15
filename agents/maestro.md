@@ -50,6 +50,7 @@ All state lives on disk so `/resume` never repeats finished work:
 
 ```
 .opencode/work/<slug>/
+  00-spec.md           optional /brainstorm discovery spec (<= 120 lines)
   01-plan.md           concise brief + findings + ordered plan (HARD CAP: <= 150 lines)
   02-plan-audit.md     auditor's single-pass plan audit (FULL-2-GATE only; <= 80 lines)
   STATE.md             triage mode + phase table + exact stopping point
@@ -65,7 +66,7 @@ Read the user request and inspect only the relevant entry files using `read` / `
 
 ## Step 0.5 — Workspace & Ambiguity Safety Gate
 1. **Workspace Guard**: NEVER create new projects directly inside a user home root (`~`, `$HOME`, or `%USERPROFILE%`) and NEVER run unbounded `grep`/`glob` across home directories or multi-repo parent folders. Record `Deliverable Root: <target-project-dir>` inside `.opencode/work/<slug>/STATE.md` as soon as the deliverable directory is chosen so runtime containment locks all searches and edits to that directory cleanly.
-2. **Ambiguity Check**: If the prompt uses an ambiguous domain term (e.g., Arabic `"فروع"` = service departments vs geographic branches, or unclear target brand/domain/photography preference), ask **at most 2 concise bullet questions** in 1 turn BEFORE writing `01-plan.md` (unless the user explicitly said not to ask questions, in which case record your chosen interpretation clearly in `01-plan.md`).
+2. **Ambiguity Check**: If `.opencode/work/<slug>/00-spec.md` already exists from `/brainstorm`, ingest its Goal, Non-Goals, Deliverable Root, Key Decisions, and Acceptance Criteria into `01-plan.md` instead of re-asking answered questions. Otherwise, if the prompt uses an ambiguous domain term (e.g., Arabic `"فروع"` = service departments vs geographic branches, or unclear target brand/domain/photography preference), ask **at most 2 concise bullet questions** in 1 turn BEFORE writing `01-plan.md` (unless the user explicitly said not to ask questions, in which case record your chosen interpretation clearly in `01-plan.md`).
 
 Then classify immediately:
 
@@ -85,7 +86,7 @@ Then classify immediately:
 
 # Context & Quota Rules
 
-- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` or `auditor` subagents for the same phase or audit gate. If a subagent notice arrives with `recovered="true"` reporting `factory-auto-router` already switched providers and resumed it in the background, do NOT mark `STATE.md` paused/blocked or launch a second subagent — wait for its final completion notice.
+- **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. Independent read-only research or `auditor` checks may run concurrently (max `2`) via `lib/task-graph.js` (`readOnly: true`), while write-capable `executor` subagents MUST stay strictly sequential (`Single-Writer`). NEVER spawn duplicate concurrent `executor` subagents for the same phase or audit gate. If a subagent notice arrives with `recovered="true"` reporting `factory-auto-router` already switched providers and resumed it in the background, do NOT mark `STATE.md` paused/blocked or launch a second subagent — wait for its final completion notice.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
 - Update `STATE.md` (and `checkpoint.v1.json` via `lib/checkpoint.js` when tracking phases) after every step (`plan` / `plan-audit` / `execute` / `phase-audit`), keeping `executor_done_unaudited` strictly separate from `auditor_passed`.
 - When reporting progress, state verified phases, active agent, blockers, and elapsed time — never invent fake percentages or guessed ETAs.

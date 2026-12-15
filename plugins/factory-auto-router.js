@@ -45,6 +45,14 @@ import {
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
 import { selectSkillsForTask } from "../lib/skill-router.js";
 import {
+  DEFAULT_MAX_READONLY_CONCURRENCY,
+  TaskGraphError,
+  validateTaskGraph,
+  assertParallelBatchSafe,
+  planExecutionWaves,
+  executeTaskGraph,
+} from "../lib/task-graph.js";
+import {
   ExecutorConcurrencyError,
   isWriteCapableAgent,
   isTempQaArtifactPath,
@@ -106,6 +114,12 @@ export {
   createWatchdog,
   cleanupVerifiedOrphanPreview,
   selectSkillsForTask,
+  DEFAULT_MAX_READONLY_CONCURRENCY,
+  TaskGraphError,
+  validateTaskGraph,
+  assertParallelBatchSafe,
+  planExecutionWaves,
+  executeTaskGraph,
 };
 
 const PLUGIN_ID = "factory-auto-router";
@@ -693,6 +707,13 @@ export default {
       } catch {}
     }
     const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
+    const rawMaxRo = Number(ctx && ctx.maxReadOnlySubagents);
+    const maxReadOnlySubagents =
+      Number.isFinite(rawMaxRo) && rawMaxRo >= 1
+        ? Math.min(DEFAULT_MAX_READONLY_CONCURRENCY, Math.floor(rawMaxRo))
+        : DEFAULT_MAX_READONLY_CONCURRENCY;
+    const activeReadOnlySubagents = new Map();
+    let readOnlySlotSeq = 0;
     const wdStallMs = Number(ctx && ctx.watchdogStallThresholdMs);
     const wdToolMs = Number(ctx && ctx.watchdogToolGraceMs);
     const wdPollMsRaw = Number((ctx && ctx.watchdogPollIntervalMs) ?? process.env.OPENCODE_WATCHDOG_POLL_MS);
@@ -740,6 +761,49 @@ export default {
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
+
+    const releaseReadOnlyByChild = (childId) => {
+      if (!childId) return false;
+      let removed = false;
+      for (const [slotId, entry] of activeReadOnlySubagents.entries()) {
+        if (entry && entry.childSessionID === childId) {
+          activeReadOnlySubagents.delete(slotId);
+          removed = true;
+        }
+      }
+      return removed;
+    };
+
+    const cancelReadOnlyChildrenForParent = async (parentId, reason = "parent_interrupted") => {
+      if (!parentId) return 0;
+      const toCancel = [];
+      for (const [slotId, entry] of activeReadOnlySubagents.entries()) {
+        if (entry && entry.parentSessionID === parentId) {
+          activeReadOnlySubagents.delete(slotId);
+          if (entry.childSessionID) {
+            toCancel.push(entry);
+          }
+        }
+      }
+      for (const entry of toCancel) {
+        appendAutoLog(configRoot, {
+          event: "readonly_subagent_cancelled",
+          parentSessionID: parentId,
+          childSessionID: entry.childSessionID,
+          agent: entry.agent,
+          reason,
+        });
+        if (ctx.session && typeof ctx.session.interrupt === "function") {
+          try {
+            await ctx.session.interrupt(
+              { sessionID: entry.childSessionID, resume: false },
+              { signal: controller.signal }
+            );
+          } catch {}
+        }
+      }
+      return toCancel.length;
+    };
 
     const syncDiskCooldowns = (nowMs = Date.now()) => {
       const persisted = loadCooldownState(cooldownStatePath, nowMs);
@@ -1996,6 +2060,12 @@ export default {
                   const inferredModel = event.data.model ? formatModelRef(event.data.model) : "";
                   st = getSessionState(sessionID, inferredAgent, inferredModel);
                 } else {
+                  if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
+                    releaseReadOnlyByChild(sessionID);
+                    void cancelReadOnlyChildrenForParent(sessionID, event.type);
+                  } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+                    releaseReadOnlyByChild(sessionID);
+                  }
                   if (bgLeaseOnly) {
                     if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
                       finalizeLease(bgLeaseOnly, [sessionID], "interrupted");
@@ -2153,6 +2223,8 @@ export default {
                 if (bgLease) {
                   finalizeLease(bgLease, [sessionID], "interrupted");
                 }
+                releaseReadOnlyByChild(sessionID);
+                void cancelReadOnlyChildrenForParent(sessionID, event.type);
                 if (event.type === "session.deleted") {
                   watchdog.clearSession(sessionID);
                   loggedWatchdogRecoveries.delete(sessionID);
@@ -2185,6 +2257,7 @@ export default {
                 if (bgLease) {
                   finalizeLease(bgLease, [sessionID], "success");
                 }
+                releaseReadOnlyByChild(sessionID);
               }
             }
           } catch {
@@ -2326,41 +2399,82 @@ export default {
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
                   const sessId = context && context.sessionID ? context.sessionID : "";
+                  const targetAgent = input && input.agent ? String(input.agent) : "";
                   const requestedChildId =
                     input && typeof input.sessionID === "string" ? input.sessionID.trim() : "";
                   const subScope = resolveSessionScope(sessId, "subagent", input);
                   const launchDir = subScope.launchDir;
                   const deliverableRoot = subScope.activeRoot;
                   const workDir = path.join(launchDir, ".opencode", "work");
+                  const isReadOnlySubagent = !isWriteCapableAgent(targetAgent);
+                  let readOnlySlotId = "";
+                  let isReadOnlyFollowUp = false;
                   let lease = null;
-                  try {
-                    lease = executorGuard.acquire({
-                      sessionID: sessId,
-                      parentSessionID: sessId,
-                      targetChildSessionID: requestedChildId,
-                      agent: input && input.agent ? input.agent : "",
-                      description: input && input.description ? input.description : "",
-                      lockPath: executorLockPath,
-                      workDir,
-                      deliverableRoot,
-                    });
-                  } catch (err) {
-                    if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {
-                      appendAutoLog(configRoot, {
-                        event: "executor_concurrency_blocked",
-                        sessionID: sessId || undefined,
-                        agent: input && input.agent ? input.agent : "executor",
-                        activeSessionID: err.activeSessionID,
-                        activeDescription: err.activeDescription,
+                  if (isReadOnlySubagent) {
+                    if (requestedChildId) {
+                      for (const [sid, entry] of activeReadOnlySubagents.entries()) {
+                        if (entry && entry.childSessionID === requestedChildId) {
+                          readOnlySlotId = sid;
+                          isReadOnlyFollowUp = true;
+                          break;
+                        }
+                      }
+                    }
+                    if (!readOnlySlotId) {
+                      if (activeReadOnlySubagents.size >= maxReadOnlySubagents) {
+                        appendAutoLog(configRoot, {
+                          event: "readonly_concurrency_blocked",
+                          sessionID: sessId || undefined,
+                          agent: targetAgent || "readonly",
+                          activeCount: activeReadOnlySubagents.size,
+                          limit: maxReadOnlySubagents,
+                        });
+                        throw new TaskGraphError(
+                          "READONLY_CONCURRENCY_LIMIT",
+                          `Read-only subagent concurrency limit reached (${activeReadOnlySubagents.size}/${maxReadOnlySubagents}).`,
+                          { activeCount: activeReadOnlySubagents.size, limit: maxReadOnlySubagents, agent: targetAgent || "readonly" }
+                        );
+                      }
+                      readOnlySlotSeq += 1;
+                      readOnlySlotId = `ro-${Date.now()}-${readOnlySlotSeq}`;
+                      activeReadOnlySubagents.set(readOnlySlotId, {
+                        parentSessionID: sessId,
+                        childSessionID: requestedChildId,
+                        agent: targetAgent || "readonly",
+                        startedAtMs: Date.now(),
                       });
                     }
-                    throw err;
+                  } else {
+                    try {
+                      lease = executorGuard.acquire({
+                        sessionID: sessId,
+                        parentSessionID: sessId,
+                        targetChildSessionID: requestedChildId,
+                        agent: targetAgent,
+                        description: input && input.description ? input.description : "",
+                        lockPath: executorLockPath,
+                        workDir,
+                        deliverableRoot,
+                      });
+                    } catch (err) {
+                      if (err && err.code === "EXECUTOR_CONCURRENCY_BLOCKED") {
+                        appendAutoLog(configRoot, {
+                          event: "executor_concurrency_blocked",
+                          sessionID: sessId || undefined,
+                          agent: targetAgent || "executor",
+                          activeSessionID: err.activeSessionID,
+                          activeDescription: err.activeDescription,
+                        });
+                      }
+                      throw err;
+                    }
                   }
 
                   let childSessionID = requestedChildId;
                   let handedOffBackground = Boolean(
                     lease && lease.isFollowUp && childSessionID && backgroundExecutorLeases.has(childSessionID)
                   );
+                  let handedOffBackgroundReadOnly = false;
                   let exitReason = "success";
                   let abortFinalizePromise = null;
 
@@ -2388,6 +2502,10 @@ export default {
                     }
                     if (lease && !lease.isFollowUp) {
                       executorGuard.bindChildSession(lease.leaseId, childSessionID);
+                    }
+                    if (readOnlySlotId && activeReadOnlySubagents.has(readOnlySlotId)) {
+                      const roEntry = activeReadOnlySubagents.get(readOnlySlotId);
+                      if (roEntry) roEntry.childSessionID = childSessionID;
                     }
                   };
                   if (childSessionID) {
@@ -2529,6 +2647,9 @@ export default {
                         backgroundExecutorLeases.set(childSessionID, lease);
                       }
                     }
+                    if (readOnlySlotId && isBgRunning && childSessionID) {
+                      handedOffBackgroundReadOnly = true;
+                    }
                     return result;
                   } catch (err) {
                     const recovered = await awaitSubagentFallbackRecovery(childSessionID, err);
@@ -2550,6 +2671,9 @@ export default {
                       await abortFinalizePromise;
                     } else if (lease && !lease.isFollowUp && !handedOffBackground) {
                       await finalizeLease(lease, [childSessionID], exitReason);
+                    }
+                    if (readOnlySlotId && !isReadOnlyFollowUp && !handedOffBackgroundReadOnly) {
+                      activeReadOnlySubagents.delete(readOnlySlotId);
                     }
                   }
                 };
@@ -2586,6 +2710,7 @@ export default {
       inheritedAutoChildren.clear();
       sessionLastExecutorFamily.clear();
       sessionBindings.clear();
+      activeReadOnlySubagents.clear();
       cooldownMap.clear();
       availableModels.clear();
       recentCooldownRecords.clear();

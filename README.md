@@ -178,9 +178,9 @@ opencode-free-factory/
 ├── AGENTS.md                        # Portable global agent rules & Tier-S auto-skill table
 ├── opencode.json                    # Active v2 config (opencode-dcp; factory-auto-router auto-loaded)
 ├── opencode-fallback.jsonc          # Deterministic round-robin fallback chains (strict-free default)
-├── lib/                             # Cooldown fallback, Workspace Guard, and Executor Guard modules
+├── lib/                             # Cooldown fallback, guards, telemetry, checkpoint, watchdog, skill-router & task-graph
 ├── agents/                          # Lean 3-role crew: maestro.md, executor.md, auditor.md
-├── commands/                        # /build and /resume workflow entrypoints
+├── commands/                        # /build, /resume, /brainstorm, and /factory-status entrypoints
 ├── plugins/factory-auto-router.js   # Unified opencode/auto router, failover, cooldown & guards
 ├── skills/                          # 4 bundled Tier-S skills (< 35 lines each)
 └── workflow/                        # PS 5.1 & PS 7 deploy, health-check, browser-qa.mjs, sync, connect, smoke & test suites
@@ -191,7 +191,7 @@ opencode-free-factory/
 ## Documentation & Regression Suite
 
 - [Workflow Operations Guide](./workflow/README.md) — Health checks, model switching, provider sync (`-ProbeLive`), and live smoke tests
-- [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills, Dynamic Skill Auto-Discovery, and the 10-skill community catalog
+- [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills, Dynamic Skill Auto-Discovery, and the 18-skill categorized community catalog
 - [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — 14 supported zero-card free providers & extra gateways
 - [Model Benchmarks Guide](./workflow/MODEL-BENCHMARKS-GUIDE.md) — Role-weighted scoring across `maestro`, `executor`, and `auditor`
 - [Round 004 Seera Coffee Forensic Report](./ai-collab/rounds/004/codex-review-brief.md) — Complete `19`-session telemetry, root causes, and `v2.3` Co-Design Gate 1

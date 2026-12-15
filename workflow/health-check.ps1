@@ -45,6 +45,7 @@ $requiredFiles = @(
     'lib\checkpoint.js',
     'lib\watchdog.js',
     'lib\skill-router.js',
+    'lib\task-graph.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
@@ -76,6 +77,7 @@ $requiredFiles = @(
     'agents\auditor.md',
     'commands\build.md',
     'commands\resume.md',
+    'commands\brainstorm.md',
     'commands\factory-status.md'
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
