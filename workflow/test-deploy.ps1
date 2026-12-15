@@ -6452,6 +6452,7 @@ import {
 } from "__EG_URI__";
 import {
   getActiveAbandonedWriteCount,
+  forceReleaseAbandonedWrites,
   executeTaskGraph,
 } from "__TG_URI__";
 import {
@@ -6512,20 +6513,26 @@ const cliAudRes = spawnSync(process.execPath, [cpCliPath, "mark-auditor", cpWork
 assert.equal(cliAudRes.status, 0);
 assert.equal(JSON.parse(cliAudRes.stdout).gitHeadSha, customSha);
 
-acquireResumeLock(cpWork, { ownerId: "real-owner" });
+acquireResumeLock(cpWork, { ownerId: "  real-owner  " });
 assert.equal(releaseResumeLock(cpWork, ""), false, "empty ownerId must NOT delete lock");
 assert.equal(releaseResumeLock(cpWork, null), false, "null ownerId must NOT delete lock");
 assert.equal(fs.existsSync(path.join(cpWork, "checkpoint.resume.lock")), true);
 assert.equal(spawnSync(process.execPath, [cpCliPath, "unlock", cpWork], { encoding: "utf8" }).status, 1);
-assert.equal(releaseResumeLock(cpWork, "real-owner"), true);
+assert.equal(releaseResumeLock(cpWork, "real-owner"), true, "trimmed acquireResumeLock ownerId must match trimmed release");
 
+const stateMdAfterWrite = fs.readFileSync(path.join(cpWork, "STATE.md"), "utf8");
+assert.match(stateMdAfterWrite, /\*\*Started At\*\*/);
+const expectedSavedStartedAt = cp.startedAt;
 fs.unlinkSync(path.join(cpWork, "checkpoint.v1.json"));
 fs.unlinkSync(path.join(cpWork, "checkpoint.v1.json.bak"));
-fs.writeFileSync(path.join(cpWork, "phase-1-report.md"), "# Report\n", "utf8");
+await new Promise((r) => setTimeout(r, 25));
+fs.writeFileSync(path.join(cpWork, "phase-1-report.md"), "# Report Updated\n", "utf8");
 const rec1 = readCheckpoint(cpWork).checkpoint;
 await new Promise((r) => setTimeout(r, 25));
+fs.writeFileSync(path.join(cpWork, "phase-1-report.md"), "# Report Updated Again\n", "utf8");
 const rec2 = readCheckpoint(cpWork).checkpoint;
 assert.equal(rec1.workflowId, rec2.workflowId, "reconstructed workflowId must be deterministic across reads");
+assert.equal(rec1.startedAt, expectedSavedStartedAt, "reconstructed startedAt must preserve STATE.md Started At across artifact rewrites");
 assert.equal(rec1.startedAt, rec2.startedAt, "reconstructed startedAt must remain stable across reads");
 
 // 2. P1: executor-guard fail-closed READ_ONLY_AGENTS allowlist + router subagent Single-Writer
@@ -6748,6 +6755,67 @@ await new Promise((r) => setTimeout(r, 25));
 assert.equal(getActiveAbandonedWriteCount("ws-ab-test"), 0);
 const postSettleRes = await executeTaskGraph([{ id: "after-settle", readOnly: false, agent: "executor" }], async () => "ok", { workspaceKey: "ws-ab-test" });
 assert.equal(postSettleRes.ok, true);
+
+// Debate F1+F2: never-settling abandoned write with abandonedWriteTtlMs + projectSlug scope isolation + forceReleaseAbandonedWrites
+const ttlAbCtrl = new AbortController();
+setTimeout(() => ttlAbCtrl.abort(), 15);
+const ttlAbRes = await executeTaskGraph(
+  [{ id: "stuck-forever", readOnly: false, agent: "executor" }],
+  async () => await new Promise(() => {}),
+  { signal: ttlAbCtrl.signal, abortGraceMs: 25, abandonedWriteTtlMs: 80, projectSlug: "proj-iso-a", configRoot: cfgRoot }
+);
+assert.equal(ttlAbRes.summary.abandonedWriteTasks, 1);
+await assert.rejects(
+  executeTaskGraph([{ id: "same-proj-blocked", readOnly: false }], async () => "ok", { projectSlug: "proj-iso-a", configRoot: cfgRoot }),
+  (e) => e instanceof ExecutorConcurrencyError
+);
+const blkEvts = readRecentTelemetryEvents(cfgRoot, { limit: 20 });
+assert.equal(blkEvts.some((e) => e.event === "task_graph_write_blocked"), true);
+// Separate projectSlug must NOT be blocked
+const otherProjRes = await executeTaskGraph([{ id: "other-proj-ok", readOnly: false }], async () => "ok", { projectSlug: "proj-iso-b" });
+assert.equal(otherProjRes.ok, true);
+// TTL expiry automatically unlocks stuck write
+await new Promise((r) => setTimeout(r, 95));
+const afterTtlRes = await executeTaskGraph([{ id: "after-ttl", readOnly: false }], async () => "ok", { projectSlug: "proj-iso-a" });
+assert.equal(afterTtlRes.ok, true);
+// Manual forceReleaseAbandonedWrites immediately unlocks
+const manAbCtrl = new AbortController();
+setTimeout(() => manAbCtrl.abort(), 15);
+await executeTaskGraph([{ id: "manual-stuck", readOnly: false }], async () => await new Promise(() => {}), { signal: manAbCtrl.signal, abortGraceMs: 25, workspaceKey: "ws-manual" });
+assert.equal(getActiveAbandonedWriteCount("ws-manual"), 1);
+assert.equal(forceReleaseAbandonedWrites("ws-manual"), 1);
+assert.equal(getActiveAbandonedWriteCount("ws-manual"), 0);
+
+// Debate F5: throwing skillsRoots must NOT abort subagent dispatch or prompt route
+const throwingSkillsRoots = new Proxy([], { get() { throw new Error("corrupt skillsRoots"); } });
+const f5Tools = new Map();
+const disposeF5 = await routerPlugin.setup({
+  location: { directory: projRoot },
+  skillsRoots: throwingSkillsRoots,
+  session: { hook: async () => ({ dispose: async () => {} }) },
+  tool: {
+    transform: async (fn) => {
+      const editor = {
+        list: () => [{ id: "subagent", name: "subagent" }],
+        update: (_id, updater) => {
+          const t = { execute: async () => ({ output: { sessionID: "f5-child", status: "completed" } }) };
+          updater(t);
+          f5Tools.set("subagent", t);
+        },
+      };
+      fn(editor);
+      return { dispose: async () => {} };
+    },
+  },
+});
+try {
+  const f5Res = await f5Tools.get("subagent").execute({ agent: "auditor", description: "Check resilient dispatch" }, { sessionID: "f5-parent" });
+  assert.equal(f5Res.output.status, "completed", "advisory skill selection failure must NOT abort subagent dispatch");
+  const f5Log = fs.readFileSync(path.join(cfgRoot, "factory-auto-router.log"), "utf8");
+  assert.match(f5Log, /"event":"skill_select_error"/);
+} finally {
+  await disposeF5();
+}
 
 // 5. P1: adaptive-ranking unattributed cooldown propagation + baseScore >= 70 fast filter + fail-closed A/B quality gates
 const unattrMetrics = summarizeTelemetryRouteMetrics([

@@ -1116,28 +1116,39 @@ export default {
     } = {}) => {
       const text = String(taskText || "").trim();
       if (!text) return null;
-      const installedSkills = getCachedInstalledSkills(nowMs);
-      if (!Array.isArray(installedSkills) || installedSkills.length === 0) return null;
-      const mappedRole = mapAgentToRole(agentName);
-      const skillRole = mappedRole === "global" ? "executor" : mappedRole;
-      const selection = selectSkillsForTask({
-        role: skillRole,
-        taskText: text,
-        installedSkills,
-        maxSkills: 3,
-      });
-      const names = Array.isArray(selection.recommended) ? selection.recommended.map((s) => s.name) : [];
-      if (names.length > 0) {
+      try {
+        const installedSkills = getCachedInstalledSkills(nowMs);
+        if (!Array.isArray(installedSkills) || installedSkills.length === 0) return null;
+        const mappedRole = mapAgentToRole(agentName);
+        const skillRole = mappedRole === "global" ? "executor" : mappedRole;
+        const selection = selectSkillsForTask({
+          role: skillRole,
+          taskText: text,
+          installedSkills,
+          maxSkills: 3,
+        });
+        const names = Array.isArray(selection.recommended) ? selection.recommended.map((s) => s.name) : [];
+        if (names.length > 0) {
+          appendAutoLog(configRoot, {
+            event: "skill_selected",
+            sessionID,
+            stage,
+            agent: agentName || skillRole,
+            role: skillRole,
+            recommended: names,
+          });
+        }
+        return { role: skillRole, recommended: names, alwaysOn: selection.alwaysOn || [] };
+      } catch (err) {
         appendAutoLog(configRoot, {
-          event: "skill_selected",
+          event: "skill_select_error",
           sessionID,
           stage,
-          agent: agentName || skillRole,
-          role: skillRole,
-          recommended: names,
+          agent: agentName || "",
+          error: err && err.message ? err.message : String(err),
         });
+        return null;
       }
-      return { role: skillRole, recommended: names, alwaysOn: selection.alwaysOn || [] };
     };
 
     const getSessionWatchdogBudget = (st, agentName, modelRef) => {
