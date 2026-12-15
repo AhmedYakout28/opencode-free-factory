@@ -712,6 +712,9 @@ export default {
       Number.isFinite(rawMaxRo) && rawMaxRo >= 1
         ? Math.min(DEFAULT_MAX_READONLY_CONCURRENCY, Math.floor(rawMaxRo))
         : DEFAULT_MAX_READONLY_CONCURRENCY;
+    const rawRoTtlMs = Number(ctx && ctx.readOnlySlotTtlMs);
+    const readOnlySlotTtlMs =
+      Number.isFinite(rawRoTtlMs) && rawRoTtlMs >= 10 ? Math.round(rawRoTtlMs) : 10 * 60 * 1000;
     const activeReadOnlySubagents = new Map();
     let readOnlySlotSeq = 0;
     const wdStallMs = Number(ctx && ctx.watchdogStallThresholdMs);
@@ -761,6 +764,24 @@ export default {
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
+
+    const sweepStaleReadOnlySlots = (nowMs = Date.now()) => {
+      let swept = 0;
+      for (const [slotId, entry] of activeReadOnlySubagents.entries()) {
+        if (!entry || nowMs - (Number(entry.startedAtMs) || 0) >= readOnlySlotTtlMs) {
+          activeReadOnlySubagents.delete(slotId);
+          swept += 1;
+          appendAutoLog(configRoot, {
+            event: "readonly_slot_expired",
+            slotId,
+            parentSessionID: entry ? entry.parentSessionID : undefined,
+            childSessionID: entry ? entry.childSessionID : undefined,
+            agent: entry ? entry.agent : "readonly",
+          });
+        }
+      }
+      return swept;
+    };
 
     const releaseReadOnlyByChild = (childId) => {
       if (!childId) return false;
@@ -2399,48 +2420,77 @@ export default {
                 if (typeof nativeExecute !== "function") return;
                 t.execute = async (input, context) => {
                   const sessId = context && context.sessionID ? context.sessionID : "";
-                  const targetAgent = input && input.agent ? String(input.agent) : "";
+                  const rawAgent = input && typeof input.agent === "string" ? input.agent.trim() : "";
+                  const effectiveAgent = rawAgent || (input && input.readOnly === true ? "readonly" : "build");
                   const requestedChildId =
                     input && typeof input.sessionID === "string" ? input.sessionID.trim() : "";
                   const subScope = resolveSessionScope(sessId, "subagent", input);
                   const launchDir = subScope.launchDir;
                   const deliverableRoot = subScope.activeRoot;
                   const workDir = path.join(launchDir, ".opencode", "work");
-                  const isReadOnlySubagent = !isWriteCapableAgent(targetAgent);
+                  const isReadOnlySubagent = !isWriteCapableAgent(effectiveAgent);
+                  const normRoAgent = effectiveAgent.toLowerCase();
                   let readOnlySlotId = "";
-                  let isReadOnlyFollowUp = false;
                   let lease = null;
                   if (isReadOnlySubagent) {
+                    sweepStaleReadOnlySlots();
                     if (requestedChildId) {
                       for (const [sid, entry] of activeReadOnlySubagents.entries()) {
                         if (entry && entry.childSessionID === requestedChildId) {
                           readOnlySlotId = sid;
-                          isReadOnlyFollowUp = true;
+                          entry.startedAtMs = Date.now();
                           break;
                         }
                       }
                     }
                     if (!readOnlySlotId) {
-                      if (activeReadOnlySubagents.size >= maxReadOnlySubagents) {
+                      if (
+                        normRoAgent === "auditor" &&
+                        [...activeReadOnlySubagents.values()].some((entry) => entry && entry.agent === "auditor")
+                      ) {
                         appendAutoLog(configRoot, {
                           event: "readonly_concurrency_blocked",
                           sessionID: sessId || undefined,
-                          agent: targetAgent || "readonly",
+                          agent: "auditor",
+                          reason: "single_auditor_limit",
                           activeCount: activeReadOnlySubagents.size,
-                          limit: maxReadOnlySubagents,
+                          limit: 1,
                         });
                         throw new TaskGraphError(
                           "READONLY_CONCURRENCY_LIMIT",
-                          `Read-only subagent concurrency limit reached (${activeReadOnlySubagents.size}/${maxReadOnlySubagents}).`,
-                          { activeCount: activeReadOnlySubagents.size, limit: maxReadOnlySubagents, agent: targetAgent || "readonly" }
+                          "Only 1 concurrent 'auditor' subagent is allowed to prevent artifact races.",
+                          { activeCount: activeReadOnlySubagents.size, limit: 1, agent: "auditor", reason: "single_auditor_limit" }
                         );
+                      }
+                      const nextCandidateId = `ro-${Date.now()}-${readOnlySlotSeq + 1}`;
+                      const candidateBatch = [
+                        ...[...activeReadOnlySubagents.entries()].map(([id, entry]) => ({
+                          id,
+                          readOnly: true,
+                          agent: (entry && entry.agent) || "readonly",
+                        })),
+                        { id: nextCandidateId, readOnly: true, agent: normRoAgent },
+                      ];
+                      try {
+                        assertParallelBatchSafe(candidateBatch, { maxReadOnlyConcurrency: maxReadOnlySubagents });
+                      } catch (err) {
+                        if (err && err.code === "READONLY_CONCURRENCY_LIMIT") {
+                          appendAutoLog(configRoot, {
+                            event: "readonly_concurrency_blocked",
+                            sessionID: sessId || undefined,
+                            agent: normRoAgent,
+                            activeCount: activeReadOnlySubagents.size,
+                            limit: maxReadOnlySubagents,
+                          });
+                        }
+                        throw err;
                       }
                       readOnlySlotSeq += 1;
                       readOnlySlotId = `ro-${Date.now()}-${readOnlySlotSeq}`;
                       activeReadOnlySubagents.set(readOnlySlotId, {
                         parentSessionID: sessId,
                         childSessionID: requestedChildId,
-                        agent: targetAgent || "readonly",
+                        agent: normRoAgent,
                         startedAtMs: Date.now(),
                       });
                     }
@@ -2450,7 +2500,7 @@ export default {
                         sessionID: sessId,
                         parentSessionID: sessId,
                         targetChildSessionID: requestedChildId,
-                        agent: targetAgent,
+                        agent: effectiveAgent,
                         description: input && input.description ? input.description : "",
                         lockPath: executorLockPath,
                         workDir,
@@ -2461,7 +2511,7 @@ export default {
                         appendAutoLog(configRoot, {
                           event: "executor_concurrency_blocked",
                           sessionID: sessId || undefined,
-                          agent: targetAgent || "executor",
+                          agent: effectiveAgent || "executor",
                           activeSessionID: err.activeSessionID,
                           activeDescription: err.activeDescription,
                         });
@@ -2672,7 +2722,7 @@ export default {
                     } else if (lease && !lease.isFollowUp && !handedOffBackground) {
                       await finalizeLease(lease, [childSessionID], exitReason);
                     }
-                    if (readOnlySlotId && !isReadOnlyFollowUp && !handedOffBackgroundReadOnly) {
+                    if (readOnlySlotId && !handedOffBackgroundReadOnly) {
                       activeReadOnlySubagents.delete(readOnlySlotId);
                     }
                   }

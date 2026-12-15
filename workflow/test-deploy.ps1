@@ -5966,6 +5966,40 @@ assert.equal(abortRes.status, "cancelled");
 assert.equal(abortRes.results["long-ro"].reason, "external_abort");
 assert.equal(abortRes.results["after-ro"].reason, "external_abort");
 
+// Non-cooperative runner ignoring AbortSignal must NOT hang executeTaskGraph (F4 abortGraceMs)
+const hungCtrl = new AbortController();
+setTimeout(() => hungCtrl.abort(), 20);
+const tHungStart = Date.now();
+const hungRes = await executeTaskGraph(
+  [{ id: "uncooperative-ro", readOnly: true }],
+  async () => await new Promise(() => {}),
+  { signal: hungCtrl.signal, abortGraceMs: 40 }
+);
+assert.equal(hungRes.ok, false);
+assert.equal(hungRes.status, "cancelled");
+assert.equal(hungRes.results["uncooperative-ro"].reason, "external_abort");
+assert.equal(hungRes.results["uncooperative-ro"].abortedUnsettled, true);
+assert.ok(Date.now() - tHungStart < 1000, "abortGraceMs must unwind uncooperative runner cleanly");
+
+const hungFailFastRes = await executeTaskGraph(
+  [
+    { id: "ff-err", readOnly: true },
+    { id: "ff-hung", readOnly: true },
+  ],
+  async (node) => {
+    if (node.id === "ff-err") {
+      await new Promise((r) => setTimeout(r, 15));
+      throw new Error("ff-boom");
+    }
+    return await new Promise(() => {});
+  },
+  { failFast: true, abortGraceMs: 40 }
+);
+assert.equal(hungFailFastRes.ok, false);
+assert.equal(hungFailFastRes.results["ff-hung"].status, "cancelled");
+assert.equal(hungFailFastRes.results["ff-hung"].reason, "fail_fast_aborted");
+assert.equal(hungFailFastRes.results["ff-hung"].abortedUnsettled, true);
+
 // 5. CLI checks
 const tgCliPath = path.join(cfgRoot, "lib", "task-graph.js");
 const tgSampleJson = path.join(cfgRoot, "tasks-sample.json");
@@ -6043,18 +6077,46 @@ const disposeP3 = await routerPlugin.setup({
 
 try {
   const subExec = roTools.get("subagent").execute;
-  const p1 = subExec({ agent: "auditor", description: "ro 1" }, { sessionID: "parent-ro" });
-  const p2 = subExec({ agent: "auditor", description: "ro 2" }, { sessionID: "parent-ro" });
+  // F1: Omitted agent fails CLOSED as write-capable "build" and acquires Single-Writer lock
+  const omitted1 = subExec({ description: "omitted agent defaults write-capable" }, { sessionID: "parent-write" });
   await new Promise((r) => setTimeout(r, 20));
   await assert.rejects(
-    subExec({ agent: "auditor", description: "ro 3 blocked" }, { sessionID: "parent-ro" }),
+    subExec({ agent: "executor", description: "blocked by omitted-agent lease" }, { sessionID: "parent-write" }),
+    (e) => e instanceof ExecutorConcurrencyError && e.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+  );
+  // 1 auditor + 1 research coexist alongside active write lease up to maxReadOnlySubagents=2 (Suite 26 preserved)
+  const pResearch1 = subExec({ agent: "research", description: "ro research 1" }, { sessionID: "parent-ro" });
+  const pAud1 = subExec({ agent: "auditor", description: "ro auditor 1" }, { sessionID: "parent-ro" });
+  await new Promise((r) => setTimeout(r, 20));
+  // F2: 2nd concurrent auditor blocked even though only 1 auditor active
+  await assert.rejects(
+    subExec({ agent: "auditor", description: "ro auditor 2 blocked" }, { sessionID: "parent-ro" }),
+    (e) => e instanceof TaskGraphError && e.code === "READONLY_CONCURRENCY_LIMIT"
+  );
+  // F3: 3rd read-only research blocked via unified assertParallelBatchSafe
+  await assert.rejects(
+    subExec({ agent: "research", description: "ro research 2 blocked by cap=2" }, { sessionID: "parent-ro" }),
     (e) => e instanceof TaskGraphError && e.code === "READONLY_CONCURRENCY_LIMIT"
   );
   while (releaseResolvers.length > 0) releaseResolvers.shift()();
-  await Promise.all([p1, p2]);
+  await Promise.all([omitted1, pResearch1, pAud1]);
+
+  // F5: Foreground follow-up to an active background read-only child cleans slot when sync call returns
+  const bgStart = await subExec({ agent: "research", background: true, description: "ro bg research" }, { sessionID: "parent-fu" });
+  assert.equal(bgStart.output.sessionID, "ro-child-bg");
+  const fgFollow = subExec({ agent: "research", sessionID: "ro-child-bg", description: "foreground follow-up" }, { sessionID: "parent-fu" });
+  await new Promise((r) => setTimeout(r, 20));
+  while (releaseResolvers.length > 0) releaseResolvers.shift()();
+  await fgFollow;
+  // Verify slot was freed in finally (2 new research calls succeed concurrently)
+  const afterFu1 = subExec({ agent: "research", description: "after follow-up 1" }, { sessionID: "parent-fu" });
+  const afterFu2 = subExec({ agent: "research", description: "after follow-up 2" }, { sessionID: "parent-fu" });
+  await new Promise((r) => setTimeout(r, 20));
+  while (releaseResolvers.length > 0) releaseResolvers.shift()();
+  await Promise.all([afterFu1, afterFu2]);
 
   // Background read-only child cancelled when parent is interrupted
-  await subExec({ agent: "auditor", background: true, description: "ro bg" }, { sessionID: "parent-cancel" });
+  await subExec({ agent: "research", background: true, description: "ro bg cancel" }, { sessionID: "parent-cancel" });
   emitEv({ type: "session.execution.interrupted", data: { sessionID: "parent-cancel" } });
   const deadline = Date.now() + 300;
   while (Date.now() < deadline && interruptedChildren.length === 0) {
@@ -6066,6 +6128,42 @@ try {
   assert.match(p3Log, /"event":"readonly_subagent_cancelled"/);
 } finally {
   await disposeP3();
+}
+
+// F5 TTL expiry: stale background read-only slot past readOnlySlotTtlMs is swept automatically
+const ttlTools = new Map();
+const disposeTtl = await routerPlugin.setup({
+  location: { directory: projRoot },
+  maxReadOnlySubagents: 1,
+  readOnlySlotTtlMs: 35,
+  session: { hook: async () => ({ dispose: async () => {} }) },
+  tool: {
+    transform: async (fn) => {
+      const editor = {
+        list: () => [{ id: "subagent", name: "subagent" }],
+        update: (_id, updater) => {
+          const t = {
+            execute: async () => ({ output: { sessionID: "ro-ttl-bg", status: "running" }, metadata: { sessionID: "ro-ttl-bg", status: "running" } }),
+          };
+          updater(t);
+          ttlTools.set("subagent", t);
+        },
+      };
+      fn(editor);
+      return { dispose: async () => {} };
+    },
+  },
+});
+try {
+  const ttlSub = ttlTools.get("subagent").execute;
+  await ttlSub({ agent: "research", background: true, description: "stale bg 1" }, { sessionID: "parent-ttl" });
+  await new Promise((r) => setTimeout(r, 55));
+  const nextRes = await ttlSub({ agent: "research", background: true, description: "after ttl sweep" }, { sessionID: "parent-ttl" });
+  assert.equal(nextRes.output.status, "running");
+  const ttlLog = fs.readFileSync(path.join(cfgRoot, "factory-auto-router.log"), "utf8");
+  assert.match(ttlLog, /"event":"readonly_slot_expired"/);
+} finally {
+  await disposeTtl();
 }
 
 console.log("V24_PHASE3_SUITE36_JS_OK");
