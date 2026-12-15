@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-37%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-38%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
 
 [Problems It Solves](#problems-it-solves) · [What's New in v2.4](#whats-new-in-v24-phases-14) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
@@ -15,7 +15,7 @@
 
 ## Problems It Solves
 
-| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.3 Solves It |
+| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.4 Solves It |
 |---|---|---|
 | **1. `429` & Daily Quota Loops** | Agents hammer a rate-limited provider on every subagent spawn and ignore server `retryAfterMs` windows | **`factory-auto-router.js`** (`lib/cooldown-fallback.js`) owns unified round-robin failover across `opencode-fallback.jsonc`, persists server `retryAfterMs` lockouts (`3m`–`12h`), and pre-empts subagents & compaction child sessions |
 | **2. Surprise Overages & Silent Paid Downgrades** | Routers silently fall back to paid models or usage-billed tiers (`github-copilot`, `google`, card-backed endpoints) | **Strict Fail-Closed Allowlist (`workflow/allowlist.json`)** defaults to `strict-free-no-copilot` (`$0/0` only), gates non-zero classes behind explicit env vars, and throws **`NoHealthyRouteError`** if all healthy routes are cooled |
@@ -87,11 +87,11 @@ flowchart TD
 
 | Verification Layer | Measured Coverage & Observed Result | Evidence Source |
 |---|---|---|
-| **Automated Regression Suite (`v2.4.0`)** | **`37 / 37` isolated test suites PASS** on both **Windows PowerShell 5.1** and **PowerShell 7** CI (`46` managed files verified end-to-end across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, and headless Chromium QA) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
-| **Factory Config Health Check** | **`12 / 12` checks (`FAIL=0`)**: strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
-| **Real-Workload Model Benchmarks (`v2.3.5`)** | **`152` live runs** across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
-| **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan & Decisions](./ai-collab/rounds/007/plan.md) |
-| **Production Stress Tests (#1 – #4)** | **4 full-stack / bilingual web apps** built end-to-end at `$0.0000` DB cost (detailed breakdown below: `24/24` Vitest + `22/22` Playwright on `noor-dental`; `36/36` automated checks + `0` budget exhaustions on `safa-care-portal`) | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) |
+| **Automated Regression Suite (`v2.4.1`)** | **`38 / 38` isolated test suites PASS** on both **Windows PowerShell 5.1** and **PowerShell 7** CI (`46` managed files verified end-to-end across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, post-audit hardening, and headless Chromium QA) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Factory Config Health Check** | **`PASS=12 WARN=1 FAIL=0`** (13 total checks; non-failing `12b-CatalogDrift` warning when live OpenCode catalog expands beyond the pinned snapshot): strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
+| **Real-Workload Model Benchmarks (`v2.3.5` baseline)** | **`152` live runs** captured during `v2.3.5` across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
+| **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan](./ai-collab/rounds/007/plan.md) · [Decisions](./ai-collab/rounds/007/decision.md) |
+| **Production Stress Tests (#1 – #4)** | **4 full-stack / bilingual web apps** built end-to-end at `$0.0000` DB cost (`24/24` Vitest + `22/22` Playwright on `noor-dental`; `36/36` automated checks + `0` budget exhaustions on external local run `safa-care-portal`) | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) · [Test Suites 32–33](./workflow/test-deploy.ps1#L4477-L5053) |
 
 ## Production Stress-Test Results
 
@@ -139,7 +139,7 @@ Verified end-to-end across all `4` build phases (`React 18 + Vite 5 + strict Typ
 - **Live fixes shipped (`PR #6`, `PR #7`, `PR #8`)**: Workspace Guard read-only runtime asset allowlist (`v2.3.1`), Layer 1/2 silent subagent quota failover & `Error` stringification (`v2.3.2`), plus `scripts/` + `package.json` QA preservation, fast DeepSeek executor priority, adaptive `#medium` preempt effort, `session.step.started` lease unlock, and multiline CSS comment guard (`v2.3.3`).
 
 ### Stress Test #4 — `safa-care-portal` Bilingual Medical Clinic Portal (`v2.3.6 -> v2.3.7`)
-Verified end-to-end on strict zero-cost routing with live Playwright/Browser QA verification (`RTL`/`LTR` language switcher, specialty filters, instant cost estimator, booking validation, and print view):
+Verified end-to-end in an external local deliverable directory (not committed to this repository) on strict zero-cost routing with live Playwright/Browser QA verification (`RTL`/`LTR` language switcher, specialty filters, instant cost estimator, booking validation, and print view); the exact post-mortem fixes are covered in [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) (Suites 32–33, `PR #12` & `PR #14`):
 
 | Metric | Observed Result | Notes & Verification |
 |---|---|---|
