@@ -42,6 +42,8 @@ import {
   emitTelemetryEvent,
   redactTelemetryValue,
 } from "../lib/telemetry.js";
+import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
+import { selectSkillsForTask } from "../lib/skill-router.js";
 import {
   ExecutorConcurrencyError,
   isWriteCapableAgent,
@@ -101,6 +103,9 @@ export {
   TELEMETRY_SCHEMA_VERSION,
   emitTelemetryEvent,
   redactTelemetryValue,
+  createWatchdog,
+  cleanupVerifiedOrphanPreview,
+  selectSkillsForTask,
 };
 
 const PLUGIN_ID = "factory-auto-router";
@@ -442,16 +447,40 @@ export function selectOptimalRoute({
   const role = mapAgentToRole(agent);
   const complexity = classifyPromptComplexity(promptText, fileCount);
 
+  const excludedCounts = {
+    broken: 0,
+    forbiddenPrefix: 0,
+    costClassGate: 0,
+    notInLiveCatalog: 0,
+    cooldown: 0,
+    sameFamily: 0,
+    slowExecutorP95: 0,
+  };
+
   const candidates = [];
   for (const [baseId, meta] of Object.entries(allowlist.models)) {
     if (!meta || baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
-    if (Object.prototype.hasOwnProperty.call(excluded, baseId)) continue;
-    if (forbiddenPrefixes.some((p) => baseId.toLowerCase().startsWith(String(p).toLowerCase()))) continue;
-    if (baseId.startsWith("openrouter/") && !baseId.endsWith(":free")) continue;
-    if (!allowedClasses.has(meta.cost_class)) continue;
-    if (!isCostClassConfirmed(meta.cost_class, env)) continue;
+    if (Object.prototype.hasOwnProperty.call(excluded, baseId)) {
+      excludedCounts.broken++;
+      continue;
+    }
+    if (forbiddenPrefixes.some((p) => baseId.toLowerCase().startsWith(String(p).toLowerCase()))) {
+      excludedCounts.forbiddenPrefix++;
+      continue;
+    }
+    if (baseId.startsWith("openrouter/") && !baseId.endsWith(":free")) {
+      excludedCounts.costClassGate++;
+      continue;
+    }
+    if (!allowedClasses.has(meta.cost_class) || !isCostClassConfirmed(meta.cost_class, env)) {
+      excludedCounts.costClassGate++;
+      continue;
+    }
 
-    if (availableModels && !availableModels.has(baseId)) continue;
+    if (availableModels && !availableModels.has(baseId)) {
+      excludedCounts.notInLiveCatalog++;
+      continue;
+    }
 
     const parts = parseModelRef(baseId);
     candidates.push({
@@ -474,6 +503,7 @@ export function selectOptimalRoute({
   let activeCandidates = candidates;
   if (cooldownMap && cooldownMap.size > 0) {
     activeCandidates = candidates.filter((c) => !isModelInActiveCooldown(c.baseId, cooldownMap, nowMs));
+    excludedCounts.cooldown = candidates.length - activeCandidates.length;
     if (activeCandidates.length === 0) {
       let earliestRetryAtMs = Infinity;
       for (const c of candidates) {
@@ -499,12 +529,18 @@ export function selectOptimalRoute({
   if (excludeFamily) {
     const excl = String(excludeFamily).trim().toLowerCase();
     const diffFamily = pool.filter((c) => !c.family || c.family !== excl);
-    if (diffFamily.length > 0) pool = diffFamily;
+    if (diffFamily.length > 0) {
+      excludedCounts.sameFamily = pool.length - diffFamily.length;
+      pool = diffFamily;
+    }
   }
 
   if (role === "executor") {
     const fastMeasured = pool.filter((c) => Number.isFinite(c.p95Ms) && c.p95Ms <= 45000 && c.score >= 70);
-    if (fastMeasured.length > 0) pool = fastMeasured;
+    if (fastMeasured.length > 0) {
+      excludedCounts.slowExecutorP95 = pool.length - fastMeasured.length;
+      pool = fastMeasured;
+    }
   }
 
   pool.sort((a, b) => {
@@ -539,6 +575,27 @@ export function selectOptimalRoute({
   const supported = availableModels instanceof Map ? availableModels.get(chosen.baseId) : undefined;
   const variant = resolveSafeVariant(desiredEffort, supported);
 
+  const explanation = {
+    source: isPreempt ? "cooldown_preempt" : "auto_router",
+    role,
+    complexity,
+    desiredEffort,
+    selectedVariant: variant || null,
+    selectedScore: chosen.score,
+    selectedP95Ms: Number.isFinite(chosen.p95Ms) ? chosen.p95Ms : null,
+    selectedFamily: chosen.family || null,
+    eligibleCount: candidates.length,
+    activeNonCooledCount: activeCandidates.length,
+    excludedCounts,
+    runnerUp: pool[1]
+      ? {
+          baseId: pool[1].baseId,
+          score: pool[1].score,
+          p95Ms: Number.isFinite(pool[1].p95Ms) ? pool[1].p95Ms : null,
+        }
+      : null,
+  };
+
   return {
     providerID: chosen.providerID,
     id: chosen.id,
@@ -552,7 +609,18 @@ export function selectOptimalRoute({
     desiredEffort,
     efficiency: chosen.efficiency,
     preset: presetName,
+    explanation,
   };
+}
+
+/** Format a concise, secret-free 1-line summary of a route selection decision. */
+export function explainRouteDecision(routeResult) {
+  if (!routeResult || typeof routeResult !== "object") return "";
+  const exp = routeResult.explanation || {};
+  const target = routeResult.variant ? `${routeResult.baseId}#${routeResult.variant}` : routeResult.baseId;
+  const p95 = Number.isFinite(routeResult.p95Ms) ? `${Math.round(routeResult.p95Ms)}ms` : "n/a";
+  const exc = exp.excludedCounts || {};
+  return `role=${routeResult.role} selected=${target} score=${routeResult.score} p95=${p95} source=${exp.source || "auto_router"} cooled=${exc.cooldown || 0} sameFamily=${exc.sameFamily || 0}`;
 }
 
 function readFactoryState(configRoot, projectDir = null) {
@@ -625,6 +693,7 @@ export default {
       } catch {}
     }
     const executorGuard = createExecutorGuard({ defaultLockPath: executorLockPath });
+    const watchdog = createWatchdog({ configRoot });
     const backgroundExecutorLeases = new Map();
     if (!globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__) {
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__ = new Map();
@@ -1649,6 +1718,7 @@ export default {
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               reason: "active_cooldown",
               preset: route.preset,
+              explanation: route.explanation,
             });
           } else {
             autoSessions.set(input.sessionID, route.baseId);
@@ -1665,6 +1735,7 @@ export default {
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               score: route.score,
               preset: route.preset,
+              explanation: route.explanation,
             });
           }
         } catch (err) {
@@ -1832,6 +1903,11 @@ export default {
                 sState.active = true;
                 sState.awaitingExecution = false;
                 sState.awaitingExecutionUntilMs = 0;
+                watchdog.recordHeartbeat(sessionID, {
+                  agent: sState.agent,
+                  model: sState.currentModel,
+                  kind: "step_started",
+                });
                 armFirstTokenTimer(sessionID, sState);
                 continue;
               }
@@ -1864,6 +1940,17 @@ export default {
                 event.type === "session.step.ended"
               ) {
                 clearSessionTimer(st);
+                watchdog.recordHeartbeat(sessionID, {
+                  agent: st.agent,
+                  model: st.currentModel,
+                  kind:
+                    event.type === "session.tool.called"
+                      ? "tool_started"
+                      : event.type === "session.step.ended"
+                        ? "step_ended"
+                        : "delta",
+                  toolName: event.data && event.data.tool ? String(event.data.tool) : null,
+                });
                 if (
                   event.type === "session.step.ended" &&
                   !st.pending &&
@@ -1986,6 +2073,7 @@ export default {
                   finalizeLease(bgLease, [sessionID], "interrupted");
                 }
                 if (event.type === "session.deleted") {
+                  watchdog.clearSession(sessionID);
                   fallbackSessions.delete(sessionID);
                   autoSessions.delete(sessionID);
                   inheritedAutoChildren.delete(sessionID);
@@ -2002,6 +2090,7 @@ export default {
                 ) {
                   continue;
                 }
+                watchdog.clearSession(sessionID);
                 clearSessionTimer(st);
                 st.active = false;
                 st.awaitingExecution = false;

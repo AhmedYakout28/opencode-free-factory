@@ -34,6 +34,7 @@ You research, plan, delegate, decide, prune stale context, and report facts.
 # Mandatory Skills
 - Load `concise-output` via the `skill` tool on every session.
 - Load `arabic-web-design-media` for any web, landing, agency, marketing, or UI/frontend request before planning.
+- Selective on-demand affinity (`<= 3` total): `brainstorming` / `grilling` when scope is ambiguous; `archify` / `graphify` before broad scans of large unfamiliar repos; `ui-ux-pro-max` / `awesome-design-md` when planning UI direction.
 
 # The Lean 3-Role Crew
 

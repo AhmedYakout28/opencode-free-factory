@@ -46,20 +46,20 @@ Because every user has different community and IDE skills on their machine, `AGE
 
 ## 4. Curated Community Skills Pack (`.\workflow\install-community-skills.ps1`)
 
-Install all 10 verified, high-signal community skills from 7 upstream GitHub repositories in one command using git sparse-checkout (avoids cloning multi-hundred-MB repo histories or unused skills):
+Install all **18** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
 
 ```powershell
-# Preview catalog or dry-run
+# Preview catalog or dry-run a specific pack
 .\workflow\install-community-skills.ps1 -List
-.\workflow\install-community-skills.ps1 -WhatIf
+.\workflow\install-community-skills.ps1 -Pack CoreQuality -WhatIf
 
-# Install all 10 curated skills into ~/.config/opencode/skills/, then refresh deployed AGENTS.md
-.\workflow\install-community-skills.ps1
+# Install all 18 curated skills (or a pack) into ~/.config/opencode/skills/, then deploy
+.\workflow\install-community-skills.ps1 -Pack All
 .\workflow\deploy.ps1 -ReloadService
 
-# Or install specific skills / lightweight SKILL.md-only mode
-.\workflow\install-community-skills.ps1 -Skills caveman,frontend-design,test-driven-development
-.\workflow\install-community-skills.ps1 -SkillMdOnly
+# Or selectively install + bridge curated host skills (~/.gemini/config/skills)
+.\workflow\install-community-skills.ps1 -Pack CoreQuality,DesignUI
+.\workflow\deploy.ps1 -IncludeGeminiSkills -ReloadService
 ```
 
 | Folder Id | Frontmatter `name` | GitHub Repo | Subpath | What It Adds & Nuances |
@@ -74,6 +74,14 @@ Install all 10 verified, high-signal community skills from 7 upstream GitHub rep
 | **`test-driven-development`** | `test-driven-development` | `obra/superpowers` | `skills/test-driven-development` | Red-Green-Refactor TDD discipline before implementation |
 | **`brainstorming`** | `brainstorming` | `obra/superpowers` | `skills/brainstorming` | Structured requirement discovery & design alignment before coding |
 | **`caveman`** | `caveman` | `JuliusBrussee/caveman` | `skills/caveman` | Ultra-terse output mode saving ~65% output tokens while preserving technical facts |
+| **`karpathy-skills`** | `karpathy-guidelines` | `forrestchang/andrej-karpathy-skills` | `skills/karpathy-guidelines` | Simplicity first, surgical minimal diffs, goal-driven verification (`CoreQuality`) |
+| **`ponytail`** | `ponytail` | `DietrichGebert/ponytail` | `skills/ponytail` | YAGNI discipline: smallest complete change, zero bloat (`CoreQuality`) |
+| **`grilling`** | `grilling` | `mattpocock/skills` | `skills/productivity/grilling` | Design-tree interview to resolve requirements & trade-offs (`PlanningArch`) |
+| **`archify`** | `archify` | `tt-a1i/archify` | `archify` | Codebase architecture diagnosis & visual walkthroughs (`PlanningArch`) |
+| **`graphify`** | `graphify` | `Graphify-Labs/graphify` (`v8`) | `skills/graphify` | AST knowledge graph mapping before broad raw file scans (`PlanningArch`) |
+| **`diagram-design`** | `diagram-design` | `cathrynlavery/diagram-design` | `skills/diagram-design` | Editorial HTML + SVG architecture & flow diagrams (`DesignUI`) |
+| **`playwright-skill`** | `playwright-skill` | `lackeyjb/playwright-skill` | `skills/playwright-skill` | Browser E2E automation beyond smoke checks (`QADocs`) |
+| **`humanizer`** | `humanizer` | `blader/humanizer` | `skills/humanizer` | Removes AI writing cliches & filler from docs and copy (`QADocs`) |
 
 ### Additional Ecosystem Tools (Optional)
 - **`rtk-ai/rtk`** (`https://github.com/rtk-ai/rtk`): Rust CLI proxy that filters verbose `git`, `pytest`, `npm`, and `cargo` stdout (**60-90% fewer input tokens**). Install via GitHub Releases or Cargo.
@@ -85,9 +93,9 @@ Install all 10 verified, high-signal community skills from 7 upstream GitHub rep
 
 | Workflow Role | Primary Model Profile | Always-On Habits | Triggered On-Demand Skills |
 |---|---|---|---|
-| **1. `maestro`** *(Orch + Planner)* | Deep reasoning (`DeepSeek-V4.1`, `Kimi-K3.1-Pro`, `Nemotron-3-Ultra`) | Hard `<= 150`-line plan cap, Step-0 `FAST-TRACK` vs `FULL-2-GATE` triage | `concise-output`, `brainstorming`, `arabic-web-design-media` |
-| **2. `executor`** *(Coder)* | Top coding + tool calling (`Flint-40B #medium` default + adaptive `#high`, `MiniMax-M3.1`, `Qwen3-Coder`) | Bounded file reads (`< 150` lines), 1 phase at a time, Contract-First `Acceptance Checks` + `workflow/browser-qa.mjs` for web UI, single fix attempt | `systematic-debugging`, `concise-output`, `test-driven-development`, `frontend-design`, `ui-ux-pro-max`, `impeccable` |
-| **3. `auditor`** *(Critic + Verifier)* | Cross-family analytical reviewer (`Iceman`, `Mistral-Large-4`, `Nemotron-Ultra`) | Independent re-execution of `Acceptance Checks` (including `browser-qa.mjs`), `git diff` audit, rejects fake/literal-only assertions (`<= 100`-line verdict) | `strict-verification`, `concise-output`, `web-design-guidelines` |
+| **1. `maestro`** *(Orch + Planner)* | Deep reasoning (`DeepSeek-V4.1`, `Kimi-K3.1-Pro`, `Nemotron-3-Ultra`) | Hard `<= 150`-line plan cap, Step-0 `FAST-TRACK` vs `FULL-2-GATE` triage | `concise-output`, `brainstorming`, `grilling`, `archify`, `graphify`, `arabic-web-design-media`, `ui-ux-pro-max` |
+| **2. `executor`** *(Coder)* | Top coding + tool calling (`Flint-40B #medium` default + adaptive `#high`, `MiniMax-M3.1`, `Qwen3-Coder`) | Bounded file reads (`< 150` lines), 1 phase at a time, Contract-First `Acceptance Checks` + `workflow/browser-qa.mjs` for web UI, single fix attempt | `karpathy-guidelines`, `ponytail`, `systematic-debugging`, `concise-output`, `test-driven-development`, `frontend-design`, `ui-ux-pro-max`, `impeccable`, `diagram-design`, `playwright-skill` |
+| **3. `auditor`** *(Critic + Verifier)* | Cross-family analytical reviewer (`Iceman`, `Mistral-Large-4`, `Nemotron-Ultra`) | Independent re-execution of `Acceptance Checks` (including `browser-qa.mjs`), `git diff` audit, rejects fake/literal-only assertions (`<= 100`-line verdict) | `strict-verification`, `concise-output`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`, `web-design-guidelines` |
 
 ---
 

@@ -130,6 +130,8 @@ $reqAssets = @(
     'lib\executor-guard.js',
     'lib\telemetry.js',
     'lib\checkpoint.js',
+    'lib\watchdog.js',
+    'lib\skill-router.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json'
 )
@@ -271,6 +273,8 @@ if ($sourceFile) {
 
 $byCategory = @{}
 $recentIssues = [System.Collections.Generic.List[object]]::new()
+$recentRoutes = [System.Collections.Generic.List[object]]::new()
+$watchdogAlerts = [System.Collections.Generic.List[object]]::new()
 $fallbackEvents = 0
 $guardBlocks = 0
 foreach ($ev in $parsedEvents) {
@@ -281,12 +285,20 @@ foreach ($ev in $parsedEvents) {
     $evLvl = if ($ev.level) { [string]$ev.level } else { 'info' }
     if ($cat -eq 'fallback' -or $evName -like 'fallback*' -or $evName -like 'subagent_fallback*') { $fallbackEvents++ }
     if ($evName -like '*containment_blocked*' -or $evName -like 'executor_concurrency*') { $guardBlocks++ }
+    if ($evName -in @('auto_route', 'auto_route_inherited', 'cooldown_preempt') -or $cat -eq 'routing') {
+        $recentRoutes.Add($ev)
+    }
+    if ($evName -eq 'watchdog_stall_detected') {
+        $watchdogAlerts.Add($ev)
+    }
     if ($evLvl -eq 'error' -or $evLvl -eq 'warn' -or $evName -like '*error*' -or $evName -like '*failed*' -or $evName -like '*blocked*') {
         $recentIssues.Add($ev)
     }
 }
 $recentList = @($parsedEvents | Select-Object -Last $eventLimit)
 $recentErrorsList = @($recentIssues | Select-Object -Last 5)
+$recentRoutesList = @($recentRoutes | Select-Object -Last 5)
+$watchdogAlertsList = @($watchdogAlerts | Select-Object -Last 5)
 
 $overallStatus = 'HEALTHY'
 if (@($diagnostics | Where-Object { $_.severity -eq 'error' }).Count -gt 0) {
@@ -327,13 +339,15 @@ $report = [ordered]@{
     executorLease = $leaseSummary
     checkpoints   = @($checkpoints)
     telemetry     = [ordered]@{
-        sourcePath    = $sourceFile
-        sampledEvents = $parsedEvents.Count
-        byCategory    = $byCategory
-        fallbackCount = $fallbackEvents
-        guardBlocks   = $guardBlocks
-        recentEvents  = $recentList
-        recentIssues  = $recentErrorsList
+        sourcePath     = $sourceFile
+        sampledEvents  = $parsedEvents.Count
+        byCategory     = $byCategory
+        fallbackCount  = $fallbackEvents
+        guardBlocks    = $guardBlocks
+        recentEvents   = $recentList
+        recentIssues   = $recentErrorsList
+        recentRoutes   = $recentRoutesList
+        watchdogAlerts = $watchdogAlertsList
     }
     diagnostics   = @($diagnostics)
 }
@@ -360,7 +374,12 @@ if ($Json) {
         $nextAct = if ($cp.resumePlan -and $cp.resumePlan.nextAction) { $cp.resumePlan.nextAction } else { 'unknown' }
         Write-Host ("  - {0}: stage={1} | verified={2}/{3} unaudited={4} | next={5}" -f $cp.slug, $cp.currentStage, $verCount, $totCount, $unCount, $nextAct)
     }
-    Write-Host ("Telemetry  : {0} sampled event(s) | fallbacks={1} | guardBlocks={2}" -f $parsedEvents.Count, $fallbackEvents, $guardBlocks)
+    Write-Host ("Telemetry  : {0} sampled event(s) | fallbacks={1} | guardBlocks={2} | watchdogAlerts={3}" -f $parsedEvents.Count, $fallbackEvents, $guardBlocks, $watchdogAlertsList.Count)
+    if ($recentRoutesList.Count -gt 0) {
+        $lastRt = $recentRoutesList[$recentRoutesList.Count - 1]
+        $rtData = if ($lastRt.data) { $lastRt.data } else { $lastRt }
+        Write-Host ("LastRoute  : event={0} role={1} target={2} score={3}" -f $lastRt.event, $rtData.role, $rtData.target, $(if ($null -ne $rtData.score) { $rtData.score } else { '-' }))
+    }
     if ($diagnostics.Count -gt 0) {
         Write-Host 'Diagnostics:' -ForegroundColor Yellow
         foreach ($d in $diagnostics) {
