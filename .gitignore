@@ -3,7 +3,9 @@ package-lock.json
 bun.lock
 service.json
 *.log
+*.jsonl
 *.state.json
+telemetry/
 .env
 .env.*
 !.env.example

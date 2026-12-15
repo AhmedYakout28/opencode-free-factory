@@ -76,7 +76,7 @@ try {
     foreach ($oldRel in @('opencode.jsonc', 'opencode-model-router.overrides.jsonc', 'free-model-router.json', 'plugins\free-model-router.ts', 'commands\free.md', 'workflow\setup-local-models.ps1', 'agents\planner.md', 'agents\critic.md', 'agents\verifier.md')) {
         Assert-True (-not (Test-Path (Join-Path $tempTarget $oldRel))) "Obsolete v1/split file removed on deploy: $oldRel"
     }
-    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'workflow\install-community-skills.ps1', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
+    foreach ($newRel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\checkpoint.js', 'plugins\factory-auto-router.js', 'skills\arabic-web-design-media\SKILL.md', 'workflow\allowlist.json', 'workflow\install-community-skills.ps1', 'workflow\factory-status.ps1', 'commands\factory-status.md', 'agents\maestro.md', 'agents\executor.md', 'agents\auditor.md')) {
         Assert-True (Test-Path (Join-Path $tempTarget $newRel)) "v2.1 file deployed: $newRel"
     }
 
@@ -4862,7 +4862,7 @@ const backupChain = Array.from({ length: 18 }, (_, i) => (i % 2 === 0 ? `provRec
 const fb237 = {
   enabled: true,
   active_preset: "strict-free-no-copilot",
-  cooldown_seconds: 1,
+  cooldown_seconds: 60,
   timeout_seconds: 90,
   max_total_fallback_seconds: 180,
   max_fallback_attempts: 1,
@@ -4996,6 +4996,7 @@ try {
     eventCb237({ type: "session.execution.failed", data: { sessionID: "cap-237", error: { statusCode: 503, message: "overloaded" } } });
     for (let w = 0; w < 30 && switched237.length === beforeLen; w++) await new Promise((r) => setTimeout(r, 15));
     assert.ok(switched237.length > beforeLen, "Dispatch " + (step + 1) + " should succeed");
+    await new Promise((r) => setTimeout(r, 20));
     // Premature step.ended while still awaitingExecution must NOT reset step state
     eventCb237({ type: "session.step.ended", data: { sessionID: "cap-237" } });
     // Complete real step to allow next attemptCount=0 cycle up to cap=15
@@ -5051,8 +5052,305 @@ console.log("V237_SUITE33_TESTS_OK");
     }
     Assert-True (($v237Exit -eq 0) -and ($v237Out -match 'V237_SUITE33_TESTS_OK')) ("v2.3.7 Debate Review hardening (regex guard, step.ended race & cap, alias normalization, browser-qa grid fix) passed ($($v237Out.Trim()))")
 
+    # 34. v2.4 Phase 1 Foundation (lib/telemetry.js, lib/checkpoint.js, grep escape fix, factory-status.ps1 read-only CLI)
+    Write-Host '--- Suite 34: v2.4 Phase 1 Foundation (telemetry, checkpoint 2.0, grep guard, factory-status) ---' -ForegroundColor Cyan
+    $v24CfgRoot = Join-Path $tempRoot 'v24-p1-cfg'
+    $v24LibDir = Join-Path $v24CfgRoot 'lib'
+    $v24PluginsDir = Join-Path $v24CfgRoot 'plugins'
+    $v24WorkflowDir = Join-Path $v24CfgRoot 'workflow'
+    $v24AgentsDir = Join-Path $v24CfgRoot 'agents'
+    $v24CmdsDir = Join-Path $v24CfgRoot 'commands'
+    $v24ProjDir = Join-Path $tempRoot 'v24-p1-proj'
+    $v24WorkSlugDir = Join-Path $v24ProjDir '.opencode\work\demo-phase1'
+    New-Item -ItemType Directory -Path $v24LibDir, $v24PluginsDir, $v24WorkflowDir, $v24AgentsDir, $v24CmdsDir, $v24WorkSlugDir -Force | Out-Null
+
+    foreach ($cf in @('package.json', 'opencode.json', 'opencode-fallback.jsonc')) {
+        Copy-Item -Path (Join-Path $SourceRoot $cf) -Destination (Join-Path $v24CfgRoot $cf) -Force
+    }
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v24LibDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v24PluginsDir 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination $v24AgentsDir -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'commands\*.md') -Destination $v24CmdsDir -Force
+    foreach ($wf in @('allowlist.json', 'common.ps1', 'factory-status.ps1')) {
+        Copy-Item -Path (Join-Path $SourceRoot "workflow\$wf") -Destination (Join-Path $v24WorkflowDir $wf) -Force
+    }
+
+    $v24TelUri = ([System.Uri]::new((Join-Path $v24LibDir 'telemetry.js'))).AbsoluteUri
+    $v24CpUri = ([System.Uri]::new((Join-Path $v24LibDir 'checkpoint.js'))).AbsoluteUri
+    $v24GuardUri = ([System.Uri]::new((Join-Path $v24LibDir 'workspace-guard.js'))).AbsoluteUri
+    $v24PluginUri = ([System.Uri]::new((Join-Path $v24PluginsDir 'factory-auto-router.js'))).AbsoluteUri
+    $v24CfgEsc = $v24CfgRoot.Replace('\', '\\')
+    $v24ProjEsc = $v24ProjDir.Replace('\', '\\')
+    $v24WorkEsc = $v24WorkSlugDir.Replace('\', '\\')
+
+    $testV24Mjs = Join-Path $tempRoot 'test-v24-phase1.mjs'
+    $v24MjsBody = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import {
+  TELEMETRY_SCHEMA_VERSION,
+  getTelemetryPath,
+  emitTelemetryEvent,
+  readRecentTelemetryEvents,
+  summarizeTelemetry,
+} from "__TEL_URI__";
+import {
+  createInitialCheckpoint,
+  writeCheckpointAtomic,
+  readCheckpoint,
+  markPhaseStarted,
+  markExecutorCompleted,
+  markAuditorVerdict,
+  validateCheckpointForResume,
+  acquireResumeLock,
+  releaseResumeLock,
+  deriveWorkflowProgress,
+} from "__CP_URI__";
+import {
+  WorkspaceContainmentError,
+  evaluateWorkspaceAccess,
+  patternHasParentEscape,
+} from "__GUARD_URI__";
+import factoryRouterPlugin from "__PLUGIN_URI__";
+
+const cfgRoot = "__CFG_ESC__";
+const projRoot = "__PROJ_ESC__";
+const workDir = "__WORK_ESC__";
+
+// 1. Telemetry secret redaction, schema v1, rotation, and concurrent writers
+const fakeGoogle = "AI" + "za" + "SyTestSyntheticToken1234567890abcdef";
+const fakeOr = "sk-" + "or-v1-" + "1234567890abcdef1234567890";
+const fakeTl = "tl-" + "abcdef1234567890abcdef123456";
+
+const emitted = emitTelemetryEvent(cfgRoot, {
+  event: "cooldown_recorded",
+  workflowId: "wf-123",
+  projectSlug: "demo-phase1",
+  phase: 1,
+  sessionID: "sess-1",
+  apiKey: "should-be-redacted",
+  error: `Authorization: Bearer ${fakeOr} failed; google=${fakeGoogle}; amd=${fakeTl}`,
+});
+assert.equal(emitted, true);
+
+const telPath = getTelemetryPath(cfgRoot);
+const telRaw = fs.readFileSync(telPath, "utf8");
+assert.equal(telRaw.includes(fakeGoogle), false, "telemetry must redact Google API token");
+assert.equal(telRaw.includes(fakeOr), false, "telemetry must redact OpenRouter token");
+assert.equal(telRaw.includes(fakeTl), false, "telemetry must redact tl- token");
+assert.equal(telRaw.includes("should-be-redacted"), false, "telemetry must redact apiKey object field");
+
+const parsedEvents = readRecentTelemetryEvents(cfgRoot, { limit: 10 });
+assert.equal(parsedEvents.length, 1);
+assert.equal(parsedEvents[0].v, TELEMETRY_SCHEMA_VERSION);
+assert.equal(parsedEvents[0].category, "cooldown");
+assert.equal(parsedEvents[0].level, "warn");
+assert.equal(parsedEvents[0].correlation.workflowId, "wf-123");
+assert.equal(parsedEvents[0].correlation.projectSlug, "demo-phase1");
+const sum = summarizeTelemetry(parsedEvents);
+assert.equal(sum.cooldownCount, 1);
+
+// Rotation check in isolated subdir
+const rotCfg = path.join(cfgRoot, "rot-test");
+for (let i = 0; i < 18; i++) {
+  emitTelemetryEvent(rotCfg, { event: "model_routed", seq: i, padding: "x".repeat(45) }, { maxBytes: 350, maxFiles: 2 });
+}
+const rotDir = path.dirname(getTelemetryPath(rotCfg));
+assert.equal(fs.existsSync(path.join(rotDir, "events.1.jsonl")), true, "events.1.jsonl must exist after rotation");
+assert.equal(fs.existsSync(path.join(rotDir, "events.2.jsonl")), true, "events.2.jsonl must exist after rotation");
+assert.equal(fs.existsSync(path.join(rotDir, "events.3.jsonl")), false, "events.3.jsonl must be bounded by maxFiles=2");
+
+// Concurrent writers check (3 parallel Node processes x 15 events = 45 valid lines)
+const concCfg = path.join(cfgRoot, "conc-test");
+const workerScript = `
+import { emitTelemetryEvent } from ${JSON.stringify("__TEL_URI__")};
+const cfg = process.argv[2];
+const wid = process.argv[3];
+for (let i = 0; i < 15; i++) {
+  emitTelemetryEvent(cfg, { event: "session_step_completed", sessionID: wid + "-" + i, step: i });
+}
+`;
+const workerFile = path.join(cfgRoot, "conc-worker.mjs");
+fs.writeFileSync(workerFile, workerScript, "utf8");
+await Promise.all([0, 1, 2].map((idx) => new Promise((resolve, reject) => {
+  const ch = spawn(process.execPath, [workerFile, concCfg, "w" + idx], { stdio: "ignore" });
+  ch.on("exit", (code) => code === 0 ? resolve() : reject(new Error("worker exit " + code)));
+  ch.on("error", reject);
+})));
+const concLines = fs.readFileSync(getTelemetryPath(concCfg), "utf8").trim().split(/\r?\n/);
+assert.equal(concLines.length, 45, "all 45 concurrent telemetry lines must persist without loss");
+for (const ln of concLines) {
+  const obj = JSON.parse(ln);
+  assert.equal(obj.v, 1);
+}
+
+// 2. Factory auto router emits redacted telemetry + session_step_completed
+let evtHook = null;
+const disposeP1 = await factoryRouterPlugin.setup({
+  location: { directory: projRoot },
+  session: {
+    hook: async () => ({ dispose: async () => {} }),
+    get: async () => undefined,
+  },
+  event: {
+    subscribe: async function* ({ signal } = {}) {
+      const q = [];
+      evtHook = (evt) => q.push(evt);
+      while (!signal || !signal.aborted) {
+        if (q.length > 0) {
+          yield q.shift();
+        } else {
+          await new Promise((r) => {
+            const t = setTimeout(r, 15);
+            t.unref?.();
+          });
+        }
+      }
+    },
+  },
+});
+try {
+  for (let i = 0; i < 20 && !evtHook; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(evtHook, "event subscriber must initialize");
+  evtHook({ type: "session.step.started", data: { sessionID: "s-step-1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } } });
+  evtHook({ type: "session.step.ended", data: { sessionID: "s-step-1" } });
+  await new Promise((r) => setTimeout(r, 80));
+  const afterStep = readRecentTelemetryEvents(cfgRoot, { limit: 20 });
+  assert.equal(afterStep.some((e) => e.event === "session_step_completed" && e.correlation.sessionID === "s-step-1"), true);
+} finally {
+  await disposeP1();
+}
+
+// 3. Checkpoint 2.0 atomic writes, executor vs auditor separation, corruption recovery, artifact checks & duplicate lock
+let cp = createInitialCheckpoint({
+  workDir,
+  slug: "demo-phase1",
+  deliverableRoot: projRoot,
+  triageMode: "FULL-2-GATE",
+  phases: [
+    { phase: 1, title: "Setup foundation" },
+    { phase: 2, title: "Verify status" },
+  ],
+});
+writeCheckpointAtomic(workDir, cp);
+const stateMdText = fs.readFileSync(path.join(workDir, "STATE.md"), "utf8");
+assert.match(stateMdText, /Deliverable Root:/);
+
+markPhaseStarted(cp, 1, { agent: "executor", sessionID: "exec-1" });
+fs.writeFileSync(path.join(workDir, "phase-1-report.md"), "## Report\nCompleted setup\n", "utf8");
+markExecutorCompleted(cp, 1, { workDir, reportRelPath: "phase-1-report.md" });
+writeCheckpointAtomic(workDir, cp);
+
+let resPlan = validateCheckpointForResume(workDir, { projectDir: projRoot });
+assert.equal(resPlan.resumePlan.nextAction, "phase-audit", "executor completion alone must resume at phase-audit, NOT done");
+assert.deepEqual(resPlan.resumePlan.skippedVerifiedPhases, [], "unaudited phase 1 must NOT be in skippedVerifiedPhases");
+
+fs.writeFileSync(path.join(workDir, "phase-1-audit.md"), "## Verdict: PASS\nVerified\n", "utf8");
+markAuditorVerdict(cp, 1, { workDir, auditRelPath: "phase-1-audit.md", verdict: "PASS" });
+writeCheckpointAtomic(workDir, cp);
+
+resPlan = validateCheckpointForResume(workDir, { projectDir: projRoot });
+assert.equal(resPlan.resumePlan.nextAction, "execute");
+assert.equal(resPlan.resumePlan.nextPhase, 2);
+assert.deepEqual(resPlan.resumePlan.skippedVerifiedPhases, [1]);
+
+// Corrupt primary checkpoint -> recovers from .bak
+fs.writeFileSync(path.join(workDir, "checkpoint.v1.json"), "{corrupt json", "utf8");
+const recBak = readCheckpoint(workDir);
+assert.equal(recBak.recoveredFromBackup, true);
+assert.equal(recBak.source, "backup");
+
+// Corrupt both primary and .bak -> reconstructs conservatively without marking unaudited phase 2 DONE
+fs.writeFileSync(path.join(workDir, "phase-2-report.md"), "## Report 2\nDone\n", "utf8");
+fs.writeFileSync(path.join(workDir, "checkpoint.v1.json.bak"), "{also corrupt", "utf8");
+const recMd = validateCheckpointForResume(workDir, { projectDir: projRoot });
+assert.equal(recMd.source, "reconstructed");
+assert.equal(recMd.resumePlan.nextAction, "phase-audit");
+assert.equal(recMd.resumePlan.nextPhase, 2, "reconstructed phase 2 with report but no audit PASS must require phase-audit");
+
+// Restore clean checkpoint, delete phase-1-audit.md -> artifact_missing downgrades trust
+writeCheckpointAtomic(workDir, cp);
+fs.unlinkSync(path.join(workDir, "phase-1-audit.md"));
+const missingAudit = validateCheckpointForResume(workDir, { projectDir: projRoot });
+assert.equal(missingAudit.issues.some((i) => i.code === "artifact_missing" && i.phase === 1), true);
+assert.equal(missingAudit.resumePlan.nextPhase, 1);
+
+// Duplicate resume lock
+const lk1 = acquireResumeLock(workDir, { ownerId: "resume-owner-a" });
+assert.equal(lk1.ownerId, "resume-owner-a");
+assert.throws(
+  () => acquireResumeLock(workDir, { ownerId: "resume-owner-b" }),
+  (err) => err && err.code === "CHECKPOINT_RESUME_LOCKED"
+);
+assert.equal(releaseResumeLock(workDir, "resume-owner-a"), true);
+const lk2 = acquireResumeLock(workDir, { ownerId: "resume-owner-b" });
+assert.equal(lk2.ownerId, "resume-owner-b");
+releaseResumeLock(workDir, "resume-owner-b");
+
+// Restore audit file for PS factory-status inspect check below & verify deriveWorkflowProgress has no fake percentage
+fs.writeFileSync(path.join(workDir, "phase-1-audit.md"), "## Verdict: PASS\nVerified\n", "utf8");
+const prog = deriveWorkflowProgress(workDir, { projectDir: projRoot });
+assert.deepEqual(prog.verifiedPhases, [1]);
+assert.equal("percentComplete" in prog, false, "must not emit invented percentage");
+assert.equal(typeof prog.elapsedMs, "number");
+
+// 4. Windows grep leading-backslash content regex fix vs real path traversal enforcement
+for (const okPat of ["\\.dispatch\\s*=|awaitingExecution\\s*=", "\\$browserQaPath\\s*=|\\$browserQaUri\\s*=", "\\[dswbSWD]", "\\bdispatch\\b"]) {
+  const gRes = evaluateWorkspaceAccess({ toolName: "grep", input: { path: projRoot, pattern: okPat }, launchDir: projRoot, activeRoot: projRoot });
+  assert.equal(gRes.allowed, true, "grep content regex must be allowed: " + okPat);
+}
+for (const badGrep of ["\\Windows\\System32\\cmd.exe", "\\bin\\bash", "\\\\server\\share\\x", "{../sibling/**,src/**}", "src/**}"]) {
+  assert.throws(
+    () => evaluateWorkspaceAccess({ toolName: "grep", input: { path: projRoot, pattern: badGrep }, launchDir: projRoot, activeRoot: projRoot }),
+    (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED",
+    "Must still block escaping grep pattern: " + badGrep
+  );
+}
+assert.throws(
+  () => evaluateWorkspaceAccess({ toolName: "glob", input: { path: projRoot, pattern: "\\Windows\\System32\\*.dll" }, launchDir: projRoot, activeRoot: projRoot }),
+  (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
+);
+assert.equal(patternHasParentEscape("{../a/**,b/**}"), true);
+
+console.log("V24_PHASE1_SUITE34_JS_OK");
+'@
+    $v24MjsBody = $v24MjsBody.
+        Replace('__TEL_URI__', $v24TelUri).
+        Replace('__CP_URI__', $v24CpUri).
+        Replace('__GUARD_URI__', $v24GuardUri).
+        Replace('__PLUGIN_URI__', $v24PluginUri).
+        Replace('__CFG_ESC__', $v24CfgEsc).
+        Replace('__PROJ_ESC__', $v24ProjEsc).
+        Replace('__WORK_ESC__', $v24WorkEsc)
+    Write-Utf8NoBom -Path $testV24Mjs -Content $v24MjsBody
+
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v24Out = (& $nodeCmd.Source $testV24Mjs 2>&1 | Out-String)
+        $v24Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v24Exit -eq 0) -and ($v24Out -match 'V24_PHASE1_SUITE34_JS_OK')) ("v2.4 Phase 1 Node runtime assertions (telemetry, checkpoint 2.0, grep escape fix) passed ($($v24Out.Trim()))")
+
+    # 5. factory-status.ps1 read-only CLI smoke + JSON schema verification
+    $statusScript = Join-Path $v24WorkflowDir 'factory-status.ps1'
+    $beforeFiles = @((Get-ChildItem -Path $v24CfgRoot, $v24ProjDir -Recurse -File | ForEach-Object { "$($_.FullName):$($_.LastWriteTimeUtc.Ticks)" }) | Sort-Object)
+    $statusJsonRaw = (& $psExe @psBaseArgs -File $statusScript -ConfigRoot $v24CfgRoot -ProjectDir $v24ProjDir -Json -OfflineCatalogOnly 2>&1 | Out-String)
+    $statusExit = $LASTEXITCODE
+    Assert-True ($statusExit -eq 0) "factory-status.ps1 exited 0 (got $statusExit)"
+    $statusObj = $statusJsonRaw | ConvertFrom-Json
+    Assert-True ($null -ne $statusObj.runtime -and $null -ne $statusObj.routing -and $null -ne $statusObj.telemetry) 'factory-status.ps1 -Json includes runtime, routing, telemetry'
+    Assert-True (@($statusObj.checkpoints).Count -eq 1 -and $statusObj.checkpoints[0].slug -eq 'demo-phase1') 'factory-status.ps1 inspects active checkpoint via lib/checkpoint.js'
+    Assert-True ($statusObj.routing.billingDisclaimer -match 'UNVERIFIED|does not prove zero external billing') 'factory-status.ps1 preserves explicit billing disclaimer'
+    $afterFiles = @((Get-ChildItem -Path $v24CfgRoot, $v24ProjDir -Recurse -File | ForEach-Object { "$($_.FullName):$($_.LastWriteTimeUtc.Ticks)" }) | Sort-Object)
+    Assert-True (($beforeFiles -join '|') -eq ($afterFiles -join '|')) 'factory-status.ps1 remained strictly read-only (zero files added or modified)'
+
     Write-Host ''
-    Write-Host '[PASS] All 33 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, and v2.3.7 Debate-Review hardening assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 34 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, and v2.4 Phase-1 foundation assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
