@@ -31,12 +31,15 @@ $managedFiles = @(
     'lib\cooldown-fallback.js',
     'lib\workspace-guard.js',
     'lib\executor-guard.js',
+    'lib\telemetry.js',
+    'lib\checkpoint.js',
     'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',
     'commands\build.md',
     'commands\resume.md',
+    'commands\factory-status.md',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
     'workflow\model-benchmark.mjs',
@@ -46,6 +49,7 @@ $managedFiles = @(
     'workflow\common.ps1',
     'workflow\switch-models.ps1',
     'workflow\health-check.ps1',
+    'workflow\factory-status.ps1',
     'workflow\deploy.ps1',
     'workflow\test-deploy.ps1',
     'workflow\smoke-test.ps1',
@@ -168,7 +172,7 @@ if ($WhatIf) {
     Write-Host "SourceRoot : $SourceRoot"
     Write-Host "TargetRoot : $TargetRoot"
     Write-Host "BackupRoot : $BackupRoot"
-    Write-Host "Preserve   : service.json, node_modules/, *.log, *.state.json, bun.lock, package-lock.json"
+    Write-Host "Preserve   : service.json, node_modules/, telemetry/, *.log, *.jsonl, *.state.json, bun.lock, package-lock.json"
     Write-Host "CopyCount  : $($managedFiles.Count) files"
     Write-Host "RemoveV1   : $($v1ObsoleteFiles -join ', ')"
     Write-Host '[PASS] Dry-run complete. Zero files modified.' -ForegroundColor Green

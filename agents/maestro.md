@@ -86,7 +86,8 @@ Then classify immediately:
 
 - **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. NEVER spawn duplicate concurrent `executor` or `auditor` subagents for the same phase or audit gate. If a subagent notice arrives with `recovered="true"` reporting `factory-auto-router` already switched providers and resumed it in the background, do NOT mark `STATE.md` paused/blocked or launch a second subagent — wait for its final completion notice.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
-- Update `STATE.md` after every step (`plan / plan-audit / execute / phase-audit`).
+- Update `STATE.md` (and `checkpoint.v1.json` via `lib/checkpoint.js` when tracking phases) after every step (`plan` / `plan-audit` / `execute` / `phase-audit`), keeping `executor_done_unaudited` strictly separate from `auditor_passed`.
+- When reporting progress, state verified phases, active agent, blockers, and elapsed time — never invent fake percentages or guessed ETAs.
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.
 - Every subagent call must pass the exact artifact paths it needs.
 - Never mark a phase `DONE` without `auditor` `PASS` evidence from real commands.

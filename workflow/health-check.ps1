@@ -41,6 +41,8 @@ $requiredFiles = @(
     'lib\cooldown-fallback.js',
     'lib\workspace-guard.js',
     'lib\executor-guard.js',
+    'lib\telemetry.js',
+    'lib\checkpoint.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
@@ -51,6 +53,7 @@ $requiredFiles = @(
     'workflow\common.ps1',
     'workflow\switch-models.ps1',
     'workflow\health-check.ps1',
+    'workflow\factory-status.ps1',
     'workflow\deploy.ps1',
     'workflow\test-deploy.ps1',
     'workflow\smoke-test.ps1',
@@ -70,11 +73,12 @@ $requiredFiles = @(
     'agents\executor.md',
     'agents\auditor.md',
     'commands\build.md',
-    'commands\resume.md'
+    'commands\resume.md',
+    'commands\factory-status.md'
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {
-    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.3 managed files present."
+    Report-Check -Status 'PASS' -Label '01-RequiredFiles' -Detail "All $($requiredFiles.Count) v2.4 managed files present."
 } else {
     Report-Check -Status 'FAIL' -Label '01-RequiredFiles' -Detail ("Missing: " + ($missingReq -join ', '))
 }
@@ -348,7 +352,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\checkpoint.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\factory-status.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
@@ -378,7 +382,7 @@ $isGitRepo = Test-Path (Join-Path $ConfigRoot '.git')
 if ($isGitRepo) {
     $gitignorePath = Join-Path $ConfigRoot '.gitignore'
     $giContent = if (Test-Path $gitignorePath) { [System.IO.File]::ReadAllText($gitignorePath) } else { '' }
-    $missingGi = @(@('service.json', '*.log', '*.state.json', '.env') | Where-Object { $giContent -notmatch [regex]::Escape($_) })
+    $missingGi = @(@('service.json', '*.log', '*.jsonl', 'telemetry/', '*.state.json', '.env') | Where-Object { $giContent -notmatch [regex]::Escape($_) })
 
     $wtForbidden = Get-ChildItem -Path $ConfigRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
         $_.FullName -notmatch '\\\.git\\' -and
@@ -386,6 +390,7 @@ if ($isGitRepo) {
         (
             $_.Name -eq 'service.json' -or
             $_.Name -like '*.log' -or
+            $_.Name -like '*.jsonl' -or
             $_.Name -like '*.state.json' -or
             $_.Name -eq '.env' -or
             ($_.Name -like '.env.*' -and $_.Name -ne '.env.example')
@@ -415,6 +420,7 @@ if ($isGitRepo) {
                     $trackedForbidden = @($lsTracked | Where-Object {
                         $_ -match '(^|/)service\.json$' -or
                         $_ -match '\.log$' -or
+                        $_ -match '\.jsonl$' -or
                         $_ -match '\.state\.json$' -or
                         ($_ -match '(^|/)\.env(\.|$)' -and $_ -notmatch '\.env\.example$')
                     })

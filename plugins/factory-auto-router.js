@@ -38,6 +38,11 @@ import {
   expandPatternBraces,
 } from "../lib/workspace-guard.js";
 import {
+  TELEMETRY_SCHEMA_VERSION,
+  emitTelemetryEvent,
+  redactTelemetryValue,
+} from "../lib/telemetry.js";
+import {
   ExecutorConcurrencyError,
   isWriteCapableAgent,
   isTempQaArtifactPath,
@@ -93,6 +98,9 @@ export {
   createExecutorGuard,
   cleanupPreviewProcesses,
   cleanupTempQaArtifacts,
+  TELEMETRY_SCHEMA_VERSION,
+  emitTelemetryEvent,
+  redactTelemetryValue,
 };
 
 const PLUGIN_ID = "factory-auto-router";
@@ -587,9 +595,11 @@ function extractPromptText(prompt) {
 
 function appendAutoLog(configRoot, payload) {
   try {
+    const safePayload = redactTelemetryValue(payload && typeof payload === "object" ? payload : { detail: payload });
     const logPath = path.join(configRoot, "factory-auto-router.log");
-    const line = JSON.stringify({ ts: new Date().toISOString(), ...payload }) + "\n";
+    const line = JSON.stringify({ ts: new Date().toISOString(), ...safePayload }) + "\n";
     fs.appendFileSync(logPath, line, "utf8");
+    emitTelemetryEvent(configRoot, safePayload);
   } catch {
     // Logging must never block routing
   }
@@ -1863,6 +1873,15 @@ export default {
                   st.fallbackStartedAtMs = 0;
                   st.attemptCount = 0;
                   st.triedBaseIds.clear();
+                  const sessBind = sessionBindings.get(sessionID);
+                  emitTelemetryEvent(configRoot, {
+                    event: "session_step_completed",
+                    sessionID,
+                    parentSessionID: childToParentSession.get(sessionID) || null,
+                    projectSlug: sessBind && sessBind.workSlug ? sessBind.workSlug : null,
+                    agent: st.agent || null,
+                    model: st.currentModel || null,
+                  });
                 }
               } else if (event.type === "session.execution.failed") {
                 if ((st.dispatch || st.awaitingExecution) && event.data && event.data.model) {
