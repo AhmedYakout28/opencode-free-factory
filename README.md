@@ -178,7 +178,7 @@ opencode-free-factory/
 ├── AGENTS.md                        # Portable global agent rules & Tier-S auto-skill table
 ├── opencode.json                    # Active v2 config (opencode-dcp; factory-auto-router auto-loaded)
 ├── opencode-fallback.jsonc          # Deterministic round-robin fallback chains (strict-free default)
-├── lib/                             # Cooldown fallback, guards, telemetry, checkpoint, watchdog, skill-router & task-graph
+├── lib/                             # Cooldown fallback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph & adaptive-ranking
 ├── agents/                          # Lean 3-role crew: maestro.md, executor.md, auditor.md
 ├── commands/                        # /build, /resume, /brainstorm, and /factory-status entrypoints
 ├── plugins/factory-auto-router.js   # Unified opencode/auto router, failover, cooldown & guards

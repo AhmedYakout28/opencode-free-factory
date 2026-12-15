@@ -37,6 +37,7 @@ $managedFiles = @(
     'lib\watchdog.js',
     'lib\skill-router.js',
     'lib\task-graph.js',
+    'lib\adaptive-ranking.js',
     'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',
