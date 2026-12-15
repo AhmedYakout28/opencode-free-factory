@@ -5088,13 +5088,15 @@ console.log("V237_SUITE33_TESTS_OK");
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   TELEMETRY_SCHEMA_VERSION,
   getTelemetryPath,
   emitTelemetryEvent,
   readRecentTelemetryEvents,
   summarizeTelemetry,
+  redactTelemetryString,
+  redactTelemetryValue,
 } from "__TEL_URI__";
 import {
   createInitialCheckpoint,
@@ -5313,6 +5315,71 @@ assert.throws(
   (err) => err instanceof WorkspaceContainmentError && err.code === "WORKSPACE_CONTAINMENT_BLOCKED"
 );
 assert.equal(patternHasParentEscape("{../a/**,b/**}"), true);
+
+// 5. PR #16 Debate Review regression guards
+// 5a. Telemetry shared non-cyclic object preservation, cycle detection, key redaction precision & <=1000 truncation
+const sharedObj = { host: "local", role: "tester" };
+const sharedOut = redactTelemetryValue({ first: sharedObj, second: sharedObj, author: "maestro", authority: "allowlist", auth: "secret-a", authHeader: "secret-b", proxyAuth: "secret-c", Authorization: "Bearer xyz" });
+assert.deepEqual(sharedOut.first, { host: "local", role: "tester" });
+assert.deepEqual(sharedOut.second, { host: "local", role: "tester" });
+assert.equal(sharedOut.author, "maestro");
+assert.equal(sharedOut.authority, "allowlist");
+assert.equal(sharedOut.auth, "[REDACTED]");
+assert.equal(sharedOut.authHeader, "[REDACTED]");
+assert.equal(sharedOut.proxyAuth, "[REDACTED]");
+assert.equal(sharedOut.Authorization, "[REDACTED]");
+const cyclicObj = { name: "root" };
+cyclicObj.self = cyclicObj;
+assert.equal(redactTelemetryValue(cyclicObj).self, "[TruncatedObject]");
+const truncStr = redactTelemetryString("x".repeat(1500));
+assert.ok(truncStr.length <= 1000, "truncated string length must be <= 1000, got " + truncStr.length);
+assert.equal(truncStr.endsWith("...[truncated]"), true);
+
+// 5b. Empty lock race protection (fresh empty lock must NOT be unlinked; stale empty lock IS reclaimed)
+const raceWorkDir = path.join(projRoot, ".opencode", "work", "race-lock-test");
+fs.mkdirSync(raceWorkDir, { recursive: true });
+const raceLockPath = path.join(raceWorkDir, "checkpoint.resume.lock");
+fs.writeFileSync(raceLockPath, "", "utf8");
+assert.throws(
+  () => acquireResumeLock(raceWorkDir, { ownerId: "challenger" }),
+  (err) => err && err.code === "CHECKPOINT_RESUME_LOCKED"
+);
+assert.equal(fs.existsSync(raceLockPath), true, "fresh empty lockfile must NOT be unlinked during grace window");
+const pastDate = new Date(Date.now() - 10000);
+fs.utimesSync(raceLockPath, pastDate, pastDate);
+const reclaimedLock = acquireResumeLock(raceWorkDir, { ownerId: "reclaimer" });
+assert.equal(reclaimedLock.ownerId, "reclaimer");
+assert.equal(releaseResumeLock(raceWorkDir, "reclaimer"), true);
+
+// 5c. checkpoint.js strict CLI dispatch & write/lock commands
+const cpCliPath = path.join(cfgRoot, "lib", "checkpoint.js");
+const cliBad = spawnSync(process.execPath, [cpCliPath, "unknown-cmd", raceWorkDir], { encoding: "utf8" });
+assert.equal(cliBad.status, 1, "unknown CLI subcommand must exit 1");
+
+const cliWorkDir = path.join(projRoot, ".opencode", "work", "cli-flow-test");
+fs.mkdirSync(cliWorkDir, { recursive: true });
+const cliInit = spawnSync(process.execPath, [cpCliPath, "init", cliWorkDir, "--slug", "cli-flow-test", "--phases", "Build,Audit", "--json"], { encoding: "utf8" });
+assert.equal(cliInit.status, 0, "checkpoint CLI init must exit 0: " + cliInit.stderr);
+assert.equal(JSON.parse(cliInit.stdout).phases.length, 2);
+
+const cliStart = spawnSync(process.execPath, [cpCliPath, "mark-started", cliWorkDir, "--phase", "1", "--json"], { encoding: "utf8" });
+assert.equal(cliStart.status, 0);
+fs.writeFileSync(path.join(cliWorkDir, "phase-1-report.md"), "## Report\nDone\n", "utf8");
+const cliExec = spawnSync(process.execPath, [cpCliPath, "mark-executor", cliWorkDir, "--phase", "1", "--report", "phase-1-report.md", "--json"], { encoding: "utf8" });
+assert.equal(cliExec.status, 0);
+assert.equal(JSON.parse(cliExec.stdout).phases[0].status, "executor_done_unaudited");
+fs.writeFileSync(path.join(cliWorkDir, "phase-1-audit.md"), "## Verdict: PASS\nVerified\n", "utf8");
+const cliAud = spawnSync(process.execPath, [cpCliPath, "mark-auditor", cliWorkDir, "--phase", "1", "--audit", "phase-1-audit.md", "--verdict", "PASS", "--json"], { encoding: "utf8" });
+assert.equal(cliAud.status, 0);
+assert.equal(JSON.parse(cliAud.stdout).phases[0].status, "auditor_passed");
+
+const cliLock = spawnSync(process.execPath, [cpCliPath, "lock", cliWorkDir, "--owner", "cli-owner", "--json"], { encoding: "utf8" });
+assert.equal(cliLock.status, 0);
+const cliUnlock = spawnSync(process.execPath, [cpCliPath, "unlock", cliWorkDir, "--owner", "cli-owner", "--json"], { encoding: "utf8" });
+assert.equal(cliUnlock.status, 0);
+assert.equal(JSON.parse(cliUnlock.stdout).released, true);
+fs.rmSync(raceWorkDir, { recursive: true, force: true });
+fs.rmSync(cliWorkDir, { recursive: true, force: true });
 
 console.log("V24_PHASE1_SUITE34_JS_OK");
 '@
