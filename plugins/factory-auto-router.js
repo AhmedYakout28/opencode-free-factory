@@ -2878,13 +2878,17 @@ export default {
                   };
 
                   try {
-                    recommendSkillsForDispatch({
+                    const subSkillPlan = recommendSkillsForDispatch({
                       agentName: effectiveAgent,
                       taskText: (input && (input.prompt || input.description)) || "",
                       sessionID: sessId || undefined,
                       stage: "subagent_dispatch",
                     });
-                    const result = await nativeExecute(input, wrappedContext);
+                    const execContext =
+                      wrappedContext && typeof wrappedContext === "object" && subSkillPlan && subSkillPlan.recommended.length > 0
+                        ? { ...wrappedContext, recommendedSkills: subSkillPlan.recommended }
+                        : wrappedContext;
+                    const result = await nativeExecute(input, execContext);
                     const resultSid =
                       (result && result.metadata && typeof result.metadata.sessionID === "string" && result.metadata.sessionID) ||
                       (result && result.output && typeof result.output.sessionID === "string" && result.output.sessionID) ||

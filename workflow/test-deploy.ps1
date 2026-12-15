@@ -6445,10 +6445,8 @@ import {
   releaseResumeLock,
 } from "__CP_URI__";
 import {
-  EXPLICIT_WRITE_AGENTS,
   READ_ONLY_AGENTS,
   ExecutorConcurrencyError,
-  isExplicitWriteAgent,
   isReadOnlyAgent,
   isWriteCapableAgent,
 } from "__EG_URI__";
@@ -6456,6 +6454,7 @@ import {
   TaskGraphError,
   validateTaskGraph,
   getActiveAbandonedWriteCount,
+  forceReleaseAbandonedWrite,
   forceReleaseAbandonedWrites,
   executeTaskGraph,
 } from "__TG_URI__";
@@ -6540,20 +6539,21 @@ assert.equal(rec1.startedAt, expectedSavedStartedAt, "reconstructed startedAt mu
 assert.equal(rec1.startedAt, rec2.startedAt, "reconstructed startedAt must remain stable across reads");
 assert.ok(Date.parse(rec2.updatedAt) >= Date.parse(rec1.startedAt), "reconstructed updatedAt must reflect reconstruction time rather than historical startedAt");
 
-// 2. P1: executor-guard fail-closed READ_ONLY_AGENTS allowlist + explicit write agents + TaskGraph readOnly custom roles
-assert.equal(EXPLICIT_WRITE_AGENTS.has("executor"), true);
-assert.equal(isExplicitWriteAgent("build"), true);
-assert.equal(isExplicitWriteAgent("docs"), false);
+// 2. P1: executor-guard fail-closed READ_ONLY_AGENTS allowlist + unified TaskGraph readOnly guard
 assert.equal(READ_ONLY_AGENTS.has("auditor"), true);
 assert.equal(isReadOnlyAgent("research"), true);
 assert.equal(isWriteCapableAgent("custom-specialist"), true);
+assert.equal(isWriteCapableAgent("executor"), true);
+assert.equal(isWriteCapableAgent("build"), true);
 assert.equal(isWriteCapableAgent(""), true);
-const customRoDag = validateTaskGraph([{ id: "doc-audit", readOnly: true, agent: "docs" }]);
-assert.equal(customRoDag.tasks[0].readOnly, true, "declared readOnly custom agent DAG node must validate cleanly");
-assert.throws(
-  () => validateTaskGraph([{ id: "exec-ro", readOnly: true, agent: "executor" }]),
-  (e) => e instanceof TaskGraphError && e.code === "READONLY_AGENT_MISMATCH"
-);
+const allowlistedRoDag = validateTaskGraph([{ id: "ro-research", readOnly: true, agent: "research" }]);
+assert.equal(allowlistedRoDag.tasks[0].readOnly, true);
+for (const blockedRoAgent of ["executor", "codex"]) {
+  assert.throws(
+    () => validateTaskGraph([{ id: `ro-${blockedRoAgent}`, readOnly: true, agent: blockedRoAgent }]),
+    (e) => e instanceof TaskGraphError && e.code === "READONLY_AGENT_MISMATCH"
+  );
+}
 
 // 3. P1 + P2: router wiring (skill selection, cleanupVerifiedOrphanPreview in finalizeLease, step latency, cooldown agent/role, fail-closed subagent)
 fs.mkdirSync(path.join(skillsRoot, "karpathy-guidelines"), { recursive: true });
@@ -6603,6 +6603,7 @@ const holdResolvers = [];
 let previewVerifiedKills = 0;
 let previewAliveChecks = 0;
 let switchedModels = [];
+let seenSubagentContexts = [];
 
 const disposeRouter = await routerPlugin.setup({
   location: { directory: projRoot },
@@ -6663,7 +6664,8 @@ const disposeRouter = await routerPlugin.setup({
                   }),
                 }
               : {
-                  execute: async (input) => {
+                  execute: async (input, subCtx) => {
+                    seenSubagentContexts.push({ agent: input && input.agent, recommendedSkills: subCtx && subCtx.recommendedSkills });
                     if (input && input.spawnPreview) {
                       await routerTools.get("bash").execute({ command: "vite preview", workdir: projRoot }, { sessionID: "child-exec-preview" });
                       return { output: { sessionID: "child-exec-preview", status: "completed" } };
@@ -6705,11 +6707,12 @@ try {
   while (holdResolvers.length > 0) holdResolvers.shift()();
   await customHold;
 
-  // Auditor subagent runs skill selection & emits skill_selected
+  // Auditor subagent runs skill selection, emits skill_selected & forwards context.recommendedSkills
   const audHold = subExec({ agent: "auditor", description: "Review code diff for bugs" }, { sessionID: "p-ro" });
   await new Promise((r) => setTimeout(r, 15));
   while (holdResolvers.length > 0) holdResolvers.shift()();
   await audHold;
+  assert.ok(seenSubagentContexts.some((c) => c.agent === "auditor" && Array.isArray(c.recommendedSkills) && c.recommendedSkills.includes("clean-code-guard")));
 
   // Preview process cleanup in finalizeLease invokes cleanupVerifiedOrphanPreview
   await subExec({ agent: "executor", spawnPreview: true, description: "spawn owned preview" }, { sessionID: "p-prev" });
@@ -6792,11 +6795,16 @@ assert.equal(otherProjRes.ok, true);
 await new Promise((r) => setTimeout(r, 95));
 const afterTtlRes = await executeTaskGraph([{ id: "after-ttl", readOnly: false }], async () => "ok", { projectSlug: "proj-iso-a" });
 assert.equal(afterTtlRes.ok, true);
-// Manual forceReleaseAbandonedWrites immediately unlocks
+// Manual targeted forceReleaseAbandonedWrite & forceReleaseAbandonedWrites
 const manAbCtrl = new AbortController();
 setTimeout(() => manAbCtrl.abort(), 15);
 await executeTaskGraph([{ id: "manual-stuck", readOnly: false }], async () => await new Promise(() => {}), { signal: manAbCtrl.signal, abortGraceMs: 25, workspaceKey: "ws-manual" });
 assert.equal(getActiveAbandonedWriteCount("ws-manual"), 1);
+assert.equal(forceReleaseAbandonedWrite("ws-manual", "manual-stuck"), 1);
+assert.equal(getActiveAbandonedWriteCount("ws-manual"), 0);
+const manAbCtrl2 = new AbortController();
+setTimeout(() => manAbCtrl2.abort(), 15);
+await executeTaskGraph([{ id: "manual-stuck-2", readOnly: false }], async () => await new Promise(() => {}), { signal: manAbCtrl2.signal, abortGraceMs: 25, workspaceKey: "ws-manual" });
 assert.equal(forceReleaseAbandonedWrites("ws-manual"), 1);
 assert.equal(getActiveAbandonedWriteCount("ws-manual"), 0);
 
@@ -6834,11 +6842,17 @@ try {
 // 5. P1: adaptive-ranking unattributed cooldown propagation + baseScore >= 70 fast filter + fail-closed A/B quality gates
 const unattrMetrics = summarizeTelemetryRouteMetrics([
   ...Array.from({ length: 10 }, () => ({ event: "session_step_completed", data: { agent: "executor", model: "provX/m1", durationMs: 2000 } })),
+  ...Array.from({ length: 40 }, () => ({ event: "session_step_completed", data: { agent: "auditor", model: "provX/m1", durationMs: 2000 } })),
   ...Array.from({ length: 8 }, () => ({ event: "cooldown_recorded", data: { target: "provX/m1" } })),
 ]);
 const resolvedExec = resolveAdaptiveRouteMetrics(unattrMetrics, "provX/m1", "executor");
 assert.equal(resolvedExec.cooldownCount, 8, "unattributed cooldowns must remain visible on role bucket >= 10 samples");
-const cdPenaltyAdj = computeAdaptiveRouteAdjustment({ baseScore: 85, routeMetrics: resolvedExec });
+assert.equal(resolvedExec.cooldownRate, 0.16, "unattributed cooldownRate must scale by baseSamples (50) rather than inflating over roleSamples (10)");
+const highCdMetrics = summarizeTelemetryRouteMetrics([
+  ...Array.from({ length: 10 }, () => ({ event: "session_step_completed", data: { agent: "executor", model: "provX/m2", durationMs: 2000 } })),
+  ...Array.from({ length: 8 }, () => ({ event: "cooldown_recorded", data: { target: "provX/m2" } })),
+]);
+const cdPenaltyAdj = computeAdaptiveRouteAdjustment({ baseScore: 85, routeMetrics: resolveAdaptiveRouteMetrics(highCdMetrics, "provX/m2", "executor") });
 assert.ok(cdPenaltyAdj.delta <= -4);
 
 const weakFastAllow = {
