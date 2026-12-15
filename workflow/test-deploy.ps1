@@ -6187,8 +6187,220 @@ console.log("V24_PHASE3_SUITE36_JS_OK");
     }
     Assert-True (($v24P3Exit -eq 0) -and ($v24P3Out -match 'V24_PHASE3_SUITE36_JS_OK')) ("v2.4 Phase 3 task-graph DAG & router read-only guard passed ($($v24P3Out.Trim()))")
 
+    Write-Host '--- Suite 37: v2.4 Phase 4 Adaptive Model Quality & Controlled DCP A/B Gates ---' -ForegroundColor Cyan
+    $opencodeRootCfgP4 = Read-JsonFile -Path (Join-Path $SourceRoot 'opencode.json')
+    $dcpEntryP4 = @($opencodeRootCfgP4.plugins | Where-Object { $_.package -eq 'opencode-dcp' })[0]
+    Assert-True ($null -ne $dcpEntryP4 -and $dcpEntryP4.options.maxContextLimit -eq '65%') 'opencode.json preserves maxContextLimit 65% untouched until A/B promotes change'
+
+    $v24P4Cfg = Join-Path $tempRoot 'v24-p4-cfg'
+    $v24P4Lib = Join-Path $v24P4Cfg 'lib'
+    $v24P4Plugins = Join-Path $v24P4Cfg 'plugins'
+    $v24P4Workflow = Join-Path $v24P4Cfg 'workflow'
+    New-Item -ItemType Directory -Path $v24P4Lib, $v24P4Plugins, $v24P4Workflow -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v24P4Cfg 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v24P4Lib -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v24P4Plugins 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\model-benchmark.mjs') -Destination (Join-Path $v24P4Workflow 'model-benchmark.mjs') -Force
+
+    $v24P4AdaptUri = ([System.Uri]::new((Join-Path $v24P4Lib 'adaptive-ranking.js'))).AbsoluteUri
+    $v24P4TelUri = ([System.Uri]::new((Join-Path $v24P4Lib 'telemetry.js'))).AbsoluteUri
+    $v24P4PluginUri = ([System.Uri]::new((Join-Path $v24P4Plugins 'factory-auto-router.js'))).AbsoluteUri
+    $v24P4BenchPath = Join-Path $v24P4Workflow 'model-benchmark.mjs'
+    $v24P4CfgEsc = $v24P4Cfg.Replace('\', '\\')
+    $v24P4BenchEsc = $v24P4BenchPath.Replace('\', '\\')
+
+    $testV24P4Mjs = Join-Path $tempRoot 'test-v24-phase4.mjs'
+    $v24P4Body = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  ADAPTIVE_MIN_SAMPLES,
+  ADAPTIVE_HYSTERESIS_POINTS,
+  ADAPTIVE_MAX_DELTA,
+  DEFAULT_DCP_THRESHOLD_PCT,
+  summarizeTelemetryRouteMetrics,
+  computeAdaptiveRouteAdjustment,
+  evaluateDcpAbExperiment,
+  evaluateAdaptiveAbComparison,
+} from "__ADAPT_URI__";
+import { emitTelemetryEvent, readRecentTelemetryEvents } from "__TEL_URI__";
+import { selectOptimalRoute } from "__PLUGIN_URI__";
+
+const cfgRoot = "__CFG_ESC__";
+const benchCliPath = "__BENCH_ESC__";
+
+assert.equal(ADAPTIVE_MIN_SAMPLES, 10);
+assert.equal(ADAPTIVE_HYSTERESIS_POINTS, 4);
+assert.equal(ADAPTIVE_MAX_DELTA, 12);
+assert.equal(DEFAULT_DCP_THRESHOLD_PCT, 65);
+
+// 1. Telemetry aggregation & sample threshold / hysteresis / clamping gates
+for (let i = 0; i < 6; i++) {
+  emitTelemetryEvent(cfgRoot, { event: "session_step_completed", model: "provA/fast-a#high", durationMs: 4000 });
+}
+for (let i = 0; i < 10; i++) {
+  emitTelemetryEvent(cfgRoot, { event: "route_outcome", baseId: "provB/stable-b", ok: true, auditFirstPass: true, latencyMs: 6000 });
+}
+for (let i = 0; i < 10; i++) {
+  emitTelemetryEvent(cfgRoot, { event: i < 4 ? "session_step_completed" : "fallback_dispatched", model: "provC/flaky-c", from: "provC/flaky-c", durationMs: 8000 });
+}
+const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(cfgRoot, { limit: 100 }));
+assert.equal(metrics["provA/fast-a"].eligibleForAdaptive, false, "6 samples < 10 threshold");
+assert.equal(metrics["provB/stable-b"].eligibleForAdaptive, true);
+assert.equal(metrics["provC/flaky-c"].eligibleForAdaptive, true);
+
+const lowSampleAdj = computeAdaptiveRouteAdjustment({ baseScore: 85, routeMetrics: metrics["provA/fast-a"] });
+assert.equal(lowSampleAdj.active, false);
+assert.equal(lowSampleAdj.delta, 0);
+assert.equal(lowSampleAdj.reason, "insufficient_samples");
+
+const hystAdj = computeAdaptiveRouteAdjustment({
+  baseScore: 85,
+  routeMetrics: { samples: 12, successRate: 0.9, fallbackRate: 0, stallRate: 0, auditFirstPassRate: 0.9 },
+});
+assert.equal(hystAdj.delta, 0);
+assert.equal(hystAdj.reason, "within_hysteresis_band");
+
+const boostAdj = computeAdaptiveRouteAdjustment({ baseScore: 82, routeMetrics: metrics["provB/stable-b"] });
+assert.ok(boostAdj.delta >= 4 && boostAdj.delta <= ADAPTIVE_MAX_DELTA);
+const demoteAdj = computeAdaptiveRouteAdjustment({ baseScore: 88, routeMetrics: metrics["provC/flaky-c"] });
+assert.ok(demoteAdj.delta <= -4 && demoteAdj.delta >= -ADAPTIVE_MAX_DELTA);
+
+// Cooldown penalty reduces score even with partial successes (F2)
+const cooledMetrics = summarizeTelemetryRouteMetrics([
+  ...Array.from({ length: 10 }, () => ({ event: "session_step_completed", data: { model: "provD/cooled", durationMs: 2000 } })),
+  ...Array.from({ length: 8 }, () => ({ event: "cooldown_recorded", data: { target: "provD/cooled" } })),
+]);
+assert.equal(cooledMetrics["provD/cooled"].cooldownRate, 0.8);
+const cooledAdj = computeAdaptiveRouteAdjustment({ baseScore: 85, routeMetrics: cooledMetrics["provD/cooled"] });
+assert.ok(cooledAdj.delta <= -4, "frequent cooldown_recorded must penalize adaptive score");
+
+// Role-isolated bucketing avoids cross-role contamination (F4)
+const roleIsoMetrics = summarizeTelemetryRouteMetrics([
+  ...Array.from({ length: 10 }, () => ({ event: "route_outcome", data: { baseId: "provE/role-iso", agent: "executor", ok: false } })),
+  ...Array.from({ length: 10 }, () => ({ event: "route_outcome", data: { baseId: "provE/role-iso", agent: "auditor", ok: true, auditFirstPass: true } })),
+]);
+const roleAllow = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  models: {
+    "provE/role-iso": { cost_class: "zero_billing", family: "famE", role_scores: { executor: 82, auditor: 82 } },
+    "provF/steady": { cost_class: "zero_billing", family: "famF", role_scores: { executor: 80, auditor: 84 } },
+  },
+};
+const execIsolated = selectOptimalRoute({ agent: "executor", allowlist: roleAllow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, adaptiveMetrics: roleIsoMetrics });
+const audIsolated = selectOptimalRoute({ agent: "auditor", allowlist: roleAllow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, adaptiveMetrics: roleIsoMetrics });
+assert.equal(execIsolated.baseId, "provF/steady", "bad executor outcomes demote role-iso for executor");
+assert.equal(audIsolated.baseId, "provE/role-iso", "good auditor outcomes promote role-iso for auditor despite executor failures");
+
+// 2. selectOptimalRoute opt-in safety + strict zero-billing + cross-family preservation
+const p4Allow = {
+  presets: {
+    "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] },
+    "free-plus-google": { requires_env: "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED", allowed_cost_classes: ["zero_billing", "google_free_tier_only"] },
+  },
+  models: {
+    "provC/flaky-c": { cost_class: "zero_billing", family: "famC", role_scores: { executor: 88 } },
+    "provB/stable-b": { cost_class: "zero_billing", family: "famB", role_scores: { executor: 82 } },
+    "provA/fast-a": { cost_class: "zero_billing", family: "famA", role_scores: { executor: 84 } },
+    "google/gemini-paid": { cost_class: "google_free_tier_only", family: "gemini", role_scores: { executor: 99 } },
+  },
+};
+
+const staticRoute = selectOptimalRoute({
+  agent: "executor",
+  allowlist: p4Allow,
+  env: {},
+  adaptiveMetrics: metrics,
+});
+assert.equal(staticRoute.baseId, "provC/flaky-c", "adaptive ranking must stay OFF by default");
+assert.equal(staticRoute.explanation.adaptiveRanking.enabled, false);
+
+const adaptiveRoute = selectOptimalRoute({
+  agent: "executor",
+  allowlist: p4Allow,
+  env: { OPENCODE_ADAPTIVE_RANKING: "true" },
+  adaptiveMetrics: metrics,
+});
+assert.equal(adaptiveRoute.baseId, "provB/stable-b", "proven 10-sample boost + flaky demotion promotes stable-b without admitting google/*");
+assert.equal(adaptiveRoute.explanation.adaptiveRanking.enabled, true);
+assert.equal(adaptiveRoute.explanation.adaptiveRanking.applied, true);
+
+const exclRoute = selectOptimalRoute({
+  agent: "auditor",
+  allowlist: p4Allow,
+  env: { OPENCODE_ADAPTIVE_RANKING: "true" },
+  excludeFamily: "famB",
+  adaptiveMetrics: metrics,
+});
+assert.notEqual(exclRoute.family, "famB", "excludeFamily cross-family diversity must stay authoritative");
+
+// 3. Controlled DCP A/B evaluator & Adaptive A/B comparison & CLI checks
+const makeDcpArm = (pct, tokens, rework, auditFirstPass, count = 5) =>
+  Array.from({ length: count }, () => ({ dcpThresholdPct: pct, totalTokens: tokens, rereadCount: 1, reworkCount: rework, auditFirstPass }));
+
+const dcpRejectRework = evaluateDcpAbExperiment([
+  ...makeDcpArm(65, 10000, 0, true, 5),
+  ...makeDcpArm(55, 8500, 1, false, 5),
+]);
+assert.equal(dcpRejectRework.recommendChange, false);
+assert.equal(dcpRejectRework.recommendedThresholdPct, 65);
+
+const dcpWinRuns = [
+  ...makeDcpArm(65, 10000, 1, true, 5),
+  ...makeDcpArm(55, 8800, 0, true, 5),
+];
+const dcpAccept = evaluateDcpAbExperiment(dcpWinRuns);
+assert.equal(dcpAccept.recommendChange, true);
+assert.equal(dcpAccept.recommendedThresholdPct, 55);
+
+const adaptAbPass = evaluateAdaptiveAbComparison(
+  Array.from({ length: 10 }, () => ({ ok: true, fallbackCount: 2, auditFirstPass: true, latencyMs: 12000 })),
+  Array.from({ length: 10 }, () => ({ ok: true, fallbackCount: 0, auditFirstPass: true, latencyMs: 8000 }))
+);
+assert.equal(adaptAbPass.eligible, true);
+assert.equal(adaptAbPass.recommendEnable, true);
+
+const dcpJsonPath = path.join(cfgRoot, "ab-dcp.json");
+const adaptJsonPath = path.join(cfgRoot, "ab-adapt.json");
+fs.writeFileSync(dcpJsonPath, JSON.stringify({ runs: dcpWinRuns }), "utf8");
+fs.writeFileSync(adaptJsonPath, JSON.stringify({
+  staticRuns: Array.from({ length: 10 }, () => ({ ok: true, fallbackCount: 2, auditFirstPass: true, latencyMs: 12000 })),
+  adaptiveRuns: Array.from({ length: 10 }, () => ({ ok: true, fallbackCount: 0, auditFirstPass: true, latencyMs: 8000 })),
+}), "utf8");
+
+assert.equal(spawnSync(process.execPath, [benchCliPath, "--ab-dcp-report", path.join(cfgRoot, "missing.json")], { encoding: "utf8" }).status, 1);
+const cliDcp = spawnSync(process.execPath, [benchCliPath, "--ab-dcp-report", dcpJsonPath], { encoding: "utf8" });
+assert.equal(cliDcp.status, 0);
+assert.equal(JSON.parse(cliDcp.stdout).recommendedThresholdPct, 55);
+
+const cliAdapt = spawnSync(process.execPath, [benchCliPath, "--ab-adaptive-report", adaptJsonPath], { encoding: "utf8" });
+assert.equal(cliAdapt.status, 0);
+assert.equal(JSON.parse(cliAdapt.stdout).recommendEnable, true);
+
+console.log("V24_PHASE4_SUITE37_JS_OK");
+'@
+    $v24P4Body = $v24P4Body.
+        Replace('__ADAPT_URI__', $v24P4AdaptUri).
+        Replace('__TEL_URI__', $v24P4TelUri).
+        Replace('__PLUGIN_URI__', $v24P4PluginUri).
+        Replace('__CFG_ESC__', $v24P4CfgEsc).
+        Replace('__BENCH_ESC__', $v24P4BenchEsc)
+    Write-Utf8NoBom -Path $testV24P4Mjs -Content $v24P4Body
+
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v24P4Out = (& $nodeCmd.Source $testV24P4Mjs 2>&1 | Out-String)
+        $v24P4Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v24P4Exit -eq 0) -and ($v24P4Out -match 'V24_PHASE4_SUITE37_JS_OK')) ("v2.4 Phase 4 adaptive quality & A/B optimization tests passed ($($v24P4Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 36 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, and v2.4 Phase-3 brainstorm/task-graph assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 37 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, and v2.4 Phase-4 adaptive/A-B assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

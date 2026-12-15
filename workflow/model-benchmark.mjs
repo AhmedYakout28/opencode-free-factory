@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { evaluateDcpAbExperiment, evaluateAdaptiveAbComparison } from "../lib/adaptive-ranking.js";
+
+export { evaluateDcpAbExperiment, evaluateAdaptiveAbComparison };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -874,6 +877,8 @@ export function parseArgs(argv) {
     repeatScreen: 1,
     repeatStage2: 1,
     providerDelayMs: 1500,
+    abDcpReport: "",
+    abAdaptiveReport: "",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -887,6 +892,8 @@ export function parseArgs(argv) {
     else if (a === "--repeat-screen") opts.repeatScreen = Math.max(1, Number(argv[++i]) || 1);
     else if (a === "--repeat-stage2") opts.repeatStage2 = Math.max(1, Number(argv[++i]) || 1);
     else if (a === "--provider-delay-ms") opts.providerDelayMs = Math.max(0, Number(argv[++i]) || 0);
+    else if (a === "--ab-dcp-report") opts.abDcpReport = argv[i + 1] ? path.resolve(argv[++i]) : "__MISSING__";
+    else if (a === "--ab-adaptive-report") opts.abAdaptiveReport = argv[i + 1] ? path.resolve(argv[++i]) : "__MISSING__";
   }
   return opts;
 }
@@ -920,6 +927,33 @@ async function runProviderSerialized(items, concurrency, fn, delayMs = 0) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.abDcpReport) {
+    if (opts.abDcpReport === "__MISSING__" || !fs.existsSync(opts.abDcpReport)) {
+      console.error("[FAIL] --ab-dcp-report requires an existing JSON file path.");
+      process.exit(1);
+    }
+    const raw = JSON.parse(fs.readFileSync(opts.abDcpReport, "utf8"));
+    const runsArg = Array.isArray(raw) ? raw : Array.isArray(raw.runs) ? raw.runs : null;
+    if (!runsArg) {
+      console.error("[FAIL] --ab-dcp-report JSON must be an array or object with 'runs' array.");
+      process.exit(1);
+    }
+    console.log(JSON.stringify(evaluateDcpAbExperiment(runsArg), null, 2));
+    return;
+  }
+  if (opts.abAdaptiveReport) {
+    if (opts.abAdaptiveReport === "__MISSING__" || !fs.existsSync(opts.abAdaptiveReport)) {
+      console.error("[FAIL] --ab-adaptive-report requires an existing JSON file path.");
+      process.exit(1);
+    }
+    const raw = JSON.parse(fs.readFileSync(opts.abAdaptiveReport, "utf8"));
+    if (!raw || !Array.isArray(raw.staticRuns) || !Array.isArray(raw.adaptiveRuns)) {
+      console.error("[FAIL] --ab-adaptive-report JSON must define 'staticRuns' and 'adaptiveRuns' arrays.");
+      process.exit(1);
+    }
+    console.log(JSON.stringify(evaluateAdaptiveAbComparison(raw.staticRuns, raw.adaptiveRuns), null, 2));
+    return;
+  }
   const manifest = JSON.parse(fs.readFileSync(path.join(opts.tasksDir, "manifest.json"), "utf8"));
   const cliPath = resolveOpenCodeCliPath();
 

@@ -40,8 +40,21 @@ import {
 import {
   TELEMETRY_SCHEMA_VERSION,
   emitTelemetryEvent,
+  getTelemetryPath,
+  readRecentTelemetryEvents,
   redactTelemetryValue,
 } from "../lib/telemetry.js";
+import {
+  ADAPTIVE_MIN_SAMPLES,
+  ADAPTIVE_HYSTERESIS_POINTS,
+  ADAPTIVE_MAX_DELTA,
+  DEFAULT_DCP_THRESHOLD_PCT,
+  summarizeTelemetryRouteMetrics,
+  resolveAdaptiveRouteMetrics,
+  computeAdaptiveRouteAdjustment,
+  evaluateDcpAbExperiment,
+  evaluateAdaptiveAbComparison,
+} from "../lib/adaptive-ranking.js";
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
 import { selectSkillsForTask } from "../lib/skill-router.js";
 import {
@@ -120,7 +133,20 @@ export {
   assertParallelBatchSafe,
   planExecutionWaves,
   executeTaskGraph,
+  ADAPTIVE_MIN_SAMPLES,
+  ADAPTIVE_HYSTERESIS_POINTS,
+  ADAPTIVE_MAX_DELTA,
+  DEFAULT_DCP_THRESHOLD_PCT,
+  summarizeTelemetryRouteMetrics,
+  resolveAdaptiveRouteMetrics,
+  computeAdaptiveRouteAdjustment,
+  evaluateDcpAbExperiment,
+  evaluateAdaptiveAbComparison,
 };
+
+function isAdaptiveRankingEnabled(env) {
+  return Boolean(env && env.OPENCODE_ADAPTIVE_RANKING === "true");
+}
 
 const PLUGIN_ID = "factory-auto-router";
 const AUTO_PROVIDER_ID = "opencode";
@@ -436,6 +462,7 @@ export function selectOptimalRoute({
   nowMs = Date.now(),
   isPreempt = false,
   excludeFamily = "",
+  adaptiveMetrics = null,
 }) {
   if (!allowlist || !allowlist.models || !allowlist.presets) {
     throw new Error("Invalid allowlist object");
@@ -460,6 +487,7 @@ export function selectOptimalRoute({
     : [];
   const role = mapAgentToRole(agent);
   const complexity = classifyPromptComplexity(promptText, fileCount);
+  const adaptiveEnabled = isAdaptiveRankingEnabled(env);
 
   const excludedCounts = {
     broken: 0,
@@ -496,12 +524,36 @@ export function selectOptimalRoute({
       continue;
     }
 
+    const baseScore = getModelRoleScore(meta, role);
+    let effectiveScore = baseScore;
+    let adaptiveInfo = {
+      enabled: adaptiveEnabled,
+      applied: false,
+      delta: 0,
+      samples: 0,
+      reason: adaptiveEnabled ? "no_metrics" : "opt_in_disabled",
+    };
+    if (adaptiveEnabled && adaptiveMetrics) {
+      const routeStats = resolveAdaptiveRouteMetrics(adaptiveMetrics, baseId, role);
+      const adj = computeAdaptiveRouteAdjustment({ baseScore, routeMetrics: routeStats });
+      effectiveScore = adj.effectiveScore;
+      adaptiveInfo = {
+        enabled: true,
+        applied: adj.delta !== 0,
+        delta: adj.delta,
+        samples: adj.samples,
+        reason: adj.reason,
+      };
+    }
+
     const parts = parseModelRef(baseId);
     candidates.push({
       baseId,
       providerID: parts.providerID,
       id: parts.id,
-      score: getModelRoleScore(meta, role),
+      score: effectiveScore,
+      baseScore,
+      adaptiveInfo,
       p95Ms: getModelLatencyP95(meta),
       family: meta.family ? String(meta.family).toLowerCase() : "",
       efficiency: meta.efficiency || "medium",
@@ -601,6 +653,13 @@ export function selectOptimalRoute({
     eligibleCount: candidates.length,
     activeNonCooledCount: activeCandidates.length,
     excludedCounts,
+    adaptiveRanking: chosen.adaptiveInfo || {
+      enabled: adaptiveEnabled,
+      applied: false,
+      delta: 0,
+      samples: 0,
+      reason: "opt_in_disabled",
+    },
     runnerUp: pool[1]
       ? {
           baseId: pool[1].baseId,
@@ -761,6 +820,7 @@ export default {
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
     const loggedWatchdogRecoveries = new Map();
+    let cachedAdaptiveMetrics = null;
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
@@ -978,6 +1038,31 @@ export default {
       if (agent) st.agent = agent;
       if (modelRef) st.currentModel = modelRef;
       return st;
+    };
+
+    const getCachedAdaptiveMetrics = (nowMs = Date.now()) => {
+      if (!isAdaptiveRankingEnabled(process.env)) return null;
+      const telemetryPath = getTelemetryPath(configRoot);
+      let mtimeMs = 0;
+      let size = 0;
+      try {
+        const st = fs.statSync(telemetryPath);
+        mtimeMs = Number(st.mtimeMs) || 0;
+        size = Number(st.size) || 0;
+      } catch {
+        return cachedAdaptiveMetrics ? cachedAdaptiveMetrics.metrics : null;
+      }
+      if (
+        cachedAdaptiveMetrics &&
+        cachedAdaptiveMetrics.mtimeMs === mtimeMs &&
+        cachedAdaptiveMetrics.size === size &&
+        nowMs - cachedAdaptiveMetrics.computedAtMs < 15000
+      ) {
+        return cachedAdaptiveMetrics.metrics;
+      }
+      const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 200 }), { nowMs });
+      cachedAdaptiveMetrics = { mtimeMs, size, computedAtMs: nowMs, metrics };
+      return metrics;
     };
 
     const getSessionWatchdogBudget = (st, agentName, modelRef) => {
@@ -1838,6 +1923,7 @@ export default {
             inheritedAuto && inheritedAuto.parentSessionID
               ? sessionLastExecutorFamily.get(inheritedAuto.parentSessionID) || ""
               : sessionLastExecutorFamily.get(input.sessionID) || "";
+          const adaptiveMetrics = getCachedAdaptiveMetrics(nowMs);
           const route = selectOptimalRoute({
             agent: activeAgent,
             promptText: text,
@@ -1850,6 +1936,7 @@ export default {
             nowMs,
             isPreempt: isCooledPreempt,
             excludeFamily: mapAgentToRole(activeAgent) === "auditor" ? parentExecFamily : "",
+            adaptiveMetrics,
           });
 
           const target = route.variant

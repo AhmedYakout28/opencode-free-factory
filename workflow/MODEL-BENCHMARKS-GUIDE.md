@@ -66,7 +66,17 @@ OpenCode auto-discovers `plugins/factory-auto-router.js`, exposing **`Auto (Free
 
 ---
 
-## 4. Sources Referenced
+## 4. Controlled A/B Optimization (`v2.4` Phase 4 — Opt-In Only)
+
+- **Opt-In Adaptive Route Ranking (`OPENCODE_ADAPTIVE_RANKING=true`)**: Implemented in [`lib/adaptive-ranking.js`](../lib/adaptive-ranking.js) and disabled by default (`false`).
+  - Aggregates rolling post-deployment telemetry (`session_step_completed`, `fallback_dispatched`, `cooldown_recorded`, `watchdog_stall_detected`, `route_outcome`) per `provider/model`.
+  - **Anti-Oscillation & Sample Gates**: Stays inactive (`delta = 0`) below `ADAPTIVE_MIN_SAMPLES = 10` runs, damps minor fluctuations inside `ADAPTIVE_HYSTERESIS_POINTS = 4`, and caps adjustment to `±ADAPTIVE_MAX_DELTA = 12` points while never admitting unverified models, overriding `strict-free-no-copilot`, or weakening `excludeFamily` cross-family diversity.
+- **Controlled `opencode-dcp` A/B Protocol (`55%` vs `65%` vs `75%`)**: `opencode.json` preserves `maxContextLimit: "65%"` by default. `evaluateDcpAbExperiment` recommends changing away from `65%` **only** when a candidate arm has `>= 5` samples, saves `>= 5%` tokens, preserves or improves `auditFirstPassRate`, and does not increase `avgReworkCount`.
+- **Reproducible Offline A/B CLI**: Run `node workflow/model-benchmark.mjs --ab-dcp-report <runs.json>` or `--ab-adaptive-report <runs.json>` to audit candidate arms before enabling defaults. Local `opencode.db` cost (`$0.0000`) stays strictly separate from `UNVERIFIED_EXTERNAL_BILLING`.
+
+---
+
+## 5. Sources Referenced
 - [`MODEL-BENCHMARK-RESULTS.md`](./MODEL-BENCHMARK-RESULTS.md) & [`model-benchmark-results.json`](./model-benchmark-results.json) (direct reproducible host runs on `2026-12-13`)
 - [SWE-bench Leaderboards](https://www.swebench.com/) (external vendor cards only)
 - [OpenCode Official Models Docs](https://opencode.ai/docs/console/models/) & local OpenCode `v2.4.5` catalog.
