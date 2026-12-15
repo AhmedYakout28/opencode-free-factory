@@ -1,13 +1,16 @@
 # Workflow State
 
-- **Current Round**: `004` (`v2.3` Stability, Reliability & Measurable Performance)
-- **Shipped Baseline on `main`**: `v2.2` @ `a7e03ef` (Dynamic Skill Auto-Discovery, 10-skill Community Installer, Public README + MIT License, Cross-Edition PS 5.1 & PS 7 CI green)
-- **Active Branch**: `ai/round-004` (Gate-1 Review PR `#2` — `OPEN`, do not merge)
-- **Next Implementation Branch**: `ai/v2.3-pr-a-p0-runtime` (PR-A: P0 Runtime Fixes, branched from `main` @ `a7e03ef`)
+- **Current Round**: `007` (`v2.4` Feature Expansion, Intelligence & UX Upgrade)
+- **Shipped Baseline on `main`**: `v2.3.7` @ `05a147f` (`PR #14` merged `2026-12-15` — full `v2.3.0–v2.3.7` stability, benchmark harness, `browser-qa.mjs`, `33/33` PS 5.1 & PS 7 CI green)
+- **Live Target Deployment**: `~/.config/opencode` updated to `v2.3.7` (`free-plus-google` opt-in active on live host; repo remains strictly `strict-free-no-copilot`)
+- **Active Branch**: `ai/round-007` (Gate-1 Architecture Plan & Decisions PR — do not merge until reviewed)
 - **Base Branch**: `main`
-- **Status**: `ROUND_004_GATE_1_APPROVED_NARROW_SCOPE_STARTING_PR_A`
-- **Last Completed Action**:
-  - Finalized Gate-1 telemetry and Option-C architecture resolution across [`codex-review.md`](./rounds/004/codex-review.md), [`codex-review-brief.md`](./rounds/004/codex-review-brief.md), and [`decision.md`](./rounds/004/decision.md) (`19` sessions / `588.8m`, `db_cost = $0.0000` with external provider billing `UNVERIFIED`, OpenCode v2 `session_v2`/`session_message`/`session_part` SQL + JSON-parsed time-filtered log script producing `{ cooldown_recorded: 17, cooldown_preempt: 41 }` and `37` dispatches, and single-authority Option C replacing `opencode-runtime-fallback@0.3.1`).
-  - Scope locked strictly to **Stability, Reliability, and Measurable Performance** per Codex Gate-1 approval (no `/brainstorm`, no Watchdog, no Checkpoint/Resume, no Dashboard, no Parallel Execution, no DCP threshold mutation).
+- **Status**: `ROUND_007_GATE_1_PLAN_PROPOSED`
+- **Locked Scope & Constraints**:
+  - **In-OpenCode Visibility Only**: `/factory-status` + CLI Doctor + telemetry-backed progress (`Feature F` Web Dashboard rejected).
+  - **Quality-First Orchestration**: Read-only DAG parallelism allowed; `parallel_writers` code editing postponed (Single-Writer Executor preserved).
+  - **Role-Mapped Skills (`1–3`/task)**: Categorized community/GitHub packs + compact baseline rules + selective runtime `skill-router.js` (`gsd`/`bmad`/`addy`/`ecc` excluded).
+  - **4 Phased Implementation PRs (`Phase 1..4`)** after Gate-1 approval.
 - **Next Action**:
-  1. Complete PR-A (`ai/v2.3-pr-a-p0-runtime`) with P0-A (Unified Fallback/Cooldown), P0-B (Workspace Containment), P0-C (Single-Executor Lock & Cleanup), and full PS 5.1 + PS 7 regression suites (`Groups 24–26`).
+  1. Human / ChatGPT reviews [`ai-collab/rounds/007/plan.md`](./rounds/007/plan.md) and [`ai-collab/rounds/007/decision.md`](./rounds/007/decision.md).
+  2. Upon Gate-1 approval, begin **Phase 1 (`PR-1`)**: `lib/telemetry.js`, `lib/checkpoint.js`, Progress Monitoring, `/factory-status` + `workflow/factory-status.ps1`, and `lib/workspace-guard.js` Windows `grep` leading-backslash fix.
