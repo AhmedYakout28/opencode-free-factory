@@ -5436,18 +5436,37 @@ console.log("V24_PHASE1_SUITE34_JS_OK");
     $v24P2CfgEsc = $v24P2Cfg.Replace('\', '\\')
     $v24P2SkillsEsc = $v24P2Skills.Replace('\', '\\')
 
+    # Isolated live config root for production watchdog timer + dispose() test
+    $v24P2LiveCfg = Join-Path $tempRoot 'v24-p2-live-cfg'
+    $v24P2LiveLib = Join-Path $v24P2LiveCfg 'lib'
+    $v24P2LivePlugins = Join-Path $v24P2LiveCfg 'plugins'
+    $v24P2LiveWorkflow = Join-Path $v24P2LiveCfg 'workflow'
+    $v24P2LiveProj = Join-Path $tempRoot 'v24-p2-live-proj'
+    New-Item -ItemType Directory -Path $v24P2LiveLib, $v24P2LivePlugins, $v24P2LiveWorkflow, $v24P2LiveProj -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v24P2LiveCfg 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v24P2LiveLib -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v24P2LivePlugins 'factory-auto-router.js') -Force
+    $v24P2LivePluginUri = ([System.Uri]::new((Join-Path $v24P2LivePlugins 'factory-auto-router.js'))).AbsoluteUri
+    $v24P2LiveCfgEsc = $v24P2LiveCfg.Replace('\', '\\')
+    $v24P2LiveProjEsc = $v24P2LiveProj.Replace('\', '\\')
+
     $testV24P2Mjs = Join-Path $tempRoot 'test-v24-phase2.mjs'
     $v24P2Body = @'
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { createWatchdog, cleanupVerifiedOrphanPreview } from "__WD_URI__";
+import { TIMEOUT_GRACE_FACTOR, createWatchdog, cleanupVerifiedOrphanPreview } from "__WD_URI__";
 import { ROLE_SKILL_AFFINITY, validateSkillSafety, selectSkillsForTask, scanSkillsDirectory } from "__SK_URI__";
 import { selectOptimalRoute, explainRouteDecision } from "__PLUGIN_URI__";
+import liveRouterPlugin from "__LIVE_PLUGIN_URI__";
 import { readRecentTelemetryEvents } from "__TEL_URI__";
 
 const cfgRoot = "__CFG_ESC__";
+const liveCfgRoot = "__LIVE_CFG_ESC__";
+const liveProjRoot = "__LIVE_PROJ_ESC__";
+
+assert.equal(TIMEOUT_GRACE_FACTOR, 1.5);
 
 // 1. Watchdog false-positive protection, idempotent stall detection, recovery cap & PID guard
 const wd = createWatchdog({
@@ -5491,9 +5510,142 @@ const telEvents = readRecentTelemetryEvents(cfgRoot, { limit: 20 });
 assert.equal(telEvents.filter((e) => e.event === "watchdog_stall_detected").length, 3);
 
 // Refuses unverified PID termination
-const badKill = cleanupVerifiedOrphanPreview({ pid: 99999999 });
+const badKill = await cleanupVerifiedOrphanPreview({ pid: 99999999 });
 assert.equal(badKill.terminated, false);
 assert.equal(badKill.reason, "unverified_pid_refused");
+
+// Verifies async cleanupVerifiedOrphanPreview passes full record and awaits terminateOwnedProcess
+const verifiedRec = {
+  owned: true,
+  ownershipToken: "tok-preview-1",
+  pid: 42424,
+  processCreationTime: "2026-01-01T00:00:00Z",
+  commandFingerprint: "vite preview",
+};
+const sentSignals = [];
+let aliveChecks = 0;
+const goodKill = await cleanupVerifiedOrphanPreview(verifiedRec, {
+  platform: "linux",
+  graceMs: 20,
+  pollMs: 5,
+  identityFn: (pid) =>
+    pid === 42424
+      ? { pid: 42424, creationTime: "2026-01-01T00:00:00Z", commandLine: "node vite preview --port 4173" }
+      : null,
+  killFn: (pid, sig) => {
+    sentSignals.push({ pid, sig });
+  },
+  isAliveFn: () => {
+    aliveChecks += 1;
+    return aliveChecks <= 1;
+  },
+  sleepFn: async () => {},
+});
+assert.equal(goodKill.terminated, true);
+assert.equal(goodKill.reason, "terminated_verified_preview");
+assert.equal(goodKill.pid, 42424);
+assert.equal(goodKill.result && goodKill.result.stopped, true);
+assert.equal(sentSignals[0].pid, 42424);
+assert.equal(sentSignals[0].sig, "SIGTERM");
+
+const failedKill = await cleanupVerifiedOrphanPreview(verifiedRec, {
+  platform: "linux",
+  graceMs: 5,
+  pollMs: 2,
+  identityFn: () => ({ pid: 42424, creationTime: "2026-01-01T00:00:00Z", commandLine: "node vite preview" }),
+  killFn: () => {},
+  isAliveFn: () => true,
+  sleepFn: async () => {},
+});
+assert.equal(failedKill.terminated, false);
+assert.equal(failedKill.reason, "terminate_failed");
+assert.equal(failedKill.result && failedKill.result.stopped, false);
+
+// Production plugin integration: watchdog periodic sweep + timeoutSeconds/p95Ms propagation + dispose() cleanup
+fs.writeFileSync(
+  path.join(liveCfgRoot, "workflow", "allowlist.json"),
+  JSON.stringify({
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+    models: {
+      "provA/fast-wd": { cost_class: "zero_billing", family: "famA", benchmark_evidence: { sample_count: 8, latency_ms: { p95: 10 } } },
+      "provB/med-wd": { cost_class: "zero_billing", family: "famB", benchmark_evidence: { sample_count: 8, latency_ms: { p95: 600 } } },
+    },
+  }),
+  "utf8"
+);
+fs.writeFileSync(
+  path.join(liveCfgRoot, "opencode-fallback.jsonc"),
+  JSON.stringify({ enabled: false, active_preset: "strict-free-no-copilot", timeout_seconds: 0.02 }),
+  "utf8"
+);
+const eventQueue = [];
+let wakeQueue = null;
+const pushEvent = (evt) => {
+  eventQueue.push(evt);
+  if (wakeQueue) {
+    const fn = wakeQueue;
+    wakeQueue = null;
+    fn();
+  }
+};
+const disposeRouter = await liveRouterPlugin.setup({
+  location: { directory: liveProjRoot },
+  watchdogPollIntervalMs: 20,
+  watchdogStallThresholdMs: 35,
+  watchdogToolGraceMs: 60,
+  session: { hook: async () => ({ dispose: async () => {} }) },
+  event: {
+    async *subscribe({ signal }) {
+      while (!signal.aborted) {
+        if (eventQueue.length > 0) {
+          yield eventQueue.shift();
+        } else {
+          await new Promise((resolve) => {
+            wakeQueue = resolve;
+            signal.addEventListener("abort", resolve, { once: true });
+          });
+        }
+      }
+    },
+  },
+});
+try {
+  pushEvent({ type: "session.step.started", data: { sessionID: "s-wd-fast", agent: "executor", model: { providerID: "provA", id: "fast-wd" } } });
+  pushEvent({ type: "session.step.started", data: { sessionID: "s-wd-med", agent: "executor", model: { providerID: "provB", id: "med-wd" } } });
+
+  let fastStalls = [];
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline) {
+    const evts = readRecentTelemetryEvents(liveCfgRoot, { limit: 20 });
+    fastStalls = evts.filter((e) => e.event === "watchdog_stall_detected");
+    if (fastStalls.length >= 1) break;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal(fastStalls.length, 1, "periodic watchdog sweep must detect fast-model stall in production");
+  assert.equal(
+    fastStalls[0].correlation && fastStalls[0].correlation.sessionID,
+    "s-wd-fast",
+    "med-wd (p95=600ms -> 1200ms budget) must NOT stall prematurely"
+  );
+
+  const logLines = fs
+    .readFileSync(path.join(liveCfgRoot, "factory-auto-router.log"), "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+  const actionLogs = logLines.filter((l) => l.event === "watchdog_stall_action" && l.sessionID === "s-wd-fast");
+  assert.equal(actionLogs.length, 1);
+} finally {
+  await disposeRouter();
+}
+
+// Confirm dispose() cleared watchdogTimer so s-wd-med does not stall even past its 1200ms p95 budget
+await new Promise((r) => setTimeout(r, 1250));
+const postDisposeStalls = readRecentTelemetryEvents(liveCfgRoot, { limit: 20 }).filter(
+  (e) => e.event === "watchdog_stall_detected"
+);
+assert.equal(postDisposeStalls.length, 1, "dispose() must cancel watchdog interval timer cleanly");
 
 // 2. Route Explainability
 const mockAllow = {
@@ -5556,6 +5708,17 @@ const maeSel = selectSkillsForTask({ role: "maestro", taskText: "Plan Arabic RTL
 assert.equal(maeSel.recommended.some((s) => s.name === "arabic-web-design-media"), true);
 assert.ok(ROLE_SKILL_AFFINITY.executor.alwaysOn.includes("concise-output"));
 
+// Enforces 1-3 maxSkills cap & empty taskText returning empty recommendations
+const cappedSel = selectSkillsForTask({
+  role: "executor",
+  taskText: "Fix failing react ui test bug and refactor multi-file module",
+  installedSkills: skillsPool,
+  maxSkills: 10,
+});
+assert.equal(cappedSel.recommended.length, 3, "maxSkills must be capped at 3 per AGENTS.md");
+assert.equal(selectSkillsForTask({ role: "executor", taskText: "", installedSkills: skillsPool }).recommended.length, 0);
+assert.equal(selectSkillsForTask({ role: "maestro", taskText: "   ", installedSkills: skillsPool }).recommended.length, 0);
+
 // scanSkillsDirectory + strict CLI checks
 const demoSkillDir = path.join("__SKILLS_ESC__", "clean-code-guard");
 fs.mkdirSync(demoSkillDir, { recursive: true });
@@ -5575,8 +5738,11 @@ console.log("V24_PHASE2_SUITE35_JS_OK");
         Replace('__WD_URI__', $v24P2WdUri).
         Replace('__SK_URI__', $v24P2SkUri).
         Replace('__PLUGIN_URI__', $v24P2PluginUri).
+        Replace('__LIVE_PLUGIN_URI__', $v24P2LivePluginUri).
         Replace('__TEL_URI__', $v24P2TelUri).
         Replace('__CFG_ESC__', $v24P2CfgEsc).
+        Replace('__LIVE_CFG_ESC__', $v24P2LiveCfgEsc).
+        Replace('__LIVE_PROJ_ESC__', $v24P2LiveProjEsc).
         Replace('__SKILLS_ESC__', $v24P2SkillsEsc)
     Write-Utf8NoBom -Path $testV24P2Mjs -Content $v24P2Body
 
