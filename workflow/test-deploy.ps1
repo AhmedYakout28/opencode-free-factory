@@ -6445,12 +6445,16 @@ import {
   releaseResumeLock,
 } from "__CP_URI__";
 import {
+  EXPLICIT_WRITE_AGENTS,
   READ_ONLY_AGENTS,
   ExecutorConcurrencyError,
+  isExplicitWriteAgent,
   isReadOnlyAgent,
   isWriteCapableAgent,
 } from "__EG_URI__";
 import {
+  TaskGraphError,
+  validateTaskGraph,
   getActiveAbandonedWriteCount,
   forceReleaseAbandonedWrites,
   executeTaskGraph,
@@ -6534,12 +6538,22 @@ const rec2 = readCheckpoint(cpWork).checkpoint;
 assert.equal(rec1.workflowId, rec2.workflowId, "reconstructed workflowId must be deterministic across reads");
 assert.equal(rec1.startedAt, expectedSavedStartedAt, "reconstructed startedAt must preserve STATE.md Started At across artifact rewrites");
 assert.equal(rec1.startedAt, rec2.startedAt, "reconstructed startedAt must remain stable across reads");
+assert.ok(Date.parse(rec2.updatedAt) >= Date.parse(rec1.startedAt), "reconstructed updatedAt must reflect reconstruction time rather than historical startedAt");
 
-// 2. P1: executor-guard fail-closed READ_ONLY_AGENTS allowlist + router subagent Single-Writer
+// 2. P1: executor-guard fail-closed READ_ONLY_AGENTS allowlist + explicit write agents + TaskGraph readOnly custom roles
+assert.equal(EXPLICIT_WRITE_AGENTS.has("executor"), true);
+assert.equal(isExplicitWriteAgent("build"), true);
+assert.equal(isExplicitWriteAgent("docs"), false);
 assert.equal(READ_ONLY_AGENTS.has("auditor"), true);
 assert.equal(isReadOnlyAgent("research"), true);
 assert.equal(isWriteCapableAgent("custom-specialist"), true);
 assert.equal(isWriteCapableAgent(""), true);
+const customRoDag = validateTaskGraph([{ id: "doc-audit", readOnly: true, agent: "docs" }]);
+assert.equal(customRoDag.tasks[0].readOnly, true, "declared readOnly custom agent DAG node must validate cleanly");
+assert.throws(
+  () => validateTaskGraph([{ id: "exec-ro", readOnly: true, agent: "executor" }]),
+  (e) => e instanceof TaskGraphError && e.code === "READONLY_AGENT_MISMATCH"
+);
 
 // 3. P1 + P2: router wiring (skill selection, cleanupVerifiedOrphanPreview in finalizeLease, step latency, cooldown agent/role, fail-closed subagent)
 fs.mkdirSync(path.join(skillsRoot, "karpathy-guidelines"), { recursive: true });
@@ -6884,10 +6898,10 @@ wdToolReset.recordHeartbeat("s-tool-reset", { kind: "step_started", timeoutSecon
 const afterStepEval = wdToolReset.evaluateSession("s-tool-reset", { nowMs: 2500 });
 assert.notEqual(afterStepEval.reason, "active_tool_execution", "step_started must clear stale activeTool");
 
-// 8. P2: skill-router YAML multi-line >- frontmatter + full body safety scan (> 2000 chars)
-const multiFm = parseFrontmatter("---\nname: multi-line-skill\ndescription: >-\n  Handles multi-line YAML\n  descriptions properly\n---\n# Body\n");
+// 8. P2: skill-router YAML multi-line >- / >-2 / paragraph breaks + full body safety scan (> 2000 chars)
+const multiFm = parseFrontmatter("---\nname: multi-line-skill\ndescription: >-2\n  First line\n  continuation\n\n  Second paragraph\n---\n# Body\n");
 assert.equal(multiFm.name, "multi-line-skill");
-assert.equal(multiFm.description, "Handles multi-line YAML descriptions properly");
+assert.equal(multiFm.description, "First line continuation\nSecond paragraph");
 
 const lateRogueDir = path.join(skillsRoot, "late-rogue-skill");
 fs.mkdirSync(lateRogueDir, { recursive: true });
