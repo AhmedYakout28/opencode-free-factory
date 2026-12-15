@@ -56,7 +56,7 @@ import {
   evaluateAdaptiveAbComparison,
 } from "../lib/adaptive-ranking.js";
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
-import { selectSkillsForTask } from "../lib/skill-router.js";
+import { selectSkillsForTask, scanSkillsDirectory } from "../lib/skill-router.js";
 import {
   DEFAULT_MAX_READONLY_CONCURRENCY,
   TaskGraphError,
@@ -67,6 +67,8 @@ import {
 } from "../lib/task-graph.js";
 import {
   ExecutorConcurrencyError,
+  READ_ONLY_AGENTS,
+  isReadOnlyAgent,
   isWriteCapableAgent,
   isTempQaArtifactPath,
   extractPreviewServerPatterns,
@@ -110,6 +112,8 @@ export {
   patternHasParentEscape,
   expandPatternBraces,
   ExecutorConcurrencyError,
+  READ_ONLY_AGENTS,
+  isReadOnlyAgent,
   isWriteCapableAgent,
   isTempQaArtifactPath,
   extractPreviewServerPatterns,
@@ -127,6 +131,7 @@ export {
   createWatchdog,
   cleanupVerifiedOrphanPreview,
   selectSkillsForTask,
+  scanSkillsDirectory,
   DEFAULT_MAX_READONLY_CONCURRENCY,
   TaskGraphError,
   validateTaskGraph,
@@ -602,7 +607,7 @@ export function selectOptimalRoute({
   }
 
   if (role === "executor") {
-    const fastMeasured = pool.filter((c) => Number.isFinite(c.p95Ms) && c.p95Ms <= 45000 && c.score >= 70);
+    const fastMeasured = pool.filter((c) => Number.isFinite(c.p95Ms) && c.p95Ms <= 45000 && c.baseScore >= 70);
     if (fastMeasured.length > 0) {
       excludedCounts.slowExecutorP95 = pool.length - fastMeasured.length;
       pool = fastMeasured;
@@ -821,6 +826,7 @@ export default {
     const sessionBindings = new Map();
     const loggedWatchdogRecoveries = new Map();
     let cachedAdaptiveMetrics = null;
+    let cachedInstalledSkills = null;
     const controller = new AbortController();
     const registrations = [];
     let disposed = false;
@@ -972,11 +978,30 @@ export default {
         const deliverableRoot = lease.deliverableRoot || scope.activeRoot;
         const workDir = lease.workDir || path.join(launchDir, ".opencode", "work");
         try {
+          const previewOpts =
+            ctx && ctx.previewProcessOpts && typeof ctx.previewProcessOpts === "object"
+              ? ctx.previewProcessOpts
+              : {};
           const summary = await executorGuard.runCleanup({
             sessionKeys: [...sessionKeys, lease.childSessionID, lease.sessionID, lease.leaseId],
             reason,
             deliverableRoot,
             workDir,
+            processOpts: {
+              ...previewOpts,
+              terminateFn: async (rec, termOpts) => {
+                const res = await cleanupVerifiedOrphanPreview(rec, termOpts);
+                if (res && res.result && typeof res.result === "object") {
+                  return res.result;
+                }
+                return {
+                  pid: Number(rec && rec.pid),
+                  stopped: Boolean(res && res.terminated),
+                  refused: !res || !res.terminated,
+                  reason: (res && res.reason) || "unverified_pid_refused",
+                };
+              },
+            },
           });
           if (summary.pidsStopped.length > 0 || summary.filesRemoved.length > 0 || (summary.pidsRefused && summary.pidsRefused.length > 0)) {
             appendAutoLog(configRoot, {
@@ -1031,6 +1056,7 @@ export default {
           lastDispatchKey: "",
           awaitingExecutionUntilMs: 0,
           fallbackStartedAtMs: 0,
+          stepStartedAtMs: 0,
           watchdogBudget: null,
         };
         fallbackSessions.set(sessionID, st);
@@ -1060,9 +1086,58 @@ export default {
       ) {
         return cachedAdaptiveMetrics.metrics;
       }
-      const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 200 }), { nowMs });
+      const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 2000 }), { nowMs });
       cachedAdaptiveMetrics = { mtimeMs, size, computedAtMs: nowMs, metrics };
       return metrics;
+    };
+
+    const getCachedInstalledSkills = (nowMs = Date.now()) => {
+      if (cachedInstalledSkills && nowMs - cachedInstalledSkills.fetchedAtMs < 30000) {
+        return cachedInstalledSkills.skills;
+      }
+      const defaultSkillsDir = path.join(configRoot, "skills");
+      const roots =
+        Array.isArray(ctx && ctx.skillsRoots) && ctx.skillsRoots.length > 0
+          ? ctx.skillsRoots
+          : fs.existsSync(defaultSkillsDir)
+            ? [{ path: defaultSkillsDir, source: "local" }]
+            : [];
+      const skills = roots.length > 0 ? scanSkillsDirectory(roots) : [];
+      cachedInstalledSkills = { fetchedAtMs: nowMs, skills };
+      return skills;
+    };
+
+    const recommendSkillsForDispatch = ({
+      agentName = "",
+      taskText = "",
+      sessionID = undefined,
+      stage = "dispatch",
+      nowMs = Date.now(),
+    } = {}) => {
+      const text = String(taskText || "").trim();
+      if (!text) return null;
+      const installedSkills = getCachedInstalledSkills(nowMs);
+      if (!Array.isArray(installedSkills) || installedSkills.length === 0) return null;
+      const mappedRole = mapAgentToRole(agentName);
+      const skillRole = mappedRole === "global" ? "executor" : mappedRole;
+      const selection = selectSkillsForTask({
+        role: skillRole,
+        taskText: text,
+        installedSkills,
+        maxSkills: 3,
+      });
+      const names = Array.isArray(selection.recommended) ? selection.recommended.map((s) => s.name) : [];
+      if (names.length > 0) {
+        appendAutoLog(configRoot, {
+          event: "skill_selected",
+          sessionID,
+          stage,
+          agent: agentName || skillRole,
+          role: skillRole,
+          recommended: names,
+        });
+      }
+      return { role: skillRole, recommended: names, alwaysOn: selection.alwaysOn || [] };
     };
 
     const getSessionWatchdogBudget = (st, agentName, modelRef) => {
@@ -1100,6 +1175,7 @@ export default {
 
     const recordCooldownDeduplicated = ({
       sessionID = undefined,
+      agent = undefined,
       target,
       errorObj = "",
       defaultCooldownMs = DEFAULT_COOLDOWN_MS,
@@ -1164,6 +1240,7 @@ export default {
         }
       }
 
+      const effAgent = agent || (sessionID && fallbackSessions.get(sessionID) && fallbackSessions.get(sessionID).agent) || "";
       const entry = {
         event: "cooldown_recorded",
         sessionID,
@@ -1171,6 +1248,10 @@ export default {
         durationMs: rec.durationMs,
         providerWide: rec.providerWide,
       };
+      if (effAgent) {
+        entry.agent = effAgent;
+        entry.role = mapAgentToRole(effAgent);
+      }
       if (reason) entry.reason = reason;
       appendAutoLog(configRoot, entry);
       return rec;
@@ -1587,6 +1668,7 @@ export default {
             st.triedBaseIds.add(parseModelRef(st.currentModel).baseId);
             recordCooldownDeduplicated({
               sessionID,
+              agent: st.agent,
               target: st.currentModel,
               forceDurationMs: stateCfg.cooldownMs,
               nowMs,
@@ -1684,6 +1766,7 @@ export default {
 
           recordCooldownDeduplicated({
             sessionID: input && input.sessionID,
+            agent: (input && input.agent) || "",
             target: curBase,
             errorObj: input && input.error ? input.error : "",
             defaultCooldownMs: cooldownMs,
@@ -1845,6 +1928,7 @@ export default {
             st.recoveryFailed = false;
             st.lastDispatchKey = "";
             st.fallbackStartedAtMs = 0;
+            st.stepStartedAtMs = 0;
             if (curModel) st.currentModel = formatModelRef(curModel);
             if (session && session.agent) st.agent = session.agent;
           }
@@ -1924,6 +2008,13 @@ export default {
               ? sessionLastExecutorFamily.get(inheritedAuto.parentSessionID) || ""
               : sessionLastExecutorFamily.get(input.sessionID) || "";
           const adaptiveMetrics = getCachedAdaptiveMetrics(nowMs);
+          const skillPlan = recommendSkillsForDispatch({
+            agentName: activeAgent,
+            taskText: text,
+            sessionID: input.sessionID,
+            stage: "prompt_route",
+            nowMs,
+          });
           const route = selectOptimalRoute({
             agent: activeAgent,
             promptText: text,
@@ -1938,6 +2029,9 @@ export default {
             excludeFamily: mapAgentToRole(activeAgent) === "auditor" ? parentExecFamily : "",
             adaptiveMetrics,
           });
+          if (skillPlan && route && route.explanation) {
+            route.explanation.recommendedSkills = skillPlan.recommended;
+          }
 
           const target = route.variant
             ? { providerID: route.providerID, id: route.id, variant: route.variant }
@@ -1965,6 +2059,7 @@ export default {
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               reason: "active_cooldown",
               preset: route.preset,
+              recommendedSkills: skillPlan ? skillPlan.recommended : [],
               explanation: route.explanation,
             });
           } else {
@@ -1982,6 +2077,7 @@ export default {
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               score: route.score,
               preset: route.preset,
+              recommendedSkills: skillPlan ? skillPlan.recommended : [],
               explanation: route.explanation,
             });
           }
@@ -2148,6 +2244,7 @@ export default {
                 );
                 sState.messageID = event.data.assistantMessageID;
                 sState.active = true;
+                sState.stepStartedAtMs = Date.now();
                 sState.awaitingExecution = false;
                 sState.awaitingExecutionUntilMs = 0;
                 const wdBudget = getSessionWatchdogBudget(sState, sState.agent, sState.currentModel);
@@ -2216,6 +2313,17 @@ export default {
                   !st.dispatch &&
                   !st.awaitingExecution
                 ) {
+                  const endedNowMs = Date.now();
+                  const explicitLat = Number(
+                    event.data && (event.data.latencyMs ?? event.data.durationMs)
+                  );
+                  const stepDurationMs =
+                    Number.isFinite(explicitLat) && explicitLat > 0
+                      ? Math.round(explicitLat)
+                      : st.stepStartedAtMs > 0
+                        ? Math.max(1, endedNowMs - st.stepStartedAtMs)
+                        : 0;
+                  st.stepStartedAtMs = 0;
                   st.fallbackStartedAtMs = 0;
                   st.attemptCount = 0;
                   st.triedBaseIds.clear();
@@ -2227,6 +2335,7 @@ export default {
                     projectSlug: sessBind && sessBind.workSlug ? sessBind.workSlug : null,
                     agent: st.agent || null,
                     model: st.currentModel || null,
+                    ...(stepDurationMs > 0 ? { latencyMs: stepDurationMs, durationMs: stepDurationMs } : {}),
                   });
                 }
               } else if (event.type === "session.execution.failed") {
@@ -2245,6 +2354,7 @@ export default {
                 }
                 clearSessionTimer(st);
                 st.active = false;
+                st.stepStartedAtMs = 0;
                 st.awaitingExecution = false;
                 st.awaitingExecutionUntilMs = 0;
                 let dispatched = false;
@@ -2258,6 +2368,7 @@ export default {
                     syncDiskCooldowns(nowMs);
                     recordCooldownDeduplicated({
                       sessionID,
+                      agent: st.agent,
                       target: st.currentModel,
                       errorObj: event.data.error,
                       defaultCooldownMs: stateCfg.cooldownMs,
@@ -2323,6 +2434,7 @@ export default {
                 }
                 clearSessionTimer(st);
                 st.active = false;
+                st.stepStartedAtMs = 0;
                 st.cancelled = true;
                 st.awaitingExecution = false;
                 st.awaitingExecutionUntilMs = 0;
@@ -2356,6 +2468,7 @@ export default {
                 loggedWatchdogRecoveries.delete(sessionID);
                 clearSessionTimer(st);
                 st.active = false;
+                st.stepStartedAtMs = 0;
                 st.awaitingExecution = false;
                 st.awaitingExecutionUntilMs = 0;
                 st.fallbackStartedAtMs = 0;
@@ -2515,7 +2628,7 @@ export default {
                   const launchDir = subScope.launchDir;
                   const deliverableRoot = subScope.activeRoot;
                   const workDir = path.join(launchDir, ".opencode", "work");
-                  const isReadOnlySubagent = !isWriteCapableAgent(effectiveAgent);
+                  const isReadOnlySubagent = isReadOnlyAgent(effectiveAgent);
                   const normRoAgent = effectiveAgent.toLowerCase();
                   let readOnlySlotId = "";
                   let lease = null;
@@ -2754,6 +2867,12 @@ export default {
                   };
 
                   try {
+                    recommendSkillsForDispatch({
+                      agentName: effectiveAgent,
+                      taskText: (input && (input.prompt || input.description)) || "",
+                      sessionID: sessId || undefined,
+                      stage: "subagent_dispatch",
+                    });
                     const result = await nativeExecute(input, wrappedContext);
                     const resultSid =
                       (result && result.metadata && typeof result.metadata.sessionID === "string" && result.metadata.sessionID) ||

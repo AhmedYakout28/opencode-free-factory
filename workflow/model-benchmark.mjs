@@ -932,7 +932,13 @@ async function main() {
       console.error("[FAIL] --ab-dcp-report requires an existing JSON file path.");
       process.exit(1);
     }
-    const raw = JSON.parse(fs.readFileSync(opts.abDcpReport, "utf8"));
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(opts.abDcpReport, "utf8"));
+    } catch (err) {
+      console.error(`[FAIL] Invalid JSON in --ab-dcp-report (${opts.abDcpReport}): ${err && err.message ? err.message : String(err)}`);
+      process.exit(1);
+    }
     const runsArg = Array.isArray(raw) ? raw : Array.isArray(raw.runs) ? raw.runs : null;
     if (!runsArg) {
       console.error("[FAIL] --ab-dcp-report JSON must be an array or object with 'runs' array.");
@@ -946,7 +952,13 @@ async function main() {
       console.error("[FAIL] --ab-adaptive-report requires an existing JSON file path.");
       process.exit(1);
     }
-    const raw = JSON.parse(fs.readFileSync(opts.abAdaptiveReport, "utf8"));
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(opts.abAdaptiveReport, "utf8"));
+    } catch (err) {
+      console.error(`[FAIL] Invalid JSON in --ab-adaptive-report (${opts.abAdaptiveReport}): ${err && err.message ? err.message : String(err)}`);
+      process.exit(1);
+    }
     if (!raw || !Array.isArray(raw.staticRuns) || !Array.isArray(raw.adaptiveRuns)) {
       console.error("[FAIL] --ab-adaptive-report JSON must define 'staticRuns' and 'adaptiveRuns' arrays.");
       process.exit(1);
