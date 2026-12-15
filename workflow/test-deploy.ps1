@@ -5768,8 +5768,427 @@ console.log("V24_PHASE2_SUITE35_JS_OK");
         Assert-True (Test-DormantLocalSkill -SkillName $dorm -FolderName $dorm) "Test-DormantLocalSkill filters competing/non-coding skill: $dorm"
     }
 
+    Write-Host '--- Suite 36: v2.4 Phase 3 Orchestration (/brainstorm + lib/task-graph.js + router read-only guard) ---' -ForegroundColor Cyan
+    $brainstormPath = Join-Path $SourceRoot 'commands\brainstorm.md'
+    Assert-True (Test-Path $brainstormPath) 'commands/brainstorm.md exists'
+    $brainstormRaw = [System.IO.File]::ReadAllText($brainstormPath)
+    Assert-True (($brainstormRaw -match 'agent:\s*maestro') -and ($brainstormRaw -match 'READ-ONLY') -and ($brainstormRaw -match '00-spec\.md') -and ($brainstormRaw -match '/build')) 'commands/brainstorm.md enforces read-only discovery, 00-spec.md output, and /build handoff'
+
+    $maestroRawP3 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\maestro.md'))
+    $buildRawP3 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'commands\build.md'))
+    Assert-True (($maestroRawP3 -match '00-spec\.md') -and ($maestroRawP3 -match 'lib/task-graph\.js') -and ($buildRawP3 -match '00-spec\.md')) 'agents/maestro.md and commands/build.md wire 00-spec.md and lib/task-graph.js'
+
+    $v24P3Cfg = Join-Path $tempRoot 'v24-p3-cfg'
+    $v24P3Lib = Join-Path $v24P3Cfg 'lib'
+    $v24P3Plugins = Join-Path $v24P3Cfg 'plugins'
+    $v24P3Workflow = Join-Path $v24P3Cfg 'workflow'
+    $v24P3Proj = Join-Path $tempRoot 'v24-p3-proj'
+    New-Item -ItemType Directory -Path $v24P3Lib, $v24P3Plugins, $v24P3Workflow, $v24P3Proj -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'package.json') -Destination (Join-Path $v24P3Cfg 'package.json') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v24P3Lib -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Destination (Join-Path $v24P3Plugins 'factory-auto-router.js') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v24P3Workflow 'allowlist.json') -Force
+
+    $v24P3TgUri = ([System.Uri]::new((Join-Path $v24P3Lib 'task-graph.js'))).AbsoluteUri
+    $v24P3EgUri = ([System.Uri]::new((Join-Path $v24P3Lib 'executor-guard.js'))).AbsoluteUri
+    $v24P3TelUri = ([System.Uri]::new((Join-Path $v24P3Lib 'telemetry.js'))).AbsoluteUri
+    $v24P3PluginUri = ([System.Uri]::new((Join-Path $v24P3Plugins 'factory-auto-router.js'))).AbsoluteUri
+    $v24P3CfgEsc = $v24P3Cfg.Replace('\', '\\')
+    $v24P3ProjEsc = $v24P3Proj.Replace('\', '\\')
+
+    $testV24P3Mjs = Join-Path $tempRoot 'test-v24-phase3.mjs'
+    $v24P3Body = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  DEFAULT_MAX_READONLY_CONCURRENCY,
+  TaskGraphError,
+  validateTaskGraph,
+  assertParallelBatchSafe,
+  planExecutionWaves,
+  executeTaskGraph,
+} from "__TG_URI__";
+import { ExecutorConcurrencyError } from "__EG_URI__";
+import { readRecentTelemetryEvents } from "__TEL_URI__";
+import routerPlugin from "__PLUGIN_URI__";
+
+const cfgRoot = "__CFG_ESC__";
+const projRoot = "__PROJ_ESC__";
+
+assert.equal(DEFAULT_MAX_READONLY_CONCURRENCY, 2);
+
+// 1. Validation & safety checks
+assert.throws(
+  () => validateTaskGraph([{ id: "a", deps: ["b"], readOnly: true }, { id: "b", deps: ["a"], readOnly: true }]),
+  (e) => e instanceof TaskGraphError && e.code === "CYCLE_DETECTED"
+);
+assert.throws(
+  () => validateTaskGraph([{ id: "a", deps: ["missing"], readOnly: true }]),
+  (e) => e instanceof TaskGraphError && e.code === "UNKNOWN_DEPENDENCY"
+);
+assert.throws(
+  () => validateTaskGraph([{ id: "a", readOnly: true }, { id: "a", readOnly: true }]),
+  (e) => e instanceof TaskGraphError && e.code === "DUPLICATE_TASK_ID"
+);
+assert.throws(
+  () => validateTaskGraph([{ id: "exec-ro", readOnly: true, agent: "executor" }]),
+  (e) => e instanceof TaskGraphError && e.code === "READONLY_AGENT_MISMATCH"
+);
+assert.throws(
+  () => assertParallelBatchSafe([{ id: "w1", readOnly: false }, { id: "w2", readOnly: false }]),
+  (e) => e instanceof ExecutorConcurrencyError && e.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+);
+assert.throws(
+  () => assertParallelBatchSafe([{ id: "w1", readOnly: false }, { id: "r1", readOnly: true }]),
+  (e) => e instanceof ExecutorConcurrencyError && e.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+);
+assert.throws(
+  () => assertParallelBatchSafe([{ id: "r1", readOnly: true }, { id: "r2", readOnly: true }, { id: "r3", readOnly: true }]),
+  (e) => e instanceof TaskGraphError && e.code === "READONLY_CONCURRENCY_LIMIT"
+);
+assert.equal(
+  assertParallelBatchSafe([{ id: "r1", readOnly: true }, { id: "r2", readOnly: true }]).mode,
+  "read_only_parallel"
+);
+
+// 2. Deterministic wave planning
+const planned = planExecutionWaves([
+  { id: "scan-1", readOnly: true },
+  { id: "scan-2", readOnly: true },
+  { id: "scan-3", readOnly: true },
+  { id: "write-1", readOnly: false, deps: ["scan-1", "scan-2"] },
+  { id: "write-2", readOnly: false, deps: ["scan-3"] },
+]);
+assert.equal(planned.waves[0].mode, "read_only_parallel");
+assert.equal(planned.waves[0].tasks.length, 2);
+assert.ok(planned.waves.some((w) => w.mode === "single_writer" && w.tasks.length === 1 && w.tasks[0] === "write-1"));
+assert.ok(planned.waves.some((w) => w.mode === "single_writer" && w.tasks.length === 1 && w.tasks[0] === "write-2"));
+
+// 3. executeTaskGraph concurrency bounds, strict single-writer & telemetry
+let curActive = 0;
+let curWrites = 0;
+let writeOverlappedRead = false;
+const execRes = await executeTaskGraph(
+  [
+    { id: "r1", readOnly: true },
+    { id: "r2", readOnly: true },
+    { id: "r3", readOnly: true },
+    { id: "w1", readOnly: false, agent: "executor", deps: ["r1", "r2"] },
+    { id: "audit-final", readOnly: true, agent: "auditor", deps: ["r3", "w1"] },
+  ],
+  async (node) => {
+    curActive += 1;
+    if (!node.readOnly) {
+      curWrites += 1;
+      if (curActive > 1) writeOverlappedRead = true;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+    if (!node.readOnly) curWrites -= 1;
+    curActive -= 1;
+    return `done:${node.id}`;
+  },
+  { configRoot: cfgRoot, workflowId: "wf-p3-ok", projectSlug: "p3-demo", sessionID: "s-p3" }
+);
+assert.equal(execRes.ok, true);
+assert.equal(execRes.summary.maxObservedConcurrency, 2);
+assert.equal(execRes.summary.maxObservedWriteConcurrency, 1);
+assert.equal(writeOverlappedRead, false);
+
+const tgEvents = readRecentTelemetryEvents(cfgRoot, { limit: 30 }).filter((e) => e.correlation && e.correlation.workflowId === "wf-p3-ok");
+assert.ok(tgEvents.some((e) => e.event === "task_graph_started"));
+assert.ok(tgEvents.some((e) => e.event === "task_node_completed"));
+assert.ok(tgEvents.some((e) => e.event === "task_graph_finished"));
+
+// 4. Upstream dependency failure cancellation & failFast & external AbortSignal
+const depFailRes = await executeTaskGraph(
+  [
+    { id: "root-bad", readOnly: true },
+    { id: "dep-1", readOnly: false, deps: ["root-bad"] },
+    { id: "dep-2", readOnly: true, deps: ["dep-1"] },
+    { id: "unrelated", readOnly: true },
+  ],
+  async (node) => {
+    if (node.id === "root-bad") throw new Error("boom");
+    await new Promise((r) => setTimeout(r, 20));
+    return "ok";
+  }
+);
+assert.equal(depFailRes.ok, false);
+assert.equal(depFailRes.status, "failed");
+assert.equal(depFailRes.results["dep-1"].status, "cancelled");
+assert.equal(depFailRes.results["dep-1"].reason, "upstream_dependency_failed");
+assert.equal(depFailRes.results["dep-2"].status, "cancelled");
+assert.equal(depFailRes.results["unrelated"].status, "completed");
+
+const ffRes = await executeTaskGraph(
+  [
+    { id: "fast-err", readOnly: true },
+    { id: "slow-sib", readOnly: true },
+  ],
+  async (node, { signal }) => {
+    if (node.id === "fast-err") throw new Error("fail-fast-root");
+    return await new Promise((resolve, reject) => {
+      const t = setTimeout(() => resolve("late"), 500);
+      signal.addEventListener("abort", () => {
+        clearTimeout(t);
+        reject(new Error("aborted"));
+      }, { once: true });
+    });
+  },
+  { failFast: true }
+);
+assert.equal(ffRes.ok, false);
+assert.equal(ffRes.results["slow-sib"].status, "cancelled");
+assert.equal(ffRes.results["slow-sib"].reason, "fail_fast_aborted");
+
+const extCtrl = new AbortController();
+setTimeout(() => extCtrl.abort(), 25);
+const abortRes = await executeTaskGraph(
+  [
+    { id: "long-ro", readOnly: true },
+    { id: "after-ro", readOnly: true, deps: ["long-ro"] },
+  ],
+  async (_node, { signal }) => {
+    return await new Promise((resolve, reject) => {
+      const t = setTimeout(() => resolve("too-late"), 500);
+      signal.addEventListener("abort", () => {
+        clearTimeout(t);
+        reject(new Error("ext-aborted"));
+      }, { once: true });
+    });
+  },
+  { signal: extCtrl.signal }
+);
+assert.equal(abortRes.ok, false);
+assert.equal(abortRes.status, "cancelled");
+assert.equal(abortRes.results["long-ro"].reason, "external_abort");
+assert.equal(abortRes.results["after-ro"].reason, "external_abort");
+
+// Non-cooperative runner ignoring AbortSignal must NOT hang executeTaskGraph (F4 abortGraceMs)
+const hungCtrl = new AbortController();
+setTimeout(() => hungCtrl.abort(), 20);
+const tHungStart = Date.now();
+const hungRes = await executeTaskGraph(
+  [{ id: "uncooperative-ro", readOnly: true }],
+  async () => await new Promise(() => {}),
+  { signal: hungCtrl.signal, abortGraceMs: 40 }
+);
+assert.equal(hungRes.ok, false);
+assert.equal(hungRes.status, "cancelled");
+assert.equal(hungRes.results["uncooperative-ro"].reason, "external_abort");
+assert.equal(hungRes.results["uncooperative-ro"].abortedUnsettled, true);
+assert.ok(Date.now() - tHungStart < 1000, "abortGraceMs must unwind uncooperative runner cleanly");
+
+const hungFailFastRes = await executeTaskGraph(
+  [
+    { id: "ff-err", readOnly: true },
+    { id: "ff-hung", readOnly: true },
+  ],
+  async (node) => {
+    if (node.id === "ff-err") {
+      await new Promise((r) => setTimeout(r, 15));
+      throw new Error("ff-boom");
+    }
+    return await new Promise(() => {});
+  },
+  { failFast: true, abortGraceMs: 40 }
+);
+assert.equal(hungFailFastRes.ok, false);
+assert.equal(hungFailFastRes.results["ff-hung"].status, "cancelled");
+assert.equal(hungFailFastRes.results["ff-hung"].reason, "fail_fast_aborted");
+assert.equal(hungFailFastRes.results["ff-hung"].abortedUnsettled, true);
+
+// 5. CLI checks
+const tgCliPath = path.join(cfgRoot, "lib", "task-graph.js");
+const tgSampleJson = path.join(cfgRoot, "tasks-sample.json");
+fs.writeFileSync(tgSampleJson, JSON.stringify([{ id: "r1", readOnly: true }, { id: "r2", readOnly: true }, { id: "w1", readOnly: false, deps: ["r1", "r2"] }]), "utf8");
+assert.equal(spawnSync(process.execPath, [tgCliPath, "unknown-cmd"], { encoding: "utf8" }).status, 1);
+const tgCliPlan = spawnSync(process.execPath, [tgCliPath, "plan", "--file", tgSampleJson, "--json"], { encoding: "utf8" });
+assert.equal(tgCliPlan.status, 0);
+assert.equal(JSON.parse(tgCliPlan.stdout).waves.length, 2);
+
+// 6. Router subagent wrapper: maxReadOnlySubagents=2 guard + parent interruption cancellation propagation
+const roTools = new Map();
+const evQueue = [];
+let wakeEv = null;
+const emitEv = (e) => {
+  evQueue.push(e);
+  if (wakeEv) {
+    const fn = wakeEv;
+    wakeEv = null;
+    fn();
+  }
+};
+const interruptedChildren = [];
+let subSeq = 0;
+const releaseResolvers = [];
+
+const disposeP3 = await routerPlugin.setup({
+  location: { directory: projRoot },
+  maxReadOnlySubagents: 2,
+  session: {
+    hook: async () => ({ dispose: async () => {} }),
+    interrupt: async ({ sessionID }) => {
+      interruptedChildren.push(sessionID);
+      return { interrupted: true };
+    },
+  },
+  event: {
+    async *subscribe({ signal }) {
+      while (!signal.aborted) {
+        if (evQueue.length > 0) {
+          yield evQueue.shift();
+        } else {
+          await new Promise((resolve) => {
+            wakeEv = resolve;
+            signal.addEventListener("abort", resolve, { once: true });
+          });
+        }
+      }
+    },
+  },
+  tool: {
+    transform: async (fn) => {
+      const editor = {
+        list: () => [{ id: "subagent", name: "subagent" }],
+        update: (_id, updater) => {
+          const t = {
+            execute: async (input) => {
+              if (input && input.background) {
+                return { output: { sessionID: "ro-child-bg", status: "running" }, metadata: { sessionID: "ro-child-bg", status: "running" } };
+              }
+              subSeq += 1;
+              return await new Promise((resolve) => {
+                releaseResolvers.push(() => resolve({ output: { sessionID: `ro-${subSeq}`, status: "completed" } }));
+              });
+            },
+          };
+          updater(t);
+          roTools.set("subagent", t);
+        },
+      };
+      fn(editor);
+      return { dispose: async () => {} };
+    },
+  },
+});
+
+try {
+  const subExec = roTools.get("subagent").execute;
+  // F1: Omitted agent fails CLOSED as write-capable "build" and acquires Single-Writer lock
+  const omitted1 = subExec({ description: "omitted agent defaults write-capable" }, { sessionID: "parent-write" });
+  await new Promise((r) => setTimeout(r, 20));
+  await assert.rejects(
+    subExec({ agent: "executor", description: "blocked by omitted-agent lease" }, { sessionID: "parent-write" }),
+    (e) => e instanceof ExecutorConcurrencyError && e.code === "EXECUTOR_CONCURRENCY_BLOCKED"
+  );
+  // 1 auditor + 1 research coexist alongside active write lease up to maxReadOnlySubagents=2 (Suite 26 preserved)
+  const pResearch1 = subExec({ agent: "research", description: "ro research 1" }, { sessionID: "parent-ro" });
+  const pAud1 = subExec({ agent: "auditor", description: "ro auditor 1" }, { sessionID: "parent-ro" });
+  await new Promise((r) => setTimeout(r, 20));
+  // F2: 2nd concurrent auditor blocked even though only 1 auditor active
+  await assert.rejects(
+    subExec({ agent: "auditor", description: "ro auditor 2 blocked" }, { sessionID: "parent-ro" }),
+    (e) => e instanceof TaskGraphError && e.code === "READONLY_CONCURRENCY_LIMIT"
+  );
+  // F3: 3rd read-only research blocked via unified assertParallelBatchSafe
+  await assert.rejects(
+    subExec({ agent: "research", description: "ro research 2 blocked by cap=2" }, { sessionID: "parent-ro" }),
+    (e) => e instanceof TaskGraphError && e.code === "READONLY_CONCURRENCY_LIMIT"
+  );
+  while (releaseResolvers.length > 0) releaseResolvers.shift()();
+  await Promise.all([omitted1, pResearch1, pAud1]);
+
+  // F5: Foreground follow-up to an active background read-only child cleans slot when sync call returns
+  const bgStart = await subExec({ agent: "research", background: true, description: "ro bg research" }, { sessionID: "parent-fu" });
+  assert.equal(bgStart.output.sessionID, "ro-child-bg");
+  const fgFollow = subExec({ agent: "research", sessionID: "ro-child-bg", description: "foreground follow-up" }, { sessionID: "parent-fu" });
+  await new Promise((r) => setTimeout(r, 20));
+  while (releaseResolvers.length > 0) releaseResolvers.shift()();
+  await fgFollow;
+  // Verify slot was freed in finally (2 new research calls succeed concurrently)
+  const afterFu1 = subExec({ agent: "research", description: "after follow-up 1" }, { sessionID: "parent-fu" });
+  const afterFu2 = subExec({ agent: "research", description: "after follow-up 2" }, { sessionID: "parent-fu" });
+  await new Promise((r) => setTimeout(r, 20));
+  while (releaseResolvers.length > 0) releaseResolvers.shift()();
+  await Promise.all([afterFu1, afterFu2]);
+
+  // Background read-only child cancelled when parent is interrupted
+  await subExec({ agent: "research", background: true, description: "ro bg cancel" }, { sessionID: "parent-cancel" });
+  emitEv({ type: "session.execution.interrupted", data: { sessionID: "parent-cancel" } });
+  const deadline = Date.now() + 300;
+  while (Date.now() < deadline && interruptedChildren.length === 0) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.deepEqual(interruptedChildren, ["ro-child-bg"]);
+  const p3Log = fs.readFileSync(path.join(cfgRoot, "factory-auto-router.log"), "utf8");
+  assert.match(p3Log, /"event":"readonly_concurrency_blocked"/);
+  assert.match(p3Log, /"event":"readonly_subagent_cancelled"/);
+} finally {
+  await disposeP3();
+}
+
+// F5 TTL expiry: stale background read-only slot past readOnlySlotTtlMs is swept automatically
+const ttlTools = new Map();
+const disposeTtl = await routerPlugin.setup({
+  location: { directory: projRoot },
+  maxReadOnlySubagents: 1,
+  readOnlySlotTtlMs: 35,
+  session: { hook: async () => ({ dispose: async () => {} }) },
+  tool: {
+    transform: async (fn) => {
+      const editor = {
+        list: () => [{ id: "subagent", name: "subagent" }],
+        update: (_id, updater) => {
+          const t = {
+            execute: async () => ({ output: { sessionID: "ro-ttl-bg", status: "running" }, metadata: { sessionID: "ro-ttl-bg", status: "running" } }),
+          };
+          updater(t);
+          ttlTools.set("subagent", t);
+        },
+      };
+      fn(editor);
+      return { dispose: async () => {} };
+    },
+  },
+});
+try {
+  const ttlSub = ttlTools.get("subagent").execute;
+  await ttlSub({ agent: "research", background: true, description: "stale bg 1" }, { sessionID: "parent-ttl" });
+  await new Promise((r) => setTimeout(r, 55));
+  const nextRes = await ttlSub({ agent: "research", background: true, description: "after ttl sweep" }, { sessionID: "parent-ttl" });
+  assert.equal(nextRes.output.status, "running");
+  const ttlLog = fs.readFileSync(path.join(cfgRoot, "factory-auto-router.log"), "utf8");
+  assert.match(ttlLog, /"event":"readonly_slot_expired"/);
+} finally {
+  await disposeTtl();
+}
+
+console.log("V24_PHASE3_SUITE36_JS_OK");
+'@
+    $v24P3Body = $v24P3Body.
+        Replace('__TG_URI__', $v24P3TgUri).
+        Replace('__EG_URI__', $v24P3EgUri).
+        Replace('__TEL_URI__', $v24P3TelUri).
+        Replace('__PLUGIN_URI__', $v24P3PluginUri).
+        Replace('__CFG_ESC__', $v24P3CfgEsc).
+        Replace('__PROJ_ESC__', $v24P3ProjEsc)
+    Write-Utf8NoBom -Path $testV24P3Mjs -Content $v24P3Body
+
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v24P3Out = (& $nodeCmd.Source $testV24P3Mjs 2>&1 | Out-String)
+        $v24P3Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v24P3Exit -eq 0) -and ($v24P3Out -match 'V24_PHASE3_SUITE36_JS_OK')) ("v2.4 Phase 3 task-graph DAG & router read-only guard passed ($($v24P3Out.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 35 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, and v2.4 Phase-2 intelligence/skills assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 36 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, and v2.4 Phase-3 brainstorm/task-graph assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
