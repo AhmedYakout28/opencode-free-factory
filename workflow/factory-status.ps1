@@ -129,6 +129,7 @@ $reqAssets = @(
     'lib\workspace-guard.js',
     'lib\executor-guard.js',
     'lib\telemetry.js',
+    'lib\output-compressor.js',
     'lib\checkpoint.js',
     'lib\watchdog.js',
     'lib\skill-router.js',
@@ -300,6 +301,27 @@ $recentErrorsList = @($recentIssues | Select-Object -Last 5)
 $recentRoutesList = @($recentRoutes | Select-Object -Last 5)
 $watchdogAlertsList = @($watchdogAlerts | Select-Object -Last 5)
 
+# 6b. Output compression savings (v2.5; estimate = chars/4, read from a wider telemetry tail)
+$compression = [ordered]@{ events = 0; charsBefore = 0; charsAfter = 0; tokens_saved_estimate = 0; compression_ratio = 0.0 }
+if (Test-Path $telemetryPath) {
+    try {
+        foreach ($ln in @(Get-Content -Path $telemetryPath -Tail 2000 -ErrorAction SilentlyContinue | Where-Object { $_ -like '*tool_output_compressed*' })) {
+            try {
+                $cev = $ln | ConvertFrom-Json
+                if ($cev.event -eq 'tool_output_compressed' -and $cev.data) {
+                    $compression.events++
+                    $compression.charsBefore += [int64]$cev.data.charsBefore
+                    $compression.charsAfter += [int64]$cev.data.charsAfter
+                    $compression.tokens_saved_estimate += [int64]$cev.data.tokens_saved_estimate
+                }
+            } catch {}
+        }
+    } catch {}
+}
+if ($compression.charsBefore -gt 0) {
+    $compression.compression_ratio = [Math]::Round(($compression.charsBefore - $compression.charsAfter) / $compression.charsBefore, 4)
+}
+
 $overallStatus = 'HEALTHY'
 if (@($diagnostics | Where-Object { $_.severity -eq 'error' }).Count -gt 0) {
     $overallStatus = 'ERROR'
@@ -348,6 +370,7 @@ $report = [ordered]@{
         recentIssues   = $recentErrorsList
         recentRoutes   = $recentRoutesList
         watchdogAlerts = $watchdogAlertsList
+        compression    = $compression
     }
     diagnostics   = @($diagnostics)
 }
@@ -375,6 +398,7 @@ if ($Json) {
         Write-Host ("  - {0}: stage={1} | verified={2}/{3} unaudited={4} | next={5}" -f $cp.slug, $cp.currentStage, $verCount, $totCount, $unCount, $nextAct)
     }
     Write-Host ("Telemetry  : {0} sampled event(s) | fallbacks={1} | guardBlocks={2} | watchdogAlerts={3}" -f $parsedEvents.Count, $fallbackEvents, $guardBlocks, $watchdogAlertsList.Count)
+    Write-Host ("Compression: {0} output(s) | ~{1} tokens saved (estimate) | {2:P0} smaller" -f $compression.events, $compression.tokens_saved_estimate, $compression.compression_ratio)
     if ($recentRoutesList.Count -gt 0) {
         $lastRt = $recentRoutesList[$recentRoutesList.Count - 1]
         $rtData = if ($lastRt.data) { $lastRt.data } else { $lastRt }

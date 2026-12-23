@@ -26,7 +26,7 @@ if (-not $TargetSkillsRoot) {
     $TargetSkillsRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode\skills'
 }
 
-$bundledProtected = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media')
+$bundledProtected = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode')
 
 $catalog = @(
     [pscustomobject]@{

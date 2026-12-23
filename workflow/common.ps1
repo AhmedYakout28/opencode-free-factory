@@ -1218,7 +1218,7 @@ function Get-DiscoveredLocalSkills {
     param(
         [Parameter(Mandatory = $true)][string]$TargetRoot,
         [string[]]$SkillScanRoots,
-        [string[]]$BundledSkillNames = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media')
+        [string[]]$BundledSkillNames = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode')
     )
 
     $rootsWithTags = [System.Collections.Generic.List[object]]::new()
