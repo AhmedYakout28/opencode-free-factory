@@ -7144,8 +7144,65 @@ console.log("V25_PHASE1_SUITE39_JS_OK");
     foreach ($mp in $v25Al.models.PSObject.Properties) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider ($mp.Name -split '/')[0]).Status -eq 'Admitted') "allowlisted model '$($mp.Name)' belongs to an admitted provider"
     }
+    Write-Host '--- Suite 41: v2.5 Maestro read-only visibility of declared project roots ---' -ForegroundColor Cyan
+    $v25RoLaunch = Join-Path $tempRoot 'v25-ro-launch'
+    $v25RoA = Join-Path $v25RoLaunch 'proj-a'
+    $v25RoB = Join-Path $v25RoLaunch 'proj-b'
+    $v25RoC = Join-Path $v25RoLaunch 'proj-undeclared'
+    foreach ($d in @($v25RoA, $v25RoB, $v25RoC, (Join-Path $v25RoLaunch '.opencode\work\a'), (Join-Path $v25RoLaunch '.opencode\work\b'))) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    Write-Utf8NoBom -Path (Join-Path $v25RoLaunch '.opencode\work\a\STATE.md') -Content ("- Deliverable Root: " + $v25RoA)
+    Write-Utf8NoBom -Path (Join-Path $v25RoLaunch '.opencode\work\b\STATE.md') -Content ("- Deliverable Root: " + $v25RoB)
+    Write-Utf8NoBom -Path (Join-Path $v25RoB 'README.md') -Content 'hello'
+    $v25RoGuardUri = ([System.Uri]::new((Join-Path $SourceRoot 'lib\workspace-guard.js'))).AbsoluteUri
+    $v25RoMjs = Join-Path $tempRoot 'test-v25-ro.mjs'
+    $v25RoBody = @'
+import assert from "node:assert/strict";
+import path from "node:path";
+import { evaluateWorkspaceAccess, withDeclaredProjectRootsReadOnly, loadCrossRepoAllowlist } from "__GUARD_URI__";
+const launch = "__LAUNCH__";
+const a = path.join(launch, "proj-a");
+const b = path.join(launch, "proj-b");
+const c = path.join(launch, "proj-undeclared");
+const al = withDeclaredProjectRootsReadOnly(loadCrossRepoAllowlist(launch, {}), launch);
+assert.equal(al.length, 2);
+assert.ok(al.every((e) => e.readOnly === true));
+const ev = (tool, target, active, list) =>
+  evaluateWorkspaceAccess({
+    toolName: tool,
+    input: tool === "grep" ? { path: target, pattern: "x" } : tool === "glob" ? { path: target, pattern: "*" } : { filePath: path.join(target, "README.md"), content: "z", oldString: "a", newString: "b" },
+    launchDir: launch,
+    activeRoot: active,
+    crossRepoAllowlist: list,
+  });
+for (const tool of ["read", "glob", "grep"]) {
+  assert.throws(() => ev(tool, b, a, []), (e) => e.reason === "outside_active_root", "baseline must block " + tool);
+  assert.doesNotThrow(() => ev(tool, b, a, al), "declared root must be readable: " + tool);
+}
+for (const tool of ["write", "edit"]) {
+  assert.throws(() => ev(tool, b, a, al), (e) => e.reason === "cross_repo_readonly", "must block " + tool);
+}
+assert.throws(() => ev("read", c, a, al), (e) => e.reason === "outside_active_root");
+assert.doesNotThrow(() => ev("write", a, a, al));
+assert.equal(withDeclaredProjectRootsReadOnly(al, launch).length, 2);
+assert.deepEqual(withDeclaredProjectRootsReadOnly([], ""), []);
+console.log("V25_READONLY_ROOTS_SUITE41_JS_OK");
+'@
+    $v25RoBody = $v25RoBody.Replace('__GUARD_URI__', $v25RoGuardUri).Replace('__LAUNCH__', $v25RoLaunch.Replace('\', '\\'))
+    Write-Utf8NoBom -Path $v25RoMjs -Content $v25RoBody
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v25RoOut = (& $nodeCmd.Source $v25RoMjs 2>&1 | Out-String)
+        $v25RoExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    $v25RouterRaw = Get-Content (Join-Path $SourceRoot 'plugins\factory-auto-router.js') -Raw
+    Assert-True ($v25RouterRaw -match 'mapAgentToRole\(sessAgent\)\s*===\s*"maestro"\s*\?\s*withDeclaredProjectRootsReadOnly') 'router grants declared-root read visibility to maestro sessions only (executor/auditor stay isolated)'
+    Assert-True (($v25RoExit -eq 0) -and ($v25RoOut -match 'V25_READONLY_ROOTS_SUITE41_JS_OK')) ("declared project roots are read-only visible, writes and undeclared roots stay blocked ($($v25RoOut.Trim()))")
+
     Write-Host ''
-    Write-Host '[PASS] All 40 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 41 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, and v2.5 read-only declared-roots assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
