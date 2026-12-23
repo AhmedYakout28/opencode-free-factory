@@ -170,6 +170,12 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     }
     if ($isForbidden) { continue }
 
+    $provAdmission = Get-ProviderAdmission -Allowlist $allowlist -Provider $prov
+    if ($provAdmission.Status -ne 'Admitted') {
+        Write-Host "[INFO] Skipping provider '$prov': $($provAdmission.Reason)" -ForegroundColor Gray
+        continue
+    }
+
     $provEntry = $modelsDb.PSObject.Properties[$prov]
     if (-not $provEntry -or -not $provEntry.Value.models) { continue }
     $provModels = $provEntry.Value.models

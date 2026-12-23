@@ -1871,18 +1871,24 @@
                                                 "billing_required":  true
                                             },
                               "mistral":  {
+                                                  "admission":  "excluded",
+                                                  "tos_policy":  "avoid",
                                               "classification":  "prepaid_or_paid",
                                               "notes":  "Free Mode is web-only in 2026; programmatic API returns HTTP 402 without prepaid credits.",
                                               "card_required":  false,
                                               "billing_required":  true
                                           },
                               "cerebras":  {
+                                                  "admission":  "excluded",
+                                                  "tos_policy":  "avoid",
                                                "classification":  "free_trial_credit",
                                                "notes":  "Not admitted: requires credit card for $5 one-time 30-day promo credit.",
                                                "card_required":  true,
                                                "billing_required":  true
                                            },
                               "huggingface":  {
+                                                  "admission":  "excluded",
+                                                  "tos_policy":  "avoid",
                                                   "classification":  "prepaid_or_paid",
                                                   "notes":  "Not admitted: free accounts receive $0 monthly inference credits (requires PAYG or $2/mo PRO).",
                                                   "card_required":  true,
@@ -1895,10 +1901,198 @@
                                                      "billing_required":  true
                                                  },
                               "github-models":  {
+                                                  "admission":  "excluded",
+                                                  "tos_policy":  "avoid",
                                                     "classification":  "retired",
                                                     "notes":  "Retired officially by GitHub on 2026-07-30; never admit.",
                                                     "card_required":  false,
                                                     "billing_required":  false
-                                                }
+                                                },
+                              "vaaya":  {
+                                  "classification":  "free_daily_quota",
+                                  "admission":  "candidate",
+                                  "tos_policy":  "allowed",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "base_url":  "https://vaaya.ai/api/llm/v1",
+                                  "limits":  { "rpm": 30, "tokens_per_day": 200000 },
+                                  "notes":  "Free tier (search 2026-12-16): 200K tokens/day, 30 RPM, :free models only; requires GitHub account >= 90 days and non-mainland-China IP. Not admitted until live probe + hard stop verified."
+                              },
+                              "ovhcloud":  {
+                                  "classification":  "free_daily_quota",
+                                  "admission":  "candidate",
+                                  "tos_policy":  "allowed",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "base_url":  "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+                                  "send_authorization_header":  false,
+                                  "role":  "emergency_tail_only",
+                                  "limits":  { "rpm_per_model": 2 },
+                                  "notes":  "Keyless anonymous tier: 2 req/min per IP per model (HTTP 429 beyond). Send NO Authorization header. Emergency tail fallback only, never primary. Not admitted until live probe passes."
+                              },
+                              "runcrate":  {
+                                  "classification":  "prepaid_or_paid",
+                                  "admission":  "rejected",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  true,
+                                  "billing_required":  true,
+                                  "notes":  "Sources describe prepaid pay-as-you-go GPU/inference platform; no verified free tier or hard stop. Re-evaluate only if a documented free tier appears."
+                              },
+                              "cloudflare-ai":  {
+                                  "classification":  "free_daily_quota",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Workers AI free allocation 10K Neurons/day. Before admission: enumerate and exclude the 7 Workers-Paid-only models explicitly in allowlist, verify hard stop (no overage billing)."
+                              },
+                              "requesty":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "kenari":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "empiriolabs":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "amd":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "hetzner":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "zenmux":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "opencode-go":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "gonka-broker":  {
+                                  "classification":  "unverified",
+                                  "admission":  "pending",
+                                  "tos_policy":  "unverified",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+                              },
+                              "axforge":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "aion":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "siliconflow-cn":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "ollama-cloud":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "agy":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "kiro":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "t3-web":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "logfare":  {
+                                  "classification":  "excluded",
+                                  "admission":  "excluded",
+                                  "tos_policy":  "avoid",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              }
                           }
 }
