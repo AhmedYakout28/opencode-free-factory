@@ -322,6 +322,108 @@ if ($compression.charsBefore -gt 0) {
     $compression.compression_ratio = [Math]::Round(($compression.charsBefore - $compression.charsAfter) / $compression.charsBefore, 4)
 }
 
+# 6c. Approximate daily quota usage vs documented provider limits (v2.5)
+$todayUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+$docLimits = @{
+    openrouter = @{ rpd = 50 }
+    vaaya      = @{ tpd = 200000; rpm = 30 }
+    inferall   = @{ rpd = 50 }
+    groq       = @{ rpd = 1000; tpd = 200000; rpm = 30 }
+    ovhcloud   = @{ rpm = 2 }
+}
+$alPathForQuota = Join-Path $ConfigRoot 'workflow\allowlist.json'
+if (Test-Path $alPathForQuota) {
+    try {
+        $alQ = Read-JsonFile -Path $alPathForQuota
+        if ($alQ -and $alQ.PSObject.Properties['provider_policies'] -and $alQ.provider_policies) {
+            foreach ($pp in $alQ.provider_policies.PSObject.Properties) {
+                if ($pp.Value -and $pp.Value.PSObject.Properties['limits'] -and $pp.Value.limits) {
+                    $lo = $pp.Value.limits
+                    $entry = @{}
+                    if ($lo.PSObject.Properties['tokens_per_day']) { $entry.tpd = [int64]$lo.tokens_per_day }
+                    if ($lo.PSObject.Properties['requests_per_day']) { $entry.rpd = [int64]$lo.requests_per_day }
+                    if ($lo.PSObject.Properties['rpm']) { $entry.rpm = [int64]$lo.rpm }
+                    if ($lo.PSObject.Properties['rpm_per_model']) { $entry.rpm = [int64]$lo.rpm_per_model }
+                    if ($entry.Count -gt 0) { $docLimits[$pp.Name.ToLowerInvariant()] = $entry }
+                }
+            }
+        }
+    } catch {}
+}
+$dailyByProv = @{}
+$dailyReqs = 0
+$dailyEstTok = [int64]0
+$dailySavedTok = [int64]0
+if (Test-Path $telemetryPath) {
+    try {
+        foreach ($ln in @(Get-Content -Path $telemetryPath -Tail 5000 -ErrorAction SilentlyContinue)) {
+            if ([string]::IsNullOrWhiteSpace($ln) -or ($ln -notlike "*$todayUtc*")) { continue }
+            try {
+                $qev = $ln | ConvertFrom-Json
+                if (-not $qev.ts -or -not ([string]$qev.ts).StartsWith($todayUtc)) { continue }
+                $qd = $qev.data
+                $qName = [string]$qev.event
+                $qProv = $null
+                if ($qd -and $qd.provider) { $qProv = ([string]$qd.provider).ToLowerInvariant() }
+                elseif ($qd -and $qd.target -and ([string]$qd.target).Contains('/')) { $qProv = ([string]$qd.target).Split('/')[0].ToLowerInvariant() }
+                elseif ($qd -and $qd.newModel -and ([string]$qd.newModel).Contains('/')) { $qProv = ([string]$qd.newModel).Split('/')[0].ToLowerInvariant() }
+                if ($qName -eq 'tool_output_compressed' -and $qd) {
+                    $sv = [int64]$qd.tokens_saved_estimate
+                    $dailySavedTok += $sv
+                    if ($qProv) {
+                        if (-not $dailyByProv.ContainsKey($qProv)) { $dailyByProv[$qProv] = [ordered]@{ requests = 0; estimatedTokens = [int64]0; tokensSavedEstimate = [int64]0 } }
+                        $dailyByProv[$qProv].tokensSavedEstimate += $sv
+                    }
+                    continue
+                }
+                if ($qName -in @('auto_route', 'auto_route_inherited', 'fallback_dispatched', 'session_step_completed')) {
+                    if ($qName -eq 'session_step_completed' -and -not $qProv) { continue }
+                    $dailyReqs++
+                    if ($qProv) {
+                        if (-not $dailyByProv.ContainsKey($qProv)) { $dailyByProv[$qProv] = [ordered]@{ requests = 0; estimatedTokens = [int64]0; tokensSavedEstimate = [int64]0 } }
+                        $dailyByProv[$qProv].requests++
+                    }
+                }
+                if ($qd) {
+                    $qt = [int64]0
+                    if ($qd.PSObject.Properties['totalTokens'] -and $qd.totalTokens) { $qt = [int64]$qd.totalTokens }
+                    elseif ($qd.PSObject.Properties['tokens_used_estimate'] -and $qd.tokens_used_estimate) { $qt = [int64]$qd.tokens_used_estimate }
+                    if ($qt -gt 0) {
+                        $dailyEstTok += $qt
+                        if ($qProv) {
+                            if (-not $dailyByProv.ContainsKey($qProv)) { $dailyByProv[$qProv] = [ordered]@{ requests = 0; estimatedTokens = [int64]0; tokensSavedEstimate = [int64]0 } }
+                            $dailyByProv[$qProv].estimatedTokens += $qt
+                        }
+                    }
+                }
+            } catch {}
+        }
+    } catch {}
+}
+foreach ($pk in @($dailyByProv.Keys)) {
+    if ($docLimits.ContainsKey($pk)) {
+        $lm = $docLimits[$pk]
+        $dailyByProv[$pk]['limits'] = $lm
+        if ($lm.ContainsKey('rpd') -and $lm.rpd -gt 0) {
+            $dailyByProv[$pk]['pctOfDailyRequests'] = [Math]::Round(($dailyByProv[$pk].requests / $lm.rpd) * 100, 1)
+        }
+        if ($lm.ContainsKey('tpd') -and $lm.tpd -gt 0) {
+            $dailyByProv[$pk]['pctOfDailyTokens'] = [Math]::Round(($dailyByProv[$pk].estimatedTokens / $lm.tpd) * 100, 1)
+        }
+    }
+}
+$dailyQuota = [ordered]@{
+    dayUtc      = $todayUtc
+    approximate = $true
+    disclaimer  = 'Approximate client-side telemetry estimate; verify authoritative quota on provider consoles.'
+    totals      = [ordered]@{
+        requests            = $dailyReqs
+        estimatedTokens     = $dailyEstTok
+        tokensSavedEstimate = $dailySavedTok
+    }
+    byProvider  = $dailyByProv
+}
+
 $overallStatus = 'HEALTHY'
 if (@($diagnostics | Where-Object { $_.severity -eq 'error' }).Count -gt 0) {
     $overallStatus = 'ERROR'
@@ -371,6 +473,7 @@ $report = [ordered]@{
         recentRoutes   = $recentRoutesList
         watchdogAlerts = $watchdogAlertsList
         compression    = $compression
+        dailyQuota     = $dailyQuota
     }
     diagnostics   = @($diagnostics)
 }
@@ -399,6 +502,7 @@ if ($Json) {
     }
     Write-Host ("Telemetry  : {0} sampled event(s) | fallbacks={1} | guardBlocks={2} | watchdogAlerts={3}" -f $parsedEvents.Count, $fallbackEvents, $guardBlocks, $watchdogAlertsList.Count)
     Write-Host ("Compression: {0} output(s) | ~{1} tokens saved (estimate) | {2:P0} smaller" -f $compression.events, $compression.tokens_saved_estimate, $compression.compression_ratio)
+    Write-Host ("DailyQuota : {0} | reqs={1} | estTokens={2} | saved=~{3} tok (approx; verify provider consoles)" -f $dailyQuota.dayUtc, $dailyQuota.totals.requests, $dailyQuota.totals.estimatedTokens, $dailyQuota.totals.tokensSavedEstimate)
     if ($recentRoutesList.Count -gt 0) {
         $lastRt = $recentRoutesList[$recentRoutesList.Count - 1]
         $rtData = if ($lastRt.data) { $lastRt.data } else { $lastRt }

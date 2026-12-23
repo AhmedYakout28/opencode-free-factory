@@ -424,3 +424,21 @@
 | `zenifra` | Zenifra | 13 | `ZENIFRA_AI_API_KEY, ZENIFRA_AI_KEY` | [Docs](https://docs.zenifra.com) |
 | `zerogpu` | ZeroGPU | 9 | `ZEROGPU_API_KEY` | [Docs](https://docs.zerogpu.ai/docs/model-catalog) |
 | `zro` | Zro | 5 | `ZRO_API_KEY` | [Docs](https://zro.moonmath.ai/) |
+
+---
+
+## 3. `v2.5` Provider Admission Registry, Candidates & Optional `omniroute` Gateway
+
+Enforced fail-closed by `Get-ProviderAdmission` (`workflow/common.ps1`), `Test-AllowedModelRef`, `workflow/sync-providers.ps1`, and `06b-ProviderAdmission` (`workflow/health-check.ps1`). A provider may enter `admission: "admitted"` ONLY when **`tos_policy: "allowed"` AND `hard_stop_verified: true`**.
+
+| Provider ID | `admission` | `tos_policy` | `hard_stop_verified` | Notes & Verified Limits |
+|---|---|---|---|---|
+| `vaaya` | `candidate` | `allowed` | `false` | `https://vaaya.ai/api/llm/v1` — **200K TPD / 30 RPM**, `:free` models only, GitHub account >= 90 days, non-mainland-China IP. Needs live probe + hard stop check before admission. |
+| `ovhcloud` | `candidate` | `allowed` | `false` | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` — Keyless anonymous **2 req/min/IP/model** (`429` beyond). Send **NO** `Authorization` header (`send_authorization_header: false`). Emergency tail fallback only. |
+| `omniroute` | `candidate` *(opt-in)* | `allowed` | `false` | Optional local cloud proxy (`http://localhost:20128/v1`, MIT) — **NOT** a local GPU server. Connect via `.\workflow\connect-free-providers.ps1 -Group OmniRoute` with `OPENCODE_OMNIROUTE_FREE_CONFIRMED=true` + `freeAccessPolicy=strict` (or `$0` Free Stack combos only) + live `/v1/models` probe. |
+| `cloudflare-ai`, `requesty`, `kenari`, `empiriolabs`, `amd`, `hetzner`, `zenmux`, `opencode-go`, `gonka-broker` | `pending` | `unverified` | `false` | Not yet live-probed with hard-stop proof; blocked fail-closed until verified. |
+| `runcrate` | `rejected` | `avoid` | `false` | Sources describe prepaid pay-as-you-go pricing without a verified free tier/hard stop. |
+| `axforge`, `aion`, `siliconflow-cn`, `mistral`, `huggingface`, `ollama-cloud`, `cerebras`, `github-models`, `agy`, `kiro`, `t3-web`, `logfare` | `excluded` | `avoid` | `false` | Permanently excluded (card/KYC, expired, retired, or `tos: avoid`). Verified in `06b-ProviderAdmission` and Suite 40. |
+
+### Optional Multi-Key Pool (`lib/cooldown-fallback.js`)
+For providers whose terms allow multiple keys, define `OPENCODE_KEY_POOL_<PROVIDER>` (comma/semicolon-separated) or `<BASE>_1`, `<BASE>_2`, ... env vars. Cooldowns are tracked per hashed `keyId` (`k_<sha256-prefix>`) inside the existing flat `factory-auto-cooldown.state.json` schema — zero raw API keys are ever persisted or logged, and single-key behavior remains unchanged.

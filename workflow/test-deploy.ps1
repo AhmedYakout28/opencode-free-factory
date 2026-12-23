@@ -7456,8 +7456,85 @@ console.log("V25_PHASE3_SUITE42_JS_OK");
     Assert-True (($v25P3Exit -eq 0) -and ($v25P3Out -match 'V25_PHASE3_SUITE42_JS_OK')) ("v2.5 Phase-3 multi-key pool cooldown isolation passed ($($v25P3Out.Trim()))")
 
 
+    Write-Host '--- Suite 43: v2.5 Phase 4 Daily Quota, Compression Benchmark, Hillclimb & Feature Proof ---' -ForegroundColor Cyan
+    $v25P4Cfg = Join-Path $tempRoot 'v25-p4-cfg'
+    $v25P4Lib = Join-Path $v25P4Cfg 'lib'
+    New-Item -ItemType Directory -Path $v25P4Lib -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v25P4Lib -Force
+
+    # 43a. summarizeDailyQuotaUsage unit tests
+    $v25P4TelUri = ([System.Uri]::new((Join-Path $v25P4Lib 'telemetry.js'))).AbsoluteUri
+    $v25P4Mjs = Join-Path $tempRoot 'test-v25-phase4.mjs'
+    $v25P4Body = @'
+import assert from "node:assert/strict";
+import { summarizeDailyQuotaUsage, summarizeTelemetry } from "__TEL_URI__";
+
+const events = [
+  { ts: "2026-12-23T08:00:00Z", event: "auto_route", data: { target: "openrouter/model-a:free", totalTokens: 1200 } },
+  { ts: "2026-12-23T09:00:00Z", event: "fallback_dispatched", data: { newModel: "openrouter/model-b:free", inputTokens: 800, outputTokens: 200 } },
+  { ts: "2026-12-23T10:00:00Z", event: "tool_output_compressed", data: { tokens_saved_estimate: 500 } },
+  { ts: "2026-12-23T11:00:00Z", event: "auto_route", data: { target: "vaaya/gpt-oss-120b:free", totalTokens: 50000 } },
+  { ts: "2026-12-22T23:59:59Z", event: "auto_route", data: { target: "openrouter/old:free", totalTokens: 99999 } },
+];
+
+const dq = summarizeDailyQuotaUsage(events, {
+  dayUtc: "2026-12-23",
+  providerLimits: {
+    openrouter: { rpd: 50 },
+    vaaya: { tpd: 200000 },
+  },
+});
+assert.equal(dq.dayUtc, "2026-12-23");
+assert.equal(dq.approximate, true);
+assert.match(dq.disclaimer, /Approximate/i);
+assert.equal(dq.totals.requests, 3, "yesterday event must be excluded");
+assert.equal(dq.totals.estimatedTokens, 52200);
+assert.equal(dq.totals.tokensSavedEstimate, 500);
+assert.equal(dq.byProvider.openrouter.requests, 2);
+assert.equal(dq.byProvider.openrouter.pctOfDailyRequests, 4);
+assert.equal(dq.byProvider.vaaya.pctOfDailyTokens, 25);
+
+const fullSum = summarizeTelemetry(events, { dayUtc: "2026-12-23", providerLimits: { openrouter: { rpd: 50 } } });
+assert.equal(fullSum.dailyQuota.byProvider.openrouter.requests, 2);
+console.log("V25_PHASE4_SUITE43_JS_OK");
+'@
+    $v25P4Body = $v25P4Body.Replace('__TEL_URI__', $v25P4TelUri)
+    Write-Utf8NoBom -Path $v25P4Mjs -Content $v25P4Body
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v25P4Out = (& $nodeCmd.Source $v25P4Mjs 2>&1 | Out-String)
+        $v25P4Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v25P4Exit -eq 0) -and ($v25P4Out -match 'V25_PHASE4_SUITE43_JS_OK')) ("v2.5 Phase-4 summarizeDailyQuotaUsage passed ($($v25P4Out.Trim()))")
+
+    # 43b. factory-status.ps1 -Json includes compression & dailyQuota
+    $fsScriptP4 = Join-Path $SourceRoot 'workflow\factory-status.ps1'
+    $fsRawP4 = (& $psExe @psBaseArgs -File $fsScriptP4 -ConfigRoot $SourceRoot -ProjectDir $SourceRoot -OfflineCatalogOnly -Json 2>&1 | Out-String)
+    $fsObjP4 = $fsRawP4 | ConvertFrom-Json
+    Assert-True (($null -ne $fsObjP4.telemetry.compression) -and ($null -ne $fsObjP4.telemetry.dailyQuota) -and ($fsObjP4.telemetry.dailyQuota.approximate -eq $true)) 'factory-status.ps1 -Json exposes telemetry.compression and approximate telemetry.dailyQuota'
+
+    # 43c. workflow/compression-benchmark.mjs --json invariants
+    $benchScriptP4 = Join-Path $SourceRoot 'workflow\compression-benchmark.mjs'
+    $benchRawP4 = (& $nodeCmd.Source $benchScriptP4 --json 2>&1 | Out-String)
+    $benchExitP4 = $LASTEXITCODE
+    $benchObjP4 = $benchRawP4 | ConvertFrom-Json
+    Assert-True (($benchExitP4 -eq 0) -and ($benchObjP4.allProtectedLinesKept -eq $true) -and ($benchObjP4.shellSummary.reductionPct -ge 60) -and ($benchObjP4.cavemanComparison.reductionPct -ge 45)) "compression-benchmark.mjs verified (shell=$($benchObjP4.shellSummary.reductionPct)%, caveman=$($benchObjP4.cavemanComparison.reductionPct)%, protected=100%)"
+
+    # 43d. install-community-skills.ps1 -List exposes design-hillclimb
+    $icsListP4 = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\install-community-skills.ps1') -List 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($icsListP4 -match 'design-hillclimb')) 'install-community-skills.ps1 -List includes design-hillclimb'
+
+    # 43e. v24-feature-proof.ps1 read-only run succeeds
+    $fpScriptP4 = Join-Path $SourceRoot 'workflow\v24-feature-proof.ps1'
+    $fpOutP4 = (& $psExe @psBaseArgs -File $fpScriptP4 -ConfigRoot $SourceRoot -ProjectDir $SourceRoot 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($fpOutP4 -match 'Checkpoint 2\.0, Watchdog, Skill Router')) 'v24-feature-proof.ps1 executes read-only and passes module checks'
+
+
     Write-Host ''
-    Write-Host '[PASS] All 42 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, and v2.5 Phase-3 omniroute/multi-key assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 43 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, and v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
