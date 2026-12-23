@@ -7201,8 +7201,263 @@ console.log("V25_READONLY_ROOTS_SUITE41_JS_OK");
     Assert-True ($v25RouterRaw -match 'mapAgentToRole\(sessAgent\)\s*===\s*"maestro"\s*\?\s*withDeclaredProjectRootsReadOnly') 'router grants declared-root read visibility to maestro sessions only (executor/auditor stay isolated)'
     Assert-True (($v25RoExit -eq 0) -and ($v25RoOut -match 'V25_READONLY_ROOTS_SUITE41_JS_OK')) ("declared project roots are read-only visible, writes and undeclared roots stay blocked ($($v25RoOut.Trim()))")
 
+    Write-Host '--- Suite 42: v2.5 Phase 3 OmniRoute Opt-In & Multi-Key Pool Cooldowns ---' -ForegroundColor Cyan
+    $v25P3Cfg = Join-Path $tempRoot 'v25-p3-cfg'
+    $v25P3Lib = Join-Path $v25P3Cfg 'lib'
+    $v25P3Wf = Join-Path $v25P3Cfg 'workflow'
+    New-Item -ItemType Directory -Path $v25P3Lib, $v25P3Wf -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v25P3Lib -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $v25P3Wf 'allowlist.json') -Force
+    $dummyCli = Join-Path $v25P3Cfg 'dummy-opencode.cmd'
+    Write-Utf8NoBom -Path $dummyCli -Content "@echo off`r`necho {}`r`n"
+
+    # 42a. connect-free-providers.ps1 -Group OmniRoute fails closed without OPENCODE_OMNIROUTE_FREE_CONFIRMED=true
+    $prevOmniEnv = $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED
+    try {
+        Remove-Item Env:OPENCODE_OMNIROUTE_FREE_CONFIRMED -ErrorAction SilentlyContinue
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $orBlockedOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -Group OmniRoute -CliPath $dummyCli -WhatIf 2>&1 | Out-String)
+            $orBlockedExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True (($orBlockedExit -ne 0) -and ($orBlockedOut -match 'freeAccessPolicy=strict') -and ($orBlockedOut -match 'OPENCODE_OMNIROUTE_FREE_CONFIRMED')) 'connect-free-providers.ps1 -Group OmniRoute fails closed without opt-in and prints strict warning'
+
+        # 42b. With opt-in, closed port must fail closed
+        $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = 'true'
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $orClosedOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -Group OmniRoute -OmniRouteEndpoint 'http://127.0.0.1:1/v1' -CliPath $dummyCli -WhatIf 2>&1 | Out-String)
+            $orClosedExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True (($orClosedExit -ne 0) -and ($orClosedOut -match 'OmniRoute live probe failed')) 'connect-free-providers.ps1 -Group OmniRoute fails closed when /v1/models is unreachable'
+
+        # 42c. With opt-in + live mock /v1/models server on ephemeral 127.0.0.1 port, -WhatIf passes
+        $mockOrScript = Join-Path $tempRoot 'mock-omniroute.mjs'
+        $mockOrBody = @'
+import http from "node:http";
+import { spawn } from "node:child_process";
+const srv = http.createServer((req, res) => {
+  if (req.url === "/v1/models") {
+    res.writeHead(200, { "Content-Type": "application/json", "Connection": "close" });
+    res.end(JSON.stringify({ object: "list", data: [{ id: "omniroute/free-stack", object: "model" }] }));
+    return;
+  }
+  res.writeHead(404);
+  res.end("not found");
+});
+srv.listen(0, "127.0.0.1", () => {
+  const port = srv.address().port;
+  const child = spawn(
+    process.argv[2],
+    [
+      ...process.argv.slice(3, -1),
+      `http://127.0.0.1:${port}/v1`,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  );
+  let out = "";
+  child.stdout.on("data", (d) => (out += d.toString()));
+  child.stderr.on("data", (d) => (out += d.toString()));
+  child.on("close", (code) => {
+    srv.close();
+    process.stdout.write(out);
+    process.exit(code === 0 ? 0 : 1);
+  });
+});
+'@
+        Write-Utf8NoBom -Path $mockOrScript -Content $mockOrBody
+        $childArgs = @($psBaseArgs) + @('-File', $connectScript, '-ConfigRoot', $SourceRoot, '-Group', 'OmniRoute', '-CliPath', $dummyCli, '-WhatIf', '-OmniRouteEndpoint')
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $orLiveOut = (& $nodeCmd.Source $mockOrScript $psExe @childArgs 'PLACEHOLDER' 2>&1 | Out-String)
+            $orLiveExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True (($orLiveExit -eq 0) -and ($orLiveOut -match 'live /v1/models probe succeeded') -and ($orLiveOut -match 'WHATIF')) 'connect-free-providers.ps1 -Group OmniRoute passes live /v1/models probe with opt-in'
+    } finally {
+        if ($null -eq $prevOmniEnv) { Remove-Item Env:OPENCODE_OMNIROUTE_FREE_CONFIRMED -ErrorAction SilentlyContinue } else { $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = $prevOmniEnv }
+    }
+
+    # 42d. health-check.ps1 09-ForbiddenRuntimeScan separates local GPU bans from opt-in omniroute/
+    $hcScanDir = Join-Path $tempRoot 'v25-p3-hc'
+    New-Item -ItemType Directory -Path (Join-Path $hcScanDir 'agents'), (Join-Path $hcScanDir 'commands'), (Join-Path $hcScanDir 'lib'), (Join-Path $hcScanDir 'plugins'), (Join-Path $hcScanDir 'workflow'), (Join-Path $hcScanDir 'skills\concise-output'), (Join-Path $hcScanDir 'skills\systematic-debugging'), (Join-Path $hcScanDir 'skills\strict-verification'), (Join-Path $hcScanDir 'skills\arabic-web-design-media'), (Join-Path $hcScanDir 'skills\caveman-mode') -Force | Out-Null
+    & $psExe @psBaseArgs -File $deployScript -SourceRoot $SourceRoot -TargetRoot $hcScanDir -BackupRoot (Join-Path $tempRoot 'v25-p3-bk') -OfflineCatalogOnly | Out-Null
+    $hcScript = Join-Path $SourceRoot 'workflow\health-check.ps1'
+    $hcFbPath = Join-Path $hcScanDir 'opencode-fallback.jsonc'
+    $origHcFb = [System.IO.File]::ReadAllText($hcFbPath)
+    $prevOmniEnv2 = $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED
+    try {
+        # Inject omniroute/ comment line into fallback config
+        Write-Utf8NoBom -Path $hcFbPath -Content ($origHcFb + "`n// optional omniroute/free-stack test`n")
+        Remove-Item Env:OPENCODE_OMNIROUTE_FREE_CONFIRMED -ErrorAction SilentlyContinue
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $hcNoOptOut = (& $psExe @psBaseArgs -File $hcScript -ConfigRoot $hcScanDir -OfflineCatalogOnly 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True ($hcNoOptOut -match '\[FAIL\] 09-ForbiddenRuntimeScan.*OPENCODE_OMNIROUTE_FREE_CONFIRMED') 'health-check.ps1 blocks omniroute/ without OPENCODE_OMNIROUTE_FREE_CONFIRMED=true'
+
+        $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = 'true'
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $hcWithOptOut = (& $psExe @psBaseArgs -File $hcScript -ConfigRoot $hcScanDir -OfflineCatalogOnly 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True ($hcWithOptOut -match '\[PASS\] 09-ForbiddenRuntimeScan.*omniroute/ permitted') 'health-check.ps1 permits omniroute/ when OPENCODE_OMNIROUTE_FREE_CONFIRMED=true'
+
+        # Local GPU server ollama/ MUST still fail even when OmniRoute opt-in is enabled
+        Write-Utf8NoBom -Path $hcFbPath -Content ($origHcFb + "`n// forbidden ollama/llama3`n")
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $hcOllamaOut = (& $psExe @psBaseArgs -File $hcScript -ConfigRoot $hcScanDir -OfflineCatalogOnly 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True ($hcOllamaOut -match '\[FAIL\] 09-ForbiddenRuntimeScan.*opencode-fallback\.jsonc') 'health-check.ps1 still blocks ollama/ even when OmniRoute opt-in is enabled'
+    } finally {
+        if ($null -eq $prevOmniEnv2) { Remove-Item Env:OPENCODE_OMNIROUTE_FREE_CONFIRMED -ErrorAction SilentlyContinue } else { $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = $prevOmniEnv2 }
+    }
+
+    # 42e. Multi-Key Pool cooldown isolation in lib/cooldown-fallback.js
+    $v25CdUri = ([System.Uri]::new((Join-Path $v25P3Lib 'cooldown-fallback.js'))).AbsoluteUri
+    $v25P3StatePath = (Join-Path $v25P3Cfg 'cooldown.state.json').Replace('\', '\\')
+    $v25P3Mjs = Join-Path $tempRoot 'test-v25-phase3.mjs'
+    $v25P3Body = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {
+  hashKeyId,
+  parseKeyPoolFromEnv,
+  recordCooldown,
+  loadCooldownState,
+  getEffectiveCooldownExpiry,
+  isModelInActiveCooldown,
+  selectHealthyKeyForProvider,
+  planUnifiedFallback,
+} from "__CD_URI__";
+
+const raw1 = "pool-dummy-key-ONE-0001";
+const raw2 = "pool-dummy-key-TWO-0002";
+const envMock = {
+  OPENCODE_KEY_POOL_NVIDIA: `${raw1}, ${raw2}`,
+  NVIDIA_API_KEY_1: raw2,
+  NVIDIA_API_KEY: "pool-dummy-key-THREE-0003",
+};
+
+const safePool = parseKeyPoolFromEnv("nvidia", envMock);
+assert.equal(safePool.length, 3);
+assert.ok(!JSON.stringify(safePool).includes(raw1), "parseKeyPoolFromEnv must hide raw secrets by default");
+assert.ok(safePool[0].keyId.startsWith("k_") && safePool[0].keyId === hashKeyId(raw1));
+
+const secretPool = parseKeyPoolFromEnv("nvidia", envMock, { includeSecrets: true });
+assert.equal(secretPool[0].key, raw1);
+
+const map = new Map();
+const nowMs = 1700000000000;
+const statePath = "__STATE_PATH__";
+
+// Cool key1 provider-wide (429): key2 must stay healthy!
+const rec1 = recordCooldown({
+  statePath,
+  cooldownMap: map,
+  target: "nvidia/moonshotai/kimi-k3.1-pro",
+  errorObj: { status: 429, message: "rate limit" },
+  forceDurationMs: 60000,
+  nowMs,
+  keyId: safePool[0].keyId,
+});
+assert.equal(rec1.recorded, true);
+assert.equal(rec1.keyId, safePool[0].keyId);
+assert.equal(isModelInActiveCooldown("nvidia/moonshotai/kimi-k3.1-pro", map, nowMs, { keyId: safePool[0].keyId }), true);
+assert.equal(isModelInActiveCooldown("nvidia/moonshotai/kimi-k3.1-pro", map, nowMs, { keyId: safePool[1].keyId }), false);
+assert.equal(isModelInActiveCooldown("nvidia/moonshotai/kimi-k3.1-pro", map, nowMs), false, "unscoped single-key state must stay untouched");
+
+const pick1 = selectHealthyKeyForProvider({ providerID: "nvidia", baseId: "nvidia/moonshotai/kimi-k3.1-pro", keyPool: safePool.slice(0, 2), cooldownMap: map, nowMs });
+assert.equal(pick1.selected, true);
+assert.equal(pick1.keyId, safePool[1].keyId);
+
+// Persisted JSON must roundtrip cleanly and contain ZERO raw API keys
+const persistedRaw = fs.readFileSync(statePath, "utf8");
+assert.ok(!persistedRaw.includes(raw1) && !persistedRaw.includes(raw2), "cooldown state must never persist raw keys");
+const reloaded = loadCooldownState(statePath, nowMs);
+assert.equal(isModelInActiveCooldown("nvidia/moonshotai/kimi-k3.1-pro", reloaded, nowMs, { keyId: safePool[0].keyId }), true);
+
+// planUnifiedFallback selects healthy key2 when key1 is cooled
+const fbCfg = {
+  enabled: true,
+  max_fallback_attempts: 5,
+  fallback_models: ["nvidia/moonshotai/kimi-k3.1-pro", "opencode/flint-v1.1-free"],
+};
+const planOk = planUnifiedFallback({
+  currentModel: "opencode/deepseek-v4.1-flash-free",
+  fallbackConfig: fbCfg,
+  cooldownMap: reloaded,
+  nowMs,
+  keyPoolByProvider: { nvidia: safePool.slice(0, 2) },
+});
+assert.equal(planOk.success, true);
+assert.equal(planOk.providerID, "nvidia");
+assert.equal(planOk.selectedKeyId, safePool[1].keyId);
+
+// Cool key2 too -> planUnifiedFallback skips nvidia and falls back to opencode/flint-v1.1-free
+recordCooldown({
+  statePath,
+  cooldownMap: reloaded,
+  target: "nvidia/moonshotai/kimi-k3.1-pro",
+  forceDurationMs: 120000,
+  nowMs,
+  keyId: safePool[1].keyId,
+});
+const bothPick = selectHealthyKeyForProvider({ providerID: "nvidia", baseId: "nvidia/moonshotai/kimi-k3.1-pro", keyPool: safePool.slice(0, 2), cooldownMap: reloaded, nowMs });
+assert.equal(bothPick.selected, false);
+assert.equal(bothPick.reason, "all_keys_cooled");
+assert.equal(bothPick.cooledCount, 2);
+
+const planNext = planUnifiedFallback({
+  currentModel: "opencode/deepseek-v4.1-flash-free",
+  fallbackConfig: fbCfg,
+  cooldownMap: reloaded,
+  nowMs,
+  keyPoolByProvider: { nvidia: safePool.slice(0, 2) },
+});
+assert.equal(planNext.success, true);
+assert.equal(planNext.baseId, "opencode/flint-v1.1-free");
+assert.equal(planNext.selectedKeyId, undefined);
+
+// Backward compatibility: single-key (no keyId, no keyPoolByProvider) behaves identically
+const singleMap = new Map();
+recordCooldown({ statePath: null, cooldownMap: singleMap, target: "opencode/iceman-free", forceDurationMs: 30000, nowMs });
+assert.ok(getEffectiveCooldownExpiry("opencode/iceman-free", singleMap, nowMs) > nowMs);
+console.log("V25_PHASE3_SUITE42_JS_OK");
+'@
+    $v25P3Body = $v25P3Body.Replace('__CD_URI__', $v25CdUri).Replace('__STATE_PATH__', $v25P3StatePath)
+    Write-Utf8NoBom -Path $v25P3Mjs -Content $v25P3Body
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v25P3Out = (& $nodeCmd.Source $v25P3Mjs 2>&1 | Out-String)
+        $v25P3Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v25P3Exit -eq 0) -and ($v25P3Out -match 'V25_PHASE3_SUITE42_JS_OK')) ("v2.5 Phase-3 multi-key pool cooldown isolation passed ($($v25P3Out.Trim()))")
+
+
     Write-Host ''
-    Write-Host '[PASS] All 41 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, and v2.5 read-only declared-roots assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 42 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, and v2.5 Phase-3 omniroute/multi-key assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

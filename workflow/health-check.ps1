@@ -383,7 +383,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\checkpoint.js', 'lib\watchdog.js', 'lib\skill-router.js', 'lib\task-graph.js', 'lib\adaptive-ranking.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\factory-status.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\output-compressor.js', 'lib\checkpoint.js', 'lib\watchdog.js', 'lib\skill-router.js', 'lib\task-graph.js', 'lib\adaptive-ranking.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\factory-status.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
@@ -402,10 +402,32 @@ foreach ($f in $runtimeFilesToScan) {
         $scanHits.Add("${relPath}:$($m.LineNumber)")
     }
 }
-if ($scanHits.Count -eq 0) {
-    Report-Check -Status 'PASS' -Label '09-ForbiddenRuntimeScan' -Detail "Scanned $($runtimeFilesToScan.Count) runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits."
-} else {
+$omniConfigFiles = [System.Collections.Generic.List[string]]::new()
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc')) {
+    $p = Join-Path $ConfigRoot $rel
+    if (Test-Path $p) { $omniConfigFiles.Add($p) }
+}
+$agentsDirForScan = Join-Path $ConfigRoot 'agents'
+if (Test-Path $agentsDirForScan) {
+    Get-ChildItem -Path $agentsDirForScan -Filter '*.md' -File | ForEach-Object { $omniConfigFiles.Add($_.FullName) }
+}
+$omniHits = [System.Collections.Generic.List[string]]::new()
+foreach ($f in $omniConfigFiles) {
+    $oMatches = Select-String -Path $f -Pattern '(?i)omniroute/' -AllMatches
+    foreach ($m in $oMatches) {
+        $relPath = $f.Substring($ConfigRoot.Length).TrimStart('\', '/')
+        $omniHits.Add("${relPath}:$($m.LineNumber)")
+    }
+}
+$omniConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_OMNIROUTE_FREE_CONFIRMED') -eq 'true')
+if ($scanHits.Count -gt 0) {
     Report-Check -Status 'FAIL' -Label '09-ForbiddenRuntimeScan' -Detail ("Hits: " + ($scanHits -join ', '))
+} elseif ($omniHits.Count -gt 0 -and -not $omniConfirmed) {
+    Report-Check -Status 'FAIL' -Label '09-ForbiddenRuntimeScan' -Detail ("omniroute/ cloud proxy referenced without OPENCODE_OMNIROUTE_FREE_CONFIRMED=true opt-in: " + ($omniHits -join ', '))
+} elseif ($omniHits.Count -gt 0 -and $omniConfirmed) {
+    Report-Check -Status 'PASS' -Label '09-ForbiddenRuntimeScan' -Detail "Scanned $($runtimeFilesToScan.Count) runtime files; optional cloud proxy omniroute/ permitted via OPENCODE_OMNIROUTE_FREE_CONFIRMED=true; local GPU servers ollama/lmstudio/vllm remain banned."
+} else {
+    Report-Check -Status 'PASS' -Label '09-ForbiddenRuntimeScan' -Detail "Scanned $($runtimeFilesToScan.Count) runtime files; zero ollama/lmstudio/vllm/anthropic/big-pickle hits."
 }
 
 # Check 10: Secret & sensitive artifact hygiene
