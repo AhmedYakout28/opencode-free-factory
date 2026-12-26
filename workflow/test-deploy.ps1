@@ -5763,14 +5763,14 @@ const maeSel = selectSkillsForTask({ role: "maestro", taskText: "Plan Arabic RTL
 assert.equal(maeSel.recommended.some((s) => s.name === "arabic-web-design-media"), true);
 assert.ok(ROLE_SKILL_AFFINITY.executor.alwaysOn.includes("concise-output"));
 
-// Enforces 1-3 maxSkills cap & empty taskText returning empty recommendations
+// Enforces 1-4 maxSkills cap (raised from 3 to 4 in v2.6) & empty taskText returning empty recommendations
 const cappedSel = selectSkillsForTask({
   role: "executor",
   taskText: "Fix failing react ui test bug and refactor multi-file module",
   installedSkills: skillsPool,
   maxSkills: 10,
 });
-assert.equal(cappedSel.recommended.length, 3, "maxSkills must be capped at 3 per AGENTS.md");
+assert.equal(cappedSel.recommended.length, 4, "maxSkills must be capped at 4 in v2.6");
 assert.equal(selectSkillsForTask({ role: "executor", taskText: "", installedSkills: skillsPool }).recommended.length, 0);
 assert.equal(selectSkillsForTask({ role: "maestro", taskText: "   ", installedSkills: skillsPool }).recommended.length, 0);
 
@@ -10416,7 +10416,136 @@ console.log("PASS_49B");
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 49 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, and v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b) assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 50: v2.6 Phase 3 Privacy Mode, Skill Tuning & Compressor Threshold (50a-50d) ===' -ForegroundColor Cyan
+    $s50Root = Join-Path $tempRoot ('s50-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s50Root -Force | Out-Null
+    try {
+        $s50MjsPath = Join-Path $s50Root 'suite50.mjs'
+        $s50CfUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\cooldown-fallback.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s50PlugUrl = ([System.Uri]::new((Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s50SkUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\skill-router.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s50OcUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\output-compressor.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s50Mjs = @'
+import assert from "node:assert/strict";
+
+const { validateRuntimeModelAdmission, planUnifiedFallback } = await import(__CF_URL__);
+const { selectOptimalRoute } = await import(__PLUG_URL__);
+const { ROLE_SKILL_AFFINITY, selectSkillsForTask } = await import(__SK_URL__);
+const { compressOutput, MIN_COMPRESS_LINES } = await import(__OC_URL__);
+
+// ===== 50a: OPENCODE_PRIVACY_MODE=true fail-closed JS =====
+const privAl = {
+  schema_version: 1,
+  forbidden_runtime_prefixes: [],
+  excluded_broken_models: {},
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+  provider_policies: {
+    safeprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+    trainprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: true },
+    unkprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+    strprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "false" },
+    missprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
+  models: {
+    "safeprov/coder": { cost_class: "zero_billing", tier: 1, family: "a", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+    "trainprov/coder": { cost_class: "zero_billing", tier: 1, family: "b", efficiency: "high", role_scores: { maestro: 95, executor: 95, auditor: 95 } },
+    "unkprov/coder": { cost_class: "zero_billing", tier: 1, family: "c", efficiency: "high", role_scores: { maestro: 95, executor: 95, auditor: 95 } },
+    "strprov/coder": { cost_class: "zero_billing", tier: 1, family: "d", efficiency: "high", role_scores: { maestro: 95, executor: 95, auditor: 95 } },
+    "missprov/coder": { cost_class: "zero_billing", tier: 1, family: "e", efficiency: "high", role_scores: { maestro: 95, executor: 95, auditor: 95 } },
+  },
+};
+const privEnv = { OPENCODE_PRIVACY_MODE: "true" };
+assert.equal(validateRuntimeModelAdmission("safeprov/coder", { allowlist: privAl, env: privEnv }).valid, true);
+for (const bad of ["trainprov/coder", "unkprov/coder", "strprov/coder", "missprov/coder"]) {
+  const res = validateRuntimeModelAdmission(bad, { allowlist: privAl, env: privEnv });
+  assert.equal(res.valid, false, `50a: ${bad} must be blocked in privacy mode`);
+  assert.equal(res.code, "PRIVACY_MODE_BLOCKED");
+}
+const routePriv = selectOptimalRoute({ agent: "executor", promptText: "edit file", allowlist: privAl, activePreset: "strict-free-no-copilot", env: privEnv });
+assert.equal(routePriv.providerID, "safeprov");
+assert.equal(routePriv.explanation.excludedCounts.privacyMode, 4);
+const fbPriv = planUnifiedFallback({
+  currentModel: "safeprov/coder",
+  agent: "executor",
+  fallbackConfig: { enabled: true, active_preset: "strict-free-no-copilot", max_fallback_attempts: 4, max_total_fallback_seconds: 30, fallback_models: ["trainprov/coder", "unkprov/coder"] },
+  allowlist: privAl,
+  env: privEnv,
+});
+assert.equal(fbPriv.success, false, "50a: fallback must reject training/unknown providers in privacy mode");
+assert.equal(validateRuntimeModelAdmission("trainprov/coder", { allowlist: privAl, env: {} }).valid, true);
+console.log("PASS_50A");
+
+// ===== 50b: skill-router maxSkills=4, opt-in caveman-mode, guard-skills auditor-only =====
+const pool50 = [
+  { name: "caveman-mode", description: "Ultra-terse telegraphic mode", source: "bundled" },
+  { name: "systematic-debugging", description: "Debug bug error fix crash", source: "bundled" },
+  { name: "karpathy-skills", description: "Bug fix minimal diff build", source: "local" },
+  { name: "test-driven-development", description: "Test bug fix suite assert", source: "local" },
+  { name: "ponytail", description: "YAGNI refactor clean bug fix", source: "local" },
+  { name: "clean-code-guard", description: "Review audit diff code quality", source: "local" },
+  { name: "test-guard", description: "Review audit test suite", source: "local" },
+  { name: "docs-guard", description: "Review audit docs readme", source: "local" },
+];
+const execDefault = selectSkillsForTask({ role: "executor", taskText: "fix multi-file bug with unit test suite", installedSkills: pool50, env: {} });
+assert.equal(execDefault.recommended.length, 4, "50b: default maxSkills should allow up to 4 skills");
+assert.ok(!execDefault.recommended.some((r) => r.name === "caveman-mode"), "50b: caveman-mode must NOT auto-select without opt-in");
+assert.ok(execDefault.skipped.some((s) => s.name === "caveman-mode" && s.reason === "opt_in_required"));
+for (const g of ["clean-code-guard", "test-guard", "docs-guard"]) {
+  assert.ok(!ROLE_SKILL_AFFINITY.executor.onDemand.includes(g), `50b: ${g} must stay auditor-only`);
+  assert.ok(ROLE_SKILL_AFFINITY.auditor.onDemand.includes(g), `50b: ${g} must be in auditor.onDemand`);
+}
+const execCavemanEnv = selectSkillsForTask({ role: "executor", taskText: "fix bug", installedSkills: pool50, env: { OPENCODE_CAVEMAN_MODE: "true" } });
+assert.ok(execCavemanEnv.recommended.some((r) => r.name === "caveman-mode"), "50b: OPENCODE_CAVEMAN_MODE=true opts in caveman-mode");
+const execCavemanPrompt = selectSkillsForTask({ role: "executor", taskText: "fix bug in caveman mode", installedSkills: pool50, env: {} });
+assert.ok(execCavemanPrompt.recommended.some((r) => r.name === "caveman-mode"), "50b: explicit caveman mention opts in caveman-mode");
+const audPick = selectSkillsForTask({ role: "auditor", taskText: "review PR diff, test suite and docs readme", installedSkills: pool50, env: {} });
+assert.ok(audPick.recommended.some((r) => r.name === "clean-code-guard"));
+assert.ok(audPick.recommended.some((r) => r.name === "test-guard"));
+assert.ok(audPick.recommended.some((r) => r.name === "docs-guard"));
+console.log("PASS_50B");
+
+// ===== 50d: output-compressor >150 lines threshold =====
+assert.equal(MIN_COMPRESS_LINES, 150);
+const medOut = Array.from({ length: 60 }, (_, i) => `    \u2713 test case number ${i} completed with padding string 123456`).join("\n");
+assert.ok(medOut.length > 1500 && medOut.length < 8000);
+const medRes = compressOutput(medOut, { command: "npm test", exitCode: 0 });
+assert.equal(medRes.compressed, false, "50d: <=150 line medium output must not compress");
+assert.equal(medRes.reason, "below_min_lines");
+const largeOut = Array.from({ length: 220 }, (_, i) => `    \u2713 case ${i} (1 ms)`).join("\n") + "\nTests: 220 passed";
+const largeRes = compressOutput(largeOut, { command: "npm test", exitCode: 0 });
+assert.equal(largeRes.compressed, true, "50d: >150 line output must compress");
+assert.ok(largeRes.text.includes("Tests: 220 passed"));
+console.log("PASS_50D");
+'@
+        $s50Mjs = $s50Mjs.Replace('__CF_URL__', $s50CfUrl).Replace('__PLUG_URL__', $s50PlugUrl).Replace('__SK_URL__', $s50SkUrl).Replace('__OC_URL__', $s50OcUrl)
+        Write-Utf8NoBom -Path $s50MjsPath -Content $s50Mjs
+        $s50Out = & node $s50MjsPath 2>&1
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s50Out -join "`n") -match 'PASS_50A') -and (($s50Out -join "`n") -match 'PASS_50B') -and (($s50Out -join "`n") -match 'PASS_50D')) ("Suite 50a/50b/50d JS checks passed ($($s50Out -join ' | '))")
+
+        # 50a PS parity: Get-ProviderAdmission -CheckEnv under OPENCODE_PRIVACY_MODE=true
+        $prevPriv = [Environment]::GetEnvironmentVariable('OPENCODE_PRIVACY_MODE')
+        try {
+            $repoAl50 = Get-Allowlist -ConfigRoot $SourceRoot
+            foreach ($pp in $repoAl50.provider_policies.PSObject.Properties) {
+                Assert-True ($null -ne $pp.Value.PSObject.Properties['trains_on_data']) "Suite 50a provider '$($pp.Name)' defines trains_on_data"
+            }
+            [Environment]::SetEnvironmentVariable('OPENCODE_PRIVACY_MODE', 'true')
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl50 -Provider 'nvidia' -CheckEnv).Status -eq 'Admitted') 'Suite 50a PS admits nvidia (trains_on_data=false) in privacy mode'
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl50 -Provider 'openrouter' -CheckEnv).Status -eq 'Blocked') 'Suite 50a PS blocks openrouter (trains_on_data=true) in privacy mode'
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl50 -Provider 'opencode' -CheckEnv).Status -eq 'Blocked') 'Suite 50a PS blocks opencode (trains_on_data=unknown) in privacy mode'
+        } finally {
+            [Environment]::SetEnvironmentVariable('OPENCODE_PRIVACY_MODE', $prevPriv)
+        }
+
+        # 50c: install-community-skills.ps1 -List exposes amElnagdy/guard-skills
+        $instList50 = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\install-community-skills.ps1') -List 2>&1) -join "`n"
+        Assert-True ($LASTEXITCODE -eq 0 -and $instList50 -match 'clean-code-guard' -and $instList50 -match 'test-guard' -and $instList50 -match 'docs-guard' -and $instList50 -match 'amElnagdy/guard-skills') 'Suite 50c install-community-skills.ps1 -List includes clean-code-guard, test-guard, docs-guard from amElnagdy/guard-skills'
+    } finally {
+        Remove-Item -Path $s50Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 50 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), and v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d) assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

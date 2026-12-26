@@ -500,6 +500,14 @@ function Get-ProviderAdmission {
         }
     }
 
+    if ($CheckEnv -and ([Environment]::GetEnvironmentVariable('OPENCODE_PRIVACY_MODE') -ieq 'true')) {
+        $trainsProp = $policy.PSObject.Properties['trains_on_data']
+        if (-not $trainsProp -or -not ($trainsProp.Value -is [bool]) -or $trainsProp.Value -ne $false) {
+            $todStr = if (-not $trainsProp) { 'missing' } else { [string]$trainsProp.Value }
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' blocked by OPENCODE_PRIVACY_MODE=true (trains_on_data=$todStr)" }
+        }
+    }
+
     return [pscustomobject]@{ Provider = $provNorm; Status = 'Admitted'; Reason = 'verified' }
 }
 
