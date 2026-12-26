@@ -396,6 +396,46 @@ function Test-RoundRobinProviderOrder {
     return [pscustomobject]@{ Valid = $true; Reason = 'OK' }
 }
 
+function Get-ProviderAdmission {
+    param(
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)][string]$Provider
+    )
+
+    $policy = $null
+    if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies) {
+        $prop = $Allowlist.provider_policies.PSObject.Properties[$Provider]
+        if ($prop) { $policy = $prop.Value }
+    }
+    if (-not $policy) {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'no provider policy (legacy admission)' }
+    }
+
+    $admission = if ($policy.PSObject.Properties['admission']) { ([string]$policy.admission).ToLowerInvariant() } else { '' }
+    $tos = if ($policy.PSObject.Properties['tos_policy']) { ([string]$policy.tos_policy).ToLowerInvariant() } else { '' }
+    $hardStop = ($policy.PSObject.Properties['hard_stop_verified'] -and ($policy.hard_stop_verified -eq $true))
+
+    if ($tos -eq 'avoid') {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "tos_policy=avoid for provider '$Provider'" }
+    }
+    if ($admission -eq 'excluded' -or $admission -eq 'rejected') {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' is $admission (see provider_policies notes)" }
+    }
+    if ($admission -eq 'pending' -or $admission -eq 'candidate') {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Pending'; Reason = "provider '$Provider' is ${admission}: needs live probe + hard_stop_verified before admission" }
+    }
+    if ($admission -eq 'admitted') {
+        if ($tos -ne 'allowed' -or -not $hardStop) {
+            return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' admitted without tos_policy=allowed and hard_stop_verified=true" }
+        }
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'verified' }
+    }
+    if ($admission -ne '') {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' has unknown admission value '$admission'" }
+    }
+    return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'legacy policy without admission field' }
+}
+
 function Test-AllowedModelRef {
     param(
         [Parameter(Mandatory = $true)][string]$ModelRef,
@@ -425,6 +465,11 @@ function Test-AllowedModelRef {
     $excludedProp = $Allowlist.excluded_broken_models.PSObject.Properties[$parts.BaseId]
     if ($excludedProp) {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is excluded: $($excludedProp.Value)"; Parts = $parts }
+    }
+
+    $providerAdmission = Get-ProviderAdmission -Allowlist $Allowlist -Provider $parts.Provider
+    if ($providerAdmission.Status -ne 'Admitted') {
+        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' blocked: $($providerAdmission.Reason)."; Parts = $parts }
     }
 
     if ($parts.Provider -eq 'openrouter' -and ($parts.BaseId -notmatch ':free$')) {

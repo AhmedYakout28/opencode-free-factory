@@ -247,6 +247,30 @@ if ($allowFailures.Count -eq 0 -and $presetValid) {
     Report-Check -Status 'FAIL' -Label '06-AllowlistCompliance' -Detail $msg
 }
 
+# Check 6b: Provider admission registry (v2.5 fail-closed gates)
+$admissionIssues = [System.Collections.Generic.List[string]]::new()
+if ($allowlist -and $allowlist.PSObject.Properties['provider_policies']) {
+    $validAdmission = @('', 'admitted', 'candidate', 'pending', 'rejected', 'excluded')
+    foreach ($pp in $allowlist.provider_policies.PSObject.Properties) {
+        $adm = if ($pp.Value.PSObject.Properties['admission']) { ([string]$pp.Value.admission).ToLowerInvariant() } else { '' }
+        if ($validAdmission -notcontains $adm) { $admissionIssues.Add("$($pp.Name): unknown admission '$adm'") }
+        $st = Get-ProviderAdmission -Allowlist $allowlist -Provider $pp.Name
+        if ($adm -eq 'admitted' -and $st.Status -ne 'Admitted') { $admissionIssues.Add("$($pp.Name): $($st.Reason)") }
+    }
+    foreach ($mp in $allowlist.models.PSObject.Properties) {
+        $prov = ($mp.Name -split '/')[0]
+        $st = Get-ProviderAdmission -Allowlist $allowlist -Provider $prov
+        if ($st.Status -ne 'Admitted') { $admissionIssues.Add("model '$($mp.Name)': $($st.Reason)") }
+    }
+    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare')) {
+        if ((Get-ProviderAdmission -Allowlist $allowlist -Provider $perm).Status -ne 'Blocked') { $admissionIssues.Add("$perm must stay permanently excluded") }
+    }
+}
+if ($admissionIssues.Count -eq 0) {
+    Report-Check -Status 'PASS' -Label '06b-ProviderAdmission' -Detail 'Provider admission registry valid: no model from a pending/excluded provider; permanent exclusions enforced.'
+} else {
+    Report-Check -Status 'FAIL' -Label '06b-ProviderAdmission' -Detail ($admissionIssues -join ' | ')
+}
 # Check 7: Variant normalization, duplicate BaseId, primary exclusion, cross-family & interleaving
 $dupFailures = [System.Collections.Generic.List[string]]::new()
 if ($primaries) {

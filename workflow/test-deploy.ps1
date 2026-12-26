@@ -7111,8 +7111,41 @@ console.log("V25_PHASE1_SUITE39_JS_OK");
     Assert-True (($v25Exit -eq 0) -and ($v25Out -match 'V25_PHASE1_SUITE39_JS_OK')) ("v2.5 Phase-1 compression, rtk discovery, telemetry and caveman-mode tests passed ($($v25Out.Trim()))")
     $deployRaw = Get-Content (Join-Path $SourceRoot 'workflow\deploy.ps1') -Raw
     Assert-True (($deployRaw -match 'lib\\output-compressor\.js') -and ($deployRaw -match 'skills\\caveman-mode\\SKILL\.md')) 'deploy.ps1 manages output-compressor.js and caveman-mode skill'
+    Write-Host '--- Suite 40: v2.5 Phase 2 Provider Admission Gates (tos_policy / hard_stop_verified) ---' -ForegroundColor Cyan
+    $v25AlPath = Join-Path $SourceRoot 'workflow\allowlist.json'
+    $v25Al = Get-Content $v25AlPath -Raw | ConvertFrom-Json
+    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare', 'runcrate')) {
+        Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $perm).Status -eq 'Blocked') "provider '$perm' is permanently blocked"
+    }
+    foreach ($cand in @('vaaya', 'ovhcloud')) {
+        Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $cand).Status -eq 'Pending') "provider '$cand' stays Pending until probe + hard stop verified"
+    }
+    foreach ($pend in @('requesty', 'kenari', 'empiriolabs', 'amd', 'hetzner', 'zenmux', 'opencode-go', 'cloudflare-ai', 'gonka-broker')) {
+        Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $pend).Status -ne 'Admitted') "provider '$pend' is not admitted without verification"
+    }
+    Assert-True ($v25Al.provider_policies.ovhcloud.send_authorization_header -eq $false) 'ovhcloud policy sends NO Authorization header'
+    Assert-True ($v25Al.provider_policies.ovhcloud.role -eq 'emergency_tail_only') 'ovhcloud is emergency-tail only'
+    Assert-True ($v25Al.provider_policies.vaaya.limits.tokens_per_day -eq 200000) 'vaaya documented daily token limit recorded'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider 'opencode').Status -eq 'Admitted') 'legacy providers without admission field stay admitted'
+    $v25Fake = [pscustomobject]@{ provider_policies = [pscustomobject]@{
+        a = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true }
+        b = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $false }
+        c = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'unverified'; hard_stop_verified = $true }
+        d = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'avoid'; hard_stop_verified = $true }
+        e = [pscustomobject]@{ admission = 'weird' }
+    } }
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'a').Status -eq 'Admitted') 'admitted needs tos allowed + hard stop: full pass admitted'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'b').Status -eq 'Blocked') 'admitted without hard_stop_verified is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'c').Status -eq 'Blocked') 'admitted without tos allowed is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'd').Status -eq 'Blocked') 'tos_policy=avoid is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'e').Status -eq 'Blocked') 'unknown admission value fails closed'
+    $v25Gate = Test-AllowedModelRef -ModelRef 'vaaya/openai/gpt-oss-120b:free' -Allowlist $v25Al -PresetName 'strict-free-no-copilot'
+    Assert-True (-not $v25Gate.Valid) 'Test-AllowedModelRef rejects models from non-admitted providers'
+    foreach ($mp in $v25Al.models.PSObject.Properties) {
+        Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider ($mp.Name -split '/')[0]).Status -eq 'Admitted') "allowlisted model '$($mp.Name)' belongs to an admitted provider"
+    }
     Write-Host ''
-    Write-Host '[PASS] All 39 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression assertions succeeded.' -ForegroundColor Green
+    Write-Host '[PASS] All 40 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
