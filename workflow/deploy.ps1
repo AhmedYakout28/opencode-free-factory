@@ -39,6 +39,7 @@ $managedFiles = @(
     'lib\task-graph.js',
     'lib\adaptive-ranking.js',
     'lib\output-compressor.js',
+    'lib\status-footer.js',
     'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',

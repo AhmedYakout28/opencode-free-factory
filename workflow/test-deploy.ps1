@@ -10177,7 +10177,127 @@ const benchMod = await import(__BENCH_URL__);
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 47 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), and v2.5.1 hotfix Suite 47 (47a-47d) assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 48: v2.6 Phase 1 Transparency & Live Status Footer ===' -ForegroundColor Cyan
+    $s48Root = Join-Path $tempRoot ('s48-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s48Root -Force | Out-Null
+    try {
+        $s48MjsPath = Join-Path $s48Root 'suite48.mjs'
+        $s48SrcJson = ($SourceRoot | ConvertTo-Json -Compress)
+        $s48RootJson = ($s48Root | ConvertTo-Json -Compress)
+        $s48FooterUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\status-footer.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s48CpUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\checkpoint.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s48TelUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\telemetry.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s48Mjs = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+const SOURCE_ROOT = __SRC_ROOT__;
+const S48_ROOT = __S48_ROOT__;
+const { buildLiveStatusSnapshot, formatLiveStatusFooter, renderLiveStatusFooter } = await import(__FOOTER_URL__);
+const { createInitialCheckpoint, writeCheckpointAtomic, markAuditorVerdict } = await import(__CP_URL__);
+const { emitTelemetryEvent } = await import(__TEL_URL__);
+
+const workDir = path.join(S48_ROOT, "work");
+const cfgPop = path.join(S48_ROOT, "cfg-pop");
+const cfgEmpty = path.join(S48_ROOT, "cfg-empty");
+fs.mkdirSync(workDir, { recursive: true });
+fs.mkdirSync(cfgPop, { recursive: true });
+fs.mkdirSync(cfgEmpty, { recursive: true });
+
+const cp = createInitialCheckpoint({
+  workDir,
+  slug: "demo-v26",
+  triageMode: "FULL-2-GATE",
+  phases: [
+    { phase: 1, title: "Phase 1" },
+    { phase: 2, title: "Phase 2" },
+    { phase: 3, title: "Phase 3" },
+  ],
+});
+fs.writeFileSync(path.join(workDir, "phase-1-audit.md"), "# Phase 1 Audit\nVerdict: PASS\n", "utf8");
+markAuditorVerdict(cp, 1, { workDir, auditRelPath: "phase-1-audit.md", verdict: "PASS" });
+cp.currentStage = "execute";
+cp.currentPhase = 2;
+writeCheckpointAtomic(workDir, cp, { syncStateMd: true });
+
+const today = new Date().toISOString().slice(0, 10);
+emitTelemetryEvent(cfgPop, { event: "auto_route", provider: "nvidia", target: "nvidia/demo" });
+emitTelemetryEvent(cfgPop, { event: "session_step_completed", provider: "nvidia", inputTokens: 100, outputTokens: 50, totalTokens: 150 });
+emitTelemetryEvent(cfgPop, { event: "tool_output_compressed", provider: "nvidia", charsBefore: 4000, charsAfter: 1000, tokens_saved_estimate: 750 });
+
+const pop = renderLiveStatusFooter({
+  workDir,
+  configRoot: cfgPop,
+  activeModel: "opencode/iceman-free",
+  activeSkillsCount: 3,
+  dayUtc: today,
+});
+assert.equal(pop.snapshot.stage, "execute");
+assert.equal(pop.snapshot.currentPhase, 2);
+assert.equal(pop.snapshot.totalPhases, 3);
+assert.equal(pop.snapshot.verifiedPhases, 1);
+assert.equal(pop.snapshot.activeModel, "opencode/iceman-free");
+assert.equal(pop.snapshot.activeSkillsCount, 3);
+assert.equal(pop.snapshot.dailyQuota.requests, 1);
+assert.equal(pop.snapshot.dailyQuota.estimatedTokens, 150);
+assert.equal(pop.snapshot.compression.compressedEvents, 1);
+assert.equal(pop.snapshot.compression.compressionRatioPct, 75);
+assert.equal(pop.snapshot.compression.tokensSavedEstimate, 750);
+assert.ok(pop.footer.includes("phase 2/3 (verified 1)"));
+assert.ok(pop.footer.includes("75% (~750 tok saved)"));
+assert.ok(pop.footer.includes("(approx)"));
+
+// Empty telemetry must report n/a and NEVER fabricate savings
+const empty = renderLiveStatusFooter({
+  workDir,
+  configRoot: cfgEmpty,
+  activeModel: "",
+  activeSkillsCount: -5,
+  dayUtc: today,
+});
+assert.equal(empty.snapshot.activeModel, "unknown");
+assert.equal(empty.snapshot.activeSkillsCount, 0);
+assert.equal(empty.snapshot.dailyQuota.requests, 0);
+assert.equal(empty.snapshot.compression.compressedEvents, 0);
+assert.equal(empty.snapshot.compression.compressionRatioPct, null);
+assert.ok(empty.footer.includes("compression: n/a"));
+
+// CLI --json mode matches deterministic snapshot
+const cliOut = execFileSync(
+  process.execPath,
+  [path.join(SOURCE_ROOT, "lib", "status-footer.js"), "--work-dir", workDir, "--config-root", cfgPop, "--model", "nvidia/demo", "--skills", "2", "--day", today, "--json"],
+  { encoding: "utf8" }
+);
+const cliParsed = JSON.parse(cliOut);
+assert.equal(cliParsed.snapshot.activeModel, "nvidia/demo");
+assert.equal(cliParsed.snapshot.activeSkillsCount, 2);
+assert.equal(cliParsed.snapshot.compression.tokensSavedEstimate, 750);
+
+// Direct build/format exports work standalone
+const directLine = formatLiveStatusFooter(buildLiveStatusSnapshot({ activeModel: "opencode/flint-v1.1-free", activeSkillsCount: 1 }));
+assert.ok(directLine.includes("model: opencode/flint-v1.1-free") && directLine.includes("skills: 1"));
+
+console.log("PASS_48");
+'@
+        $s48Mjs = $s48Mjs.Replace('__SRC_ROOT__', $s48SrcJson).Replace('__S48_ROOT__', $s48RootJson).Replace('__FOOTER_URL__', $s48FooterUrl).Replace('__CP_URL__', $s48CpUrl).Replace('__TEL_URL__', $s48TelUrl)
+        Write-Utf8NoBom -Path $s48MjsPath -Content $s48Mjs
+        $s48Out = & node $s48MjsPath 2>&1
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s48Out -join "`n") -match 'PASS_48')) ("Suite 48 status-footer behavioral tests passed ($($s48Out -join ' | '))")
+
+        # Verify Maestro & /build transparency contract (incl. Arabic auto bypass via Unicode escape)
+        $maestroTxt = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\maestro.md'), [System.Text.Encoding]::UTF8)
+        $buildTxt = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'commands\build.md'), [System.Text.Encoding]::UTF8)
+        $bypassAr = "$([char]0x0646)$([char]0x0641)$([char]0x0651)$([char]0x0630) $([char]0x0639)$([char]0x0644)$([char]0x0649) $([char]0x0637)$([char]0x0648)$([char]0x0644)"
+        Assert-True ($maestroTxt -match 'grilling' -and $maestroTxt -match 'PLAN_AUDIT' -and $maestroTxt -match 'Transparency Card' -and $maestroTxt -match 'status-footer\.js' -and $maestroTxt.Contains($bypassAr)) 'Suite 48 agents/maestro.md documents grilling, PLAN_AUDIT pause, auto bypass, Transparency Card & status-footer.js'
+        Assert-True ($buildTxt -match 'FAST-TRACK' -and $buildTxt -match 'grilling' -and $buildTxt -match 'PLAN_AUDIT' -and $buildTxt -match 'Transparency Card' -and $buildTxt -match 'status-footer\.js' -and $buildTxt.Contains($bypassAr)) 'Suite 48 commands/build.md documents FAST-TRACK, grilling, PLAN_AUDIT pause, auto bypass & status-footer.js'
+    } finally {
+        Remove-Item -Path $s48Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 48 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), and v2.6 Phase-1 transparency/status-footer Suite 48 assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
