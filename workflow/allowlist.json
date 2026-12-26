@@ -2199,6 +2199,27 @@
       "endpoint": "http://localhost:20128/v1",
       "notes": "Optional local cloud proxy gateway (MIT), distinct from banned local GPU servers (ollama/lmstudio/vllm). Fail-closed opt-in requiring OPENCODE_OMNIROUTE_FREE_CONFIRMED=true, freeAccessPolicy=strict (or $0 Free Stack combos only), and live /v1/models probe.",
       "trains_on_data": "unknown"
+    },
+    "llm7": {
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "endpoint": "https://api.llm7.io/v1",
+      "notes": "Optional LLM7.io zero-card provider; candidate only - requires -ProbeLive and hard_stop_verified before admission into active models."
+    },
+    "agnes": {
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": true,
+      "notes": "Optional Agnes AI zero-card provider; candidate only - requires -ProbeLive and hard_stop_verified. Marked trains_on_data=true so OPENCODE_PRIVACY_MODE=true automatically excludes it."
     }
   }
 }

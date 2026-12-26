@@ -81,6 +81,15 @@
 | `huggingface` | `prepaid_or_paid` | *Not admitted* | Credit/PRO required | Free accounts **no longer receive monthly free Inference Providers credits**; requires PAYG credits or PRO (`$2/mo`) subscription credits. | **Not admitted** |
 | `github-copilot` | `subscription_entitlement` | `copilot_entitlement` | Subscription / budget | Requires Copilot subscription + `$0.00` AI Credits overage stop + explicit `OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true`. | **Gated Opt-In** |
 | `github-models` | **RETIRED** | *Removed* | N/A | **Officially retired on July 30, 2026** (catalog, playground, and inference endpoints shut down). | **Never add (retired)** |
+| `llm7` *(v2.6 candidate)* | `free_daily_quota` | `zero_billing` *(unprobed)* | No | Optional `LLM7.io` endpoint (`https://api.llm7.io/v1`); `trains_on_data: "unknown"` (excluded under `OPENCODE_PRIVACY_MODE=true`). | **Candidate only** (`-ProbeLive` + `hard_stop_verified` required) |
+| `agnes` *(v2.6 candidate)* | `free_daily_quota` | `zero_billing` *(unprobed)* | No | Optional `Agnes AI` provider; **`trains_on_data: true`** (automatically excluded under `OPENCODE_PRIVACY_MODE=true`). | **Candidate only** (`-ProbeLive` + `hard_stop_verified` required) |
+
+### `v2.6` Privacy Mode (`OPENCODE_PRIVACY_MODE=true`) & `trains_on_data`
+
+Every entry in `workflow/allowlist.json` `provider_policies` carries `trains_on_data` (`true` | `false` | `"unknown"`). When `OPENCODE_PRIVACY_MODE=true`:
+- **Allowed (`false`)**: `nvidia`, `groq`, `github-copilot` (strictly behind their existing billing/env gates).
+- **Blocked (`true`)**: `google`, `openrouter`, `cohere`, `agnes`.
+- **Blocked (`"unknown"`, fail-closed)**: all remaining providers (`opencode`, `tokenharbor`, `kilo`, `inferx`, `amd-tokenlab`, `inferall`, `zai`, `llm7`, `omniroute`, etc.).
 
 ---
 
