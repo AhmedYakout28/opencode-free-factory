@@ -598,6 +598,7 @@ export function selectOptimalRoute({
     broken: 0,
     forbiddenPrefix: 0,
     costClassGate: 0,
+    privacyMode: 0,
     notInLiveCatalog: 0,
     cooldown: 0,
     sameFamily: 0,
@@ -619,6 +620,7 @@ export function selectOptimalRoute({
     if (!adm.valid) {
       if (adm.code === "EXCLUDED_MODEL") excludedCounts.broken++;
       else if (adm.code === "FORBIDDEN_PREFIX") excludedCounts.forbiddenPrefix++;
+      else if (adm.code === "PRIVACY_MODE_BLOCKED") excludedCounts.privacyMode++;
       else if (adm.code === "MODEL_NOT_IN_CATALOG") excludedCounts.notInLiveCatalog++;
       else if (
         adm.code === "COST_CLASS_DISALLOWED" ||
