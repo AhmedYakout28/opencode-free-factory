@@ -47,7 +47,9 @@ Because every user has different community and IDE skills on their machine, `AGE
 
 ## 4. Curated Community Skills Pack (`.\workflow\install-community-skills.ps1`)
 
-Install all **19** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
+> **`v2.6` Skill Tuning**: `lib/skill-router.js` allows **`1–4` skills max** per task, keeps **`caveman-mode` opt-in** (`OPENCODE_CAVEMAN_MODE=true` or explicit mention in prompt), keeps the default base lean (`concise-output`, `grilling`, `systematic-debugging`, `strict-verification`), and routes `amElnagdy/guard-skills` (`clean-code-guard`, `test-guard`, `docs-guard`) strictly **On-Demand for `auditor`**.
+
+Install all **22** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
 
 ```powershell
 # Preview catalog or dry-run a specific pack
