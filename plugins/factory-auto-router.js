@@ -29,6 +29,7 @@ import {
   isPathInsideRoot,
   isMultiRepoParentDir,
   loadCrossRepoAllowlist,
+  withDeclaredProjectRootsReadOnly,
   inspectWorkStateRoots,
   extractSessionContextHint,
   resolveActiveProjectRoot,
@@ -2536,7 +2537,11 @@ export default {
                   const sessId = context && context.sessionID ? context.sessionID : undefined;
                   const { launchDir, activeRoot } = resolveSessionScope(sessId, toolName, input);
                   const workDir = path.join(launchDir, ".opencode", "work");
-                  const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
+                  // Only the orchestrator (maestro) may READ other declared project roots; executor/auditor stay isolated.
+                  const sessAgent = sessId && fallbackSessions.get(sessId) ? fallbackSessions.get(sessId).agent : "";
+                  const baseCross = loadCrossRepoAllowlist(launchDir, process.env);
+                  const crossRepoAllowlist =
+                    mapAgentToRole(sessAgent) === "maestro" ? withDeclaredProjectRootsReadOnly(baseCross, launchDir) : baseCross;
                   let access;
                   try {
                     access = evaluateWorkspaceAccess({
