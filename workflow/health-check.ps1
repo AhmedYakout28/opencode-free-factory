@@ -48,6 +48,7 @@ $requiredFiles = @(
     'lib\task-graph.js',
     'lib\adaptive-ranking.js',
     'lib\output-compressor.js',
+    'lib\status-footer.js',
     'plugins\factory-auto-router.js',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
@@ -401,7 +402,7 @@ if ($fallbackCfg) {
 
 # Check 9: Scoped forbidden-provider content scan (runtime files only; excludes ai-collab/**, README, allowlist, .gitignore)
 $runtimeFilesToScan = [System.Collections.Generic.List[string]]::new()
-foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\output-compressor.js', 'lib\checkpoint.js', 'lib\watchdog.js', 'lib\skill-router.js', 'lib\task-graph.js', 'lib\adaptive-ranking.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\factory-status.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
+foreach ($rel in @('opencode.json', 'opencode-fallback.jsonc', 'lib\cooldown-fallback.js', 'lib\workspace-guard.js', 'lib\executor-guard.js', 'lib\telemetry.js', 'lib\output-compressor.js', 'lib\status-footer.js', 'lib\checkpoint.js', 'lib\watchdog.js', 'lib\skill-router.js', 'lib\task-graph.js', 'lib\adaptive-ranking.js', 'plugins\factory-auto-router.js', 'workflow\start-factory.ps1', 'workflow\switch-models.ps1', 'workflow\factory-status.ps1', 'workflow\deploy.ps1', 'workflow\smoke-test.ps1', 'workflow\sync-providers.ps1', 'workflow\connect-free-providers.ps1', 'workflow\install-community-skills.ps1')) {
     $p = Join-Path $ConfigRoot $rel
     if (Test-Path $p) { $runtimeFilesToScan.Add($p) }
 }
