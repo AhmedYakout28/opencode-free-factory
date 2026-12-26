@@ -7,8 +7,9 @@
 param(
     [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
     [string[]]$Providers,
-    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways', 'GoogleOnly')]
+    [ValidateSet('All', 'StrictZeroOnly', 'DevTiersOnly', 'ExtraGateways', 'GoogleOnly', 'OmniRoute')]
     [string]$Group = 'All',
+    [string]$OmniRouteEndpoint = 'http://localhost:20128/v1',
     [switch]$ReconnectExisting,
     [switch]$StatusOnly,
     [switch]$AuditSkills,
@@ -237,8 +238,53 @@ $providerCatalog = @(
         KeyUrl      = 'https://aistudio.google.com/apikey'
         SampleModel = 'google/gemini-3.5-flash-lite'
         Hint        = 'Create GEMINI_API_KEY in Google AI Studio on a project with GCP Billing DISABLED (free-tier RPM/TPM/RPD quotas; prompts may be used by Google to improve products).'
+    },
+    [pscustomobject]@{
+        Order       = 19
+        Id          = 'omniroute'
+        Label       = 'OmniRoute Cloud Proxy (Opt-In)'
+        CostClass   = 'omniroute_free_proxy'
+        Tag         = 'OmniRoute'
+        EnvName     = 'OMNIROUTE_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'http://localhost:20128'
+        SampleModel = 'omniroute/free-stack'
+        Hint        = 'OPTIONAL local cloud proxy gateway. Enable freeAccessPolicy=strict or Free Stack ($0) combos ONLY in OmniRoute and set OPENCODE_OMNIROUTE_FREE_CONFIRMED=true.'
     }
 )
+
+function Test-OmniRouteModelsProbe {
+    param(
+        [string]$Endpoint = 'http://localhost:20128/v1',
+        [int]$TimeoutSec = 5
+    )
+    $cleanEndpoint = if ($Endpoint) { $Endpoint.TrimEnd('/') } else { 'http://localhost:20128/v1' }
+    $modelsUrl = "$cleanEndpoint/models"
+    try {
+        $resp = Invoke-RestMethod -Uri $modelsUrl -Method Get -TimeoutSec $TimeoutSec -ErrorAction Stop
+        $models = @()
+        if ($resp -is [System.Array]) {
+            $models = @($resp)
+        } elseif ($null -ne $resp -and $resp.PSObject.Properties['data'] -and $null -ne $resp.data) {
+            $models = @($resp.data)
+        }
+        return [pscustomobject]@{
+            Reachable  = $true
+            Endpoint   = $cleanEndpoint
+            ModelCount = $models.Count
+            Models     = $models
+            Error      = $null
+        }
+    } catch {
+        return [pscustomobject]@{
+            Reachable  = $false
+            Endpoint   = $cleanEndpoint
+            ModelCount = 0
+            Models     = @()
+            Error      = $_.Exception.Message
+        }
+    }
+}
 
 function Get-ExportedCredentialsSafe {
     param(
@@ -503,6 +549,10 @@ if ($StatusOnly) {
         if ($p.Id -eq 'google') {
             $gateStr = if ($googleGateConfirmed) { 'OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true' } else { 'gate=LOCKED (strict-free-no-copilot default)' }
             $extraNote = " [$gateStr]"
+        } elseif ($p.Id -eq 'omniroute') {
+            $orGate = ([Environment]::GetEnvironmentVariable('OPENCODE_OMNIROUTE_FREE_CONFIRMED') -eq 'true')
+            $orStr = if ($orGate) { 'OPENCODE_OMNIROUTE_FREE_CONFIRMED=true' } else { 'gate=LOCKED (opt-in cloud proxy; freeAccessPolicy=strict required)' }
+            $extraNote = " [$orStr]"
         }
         Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-21} | {4}{5}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl, $extraNote) -ForegroundColor $color
     }
@@ -516,10 +566,12 @@ if ($StatusOnly) {
 }
 
 $selected = @($providerCatalog | Where-Object {
+    if ($_.Id -eq 'omniroute' -and $Group -ne 'OmniRoute' -and (-not ($Providers -contains 'omniroute'))) { return $false }
     if ($Group -eq 'StrictZeroOnly' -and $_.CostClass -ne 'zero_billing') { return $false }
     if ($Group -eq 'DevTiersOnly' -and $_.CostClass -ne 'dev_free_tier_only') { return $false }
     if ($Group -eq 'ExtraGateways' -and $_.Tag -ne 'ExtraGateway') { return $false }
     if ($Group -eq 'GoogleOnly' -and $_.Id -ne 'google') { return $false }
+    if ($Group -eq 'OmniRoute' -and $_.Id -ne 'omniroute') { return $false }
     if ($Providers -and $Providers.Count -gt 0) { return ($Providers -contains $_.Id) }
     return $true
 })
@@ -527,6 +579,26 @@ $selected = @($providerCatalog | Where-Object {
 if ($selected.Count -eq 0) {
     Write-Host '[WARN] No matching providers selected.' -ForegroundColor Yellow
     exit 0
+}
+
+$hasOmniRouteSelected = (@($selected | Where-Object { $_.Id -eq 'omniroute' }).Count -gt 0)
+if ($hasOmniRouteSelected) {
+    Write-Host '[WARN] OmniRoute is an OPTIONAL local cloud proxy (http://localhost:20128/v1). You MUST enable freeAccessPolicy=strict or Free Stack ($0) combos ONLY inside OmniRoute to prevent paid spillover.' -ForegroundColor Yellow
+    $omniConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_OMNIROUTE_FREE_CONFIRMED') -eq 'true')
+    if (-not $omniConfirmed) {
+        Write-Host "[FAIL] OmniRoute opt-in blocked (fail-closed): set `$env:OPENCODE_OMNIROUTE_FREE_CONFIRMED='true' after confirming freeAccessPolicy=strict / `$0 combos only." -ForegroundColor Red
+        exit 1
+    }
+    $omniProbe = Test-OmniRouteModelsProbe -Endpoint $OmniRouteEndpoint
+    if ((-not $omniProbe.Reachable) -or ($omniProbe.ModelCount -le 0)) {
+        Write-Host ("[FAIL] OmniRoute live probe failed at {0}/models ({1}; models={2}). Start OmniRoute with free combos enabled first." -f $OmniRouteEndpoint.TrimEnd('/'), $omniProbe.Error, $omniProbe.ModelCount) -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("[PASS] OmniRoute live /v1/models probe succeeded ({0} model(s) discovered at {1})." -f $omniProbe.ModelCount, $OmniRouteEndpoint) -ForegroundColor Green
+    if ($WhatIf -and -not $NonInteractiveKeys) {
+        Write-Host '[WHATIF] OmniRoute opt-in confirmed and live probe passed; zero config modified.' -ForegroundColor Cyan
+        exit 0
+    }
 }
 
 Write-Host '======================================================================' -ForegroundColor Cyan

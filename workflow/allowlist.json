@@ -2093,6 +2093,17 @@
                                   "card_required":  false,
                                   "billing_required":  false,
                                   "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+                              },
+                              "omniroute":  {
+                                  "classification":  "local_cloud_proxy_opt_in",
+                                  "admission":  "candidate",
+                                  "tos_policy":  "allowed",
+                                  "hard_stop_verified":  false,
+                                  "card_required":  false,
+                                  "billing_required":  false,
+                                  "requires_env":  "OPENCODE_OMNIROUTE_FREE_CONFIRMED",
+                                  "endpoint":  "http://localhost:20128/v1",
+                                  "notes":  "Optional local cloud proxy gateway (MIT), distinct from banned local GPU servers (ollama/lmstudio/vllm). Fail-closed opt-in requiring OPENCODE_OMNIROUTE_FREE_CONFIRMED=true, freeAccessPolicy=strict (or $0 Free Stack combos only), and live /v1/models probe."
                               }
                           }
 }
