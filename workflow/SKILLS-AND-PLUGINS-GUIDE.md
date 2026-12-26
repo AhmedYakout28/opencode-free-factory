@@ -19,11 +19,12 @@
 
 ## 2. Tier-S Bundled Native OpenCode Skills (Deployed Automatically to `~/.config/opencode/skills/`)
 
-These 4 ultra-lean skills (`< 35` lines each) live in this repo under `skills/` and deploy automatically via `.\workflow\deploy.ps1 -ReloadService`:
+These **5** ultra-lean skills (`< 35` lines each) live in this repo under `skills/` and deploy automatically via `.\workflow\deploy.ps1 -ReloadService`:
 
 | Skill Name | File | Trigger Condition | Measured Benefit on Free Models |
 |---|---|---|---|
 | **`concise-output`** | [SKILL.md](../skills/concise-output/SKILL.md) | Every planning, coding, and review turn | Removes conversational filler & wordiness (critical on GLM/large thinkers) -> saves **40-65% output tokens** |
+| **`caveman-mode`** | [SKILL.md](../skills/caveman-mode/SKILL.md) | Internal `phase-N-report.md`, `phase-N-audit.md`, subagent summaries & handoffs | Telegraphic reports keeping code/paths/errors 100% verbatim -> **77.2%** smaller vs verbose report in [`workflow/compression-benchmark.mjs`](../workflow/compression-benchmark.mjs) |
 | **`systematic-debugging`** | [SKILL.md](../skills/systematic-debugging/SKILL.md) | Any failing test, non-zero exit code, build break, or runtime mismatch | Forces 1 reproduce + 1 root-cause hypothesis + 1-strike escalation -> eliminates 4-turn trial-and-error loops |
 | **`strict-verification`** | [SKILL.md](../skills/strict-verification/SKILL.md) | End of every `executor` phase and every `auditor` verdict | Blocks fake "looks good" / stale test claims -> catches regressions before commits |
 | **`arabic-web-design-media`** | [SKILL.md](../skills/arabic-web-design-media/SKILL.md) | Any Arabic/bilingual web, landing, marketing, or frontend UI task | Enforces paired Arabic typography, WCAG AA contrast, anti-AI-slop restraint, and authentic SVGs/royalty-free visuals instead of generic `placeholder.svg` boxes |
@@ -46,7 +47,7 @@ Because every user has different community and IDE skills on their machine, `AGE
 
 ## 4. Curated Community Skills Pack (`.\workflow\install-community-skills.ps1`)
 
-Install all **18** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
+Install all **19** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
 
 ```powershell
 # Preview catalog or dry-run a specific pack
@@ -80,11 +81,13 @@ Install all **18** verified, high-signal community skills across **5 categorized
 | **`archify`** | `archify` | `tt-a1i/archify` | `archify` | Codebase architecture diagnosis & visual walkthroughs (`PlanningArch`) |
 | **`graphify`** | `graphify` | `Graphify-Labs/graphify` (`v8`) | `skills/graphify` | AST knowledge graph mapping before broad raw file scans (`PlanningArch`) |
 | **`diagram-design`** | `diagram-design` | `cathrynlavery/diagram-design` | `skills/diagram-design` | Editorial HTML + SVG architecture & flow diagrams (`DesignUI`) |
+| **`design-hillclimb`** | `design-hillclimb` | `amElnagdy/design-hillclimb` | `skills/design-hillclimb` | Iterative UI screenshot council hill-climbing; reverts losing edits (`DesignUI`; use free judges) |
 | **`playwright-skill`** | `playwright-skill` | `lackeyjb/playwright-skill` | `skills/playwright-skill` | Browser E2E automation beyond smoke checks (`QADocs`) |
 | **`humanizer`** | `humanizer` | `blader/humanizer` | `skills/humanizer` | Removes AI writing cliches & filler from docs and copy (`QADocs`) |
 
 ### Additional Ecosystem Tools (Optional)
-- **`rtk-ai/rtk`** (`https://github.com/rtk-ai/rtk`): Rust CLI proxy that filters verbose `git`, `pytest`, `npm`, and `cargo` stdout (**60-90% fewer input tokens**). Install via GitHub Releases or Cargo.
+- **`rtk-ai/rtk`** (`https://github.com/rtk-ai/rtk`): Rust CLI proxy that filters verbose `git`, `pytest`, `npm`, and `cargo` stdout (**60-90% fewer input tokens**). Discovered optionally by [`lib/output-compressor.js`](../lib/output-compressor.js) via `OPENCODE_RTK_BIN` or `PATH` (rewrite opt-in via `OPENCODE_RTK_REWRITE=true`); automatic JS fallback otherwise.
+- **`anthropic-hillclimb`** *(optional host-bridged skill, NOT auto-installed by `install-community-skills.ps1`)* — backed by official `anthropics/skills` (`skills/claude-api/shared/evals/`: `build-eval.md`, `eval-hillclimb.md`, `cost-hillclimb.md`, `eval-audit.md`) and mirrored with companion files via `.\workflow\deploy.ps1 -IncludeGeminiSkills` when present under `~/.gemini/config/skills/anthropic-hillclimb`. Eval-driven optimization loop with train/test split, paired-difference CI noise floor, staircase model x effort search, and automatic rollback on regression. Compare with `design-hillclimb` (reproducibly installable via `install-community-skills.ps1 -Pack DesignUI`, including `scripts/council.mjs`, `references/`, `assets/`): use `design-hillclimb` for visual screens and `anthropic-hillclimb` for code/prompts/agents/cost/benchmarks.
 - **`foxswat/opencode-qwen-auth`** (`v0.3.4`): **v1 SDK Compatibility Warning** — targets OpenCode v1 (`@opencode-ai/plugin ^1.0.150` and legacy `"plugin"` key); do **not** add to OpenCode v2 `"plugins"` until a V2 release ships.
 
 ---

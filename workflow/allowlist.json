@@ -656,13 +656,13 @@
                                              },
                    "cohere/command-a-plus-05-2026":  {
                                                          "cost_class":  "zero_billing",
-                                                         "tier":  2,
+                                                         "tier":  3,
                                                          "family":  "cohere",
                                                          "efficiency":  "medium",
                                                          "role_scores":  {
-                                                                             "maestro":  80,
-                                                                             "executor":  80,
-                                                                             "auditor":  80
+                                                                             "maestro":  69,
+                                                                             "executor":  69,
+                                                                             "auditor":  69
                                                                          },
                                                          "score_provenance":  {
                                                                                   "type":  "live_probe_plus_heuristic",
@@ -670,17 +670,17 @@
                                                                                   "live_probe":  "PONG verified (1560ms, cost=0)",
                                                                                   "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
                                                                               },
-                                                         "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1560ms)"
+                                                         "notes":  "Non-commercial Trial key capped at 1,000 req/month; demoted to Tier 3 overflow backup so default primary routing does not drain monthly quota."
                                                      },
                    "cohere/north-mini-code-1.0":  {
                                                       "cost_class":  "zero_billing",
-                                                      "tier":  2,
+                                                      "tier":  3,
                                                       "family":  "code-spec",
                                                       "efficiency":  "high",
                                                       "role_scores":  {
-                                                                          "maestro":  78,
-                                                                          "executor":  78,
-                                                                          "auditor":  81
+                                                                          "maestro":  68,
+                                                                          "executor":  68,
+                                                                          "auditor":  69
                                                                       },
                                                       "score_provenance":  {
                                                                                "type":  "live_probe_plus_heuristic",
@@ -688,7 +688,7 @@
                                                                                "live_probe":  "v2.3.5 Benchmark 8 runs: pass=88%, tool=100%, p50=7529ms, p95=36790ms",
                                                                                "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
                                                                            },
-                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (943ms)",
+                                                      "notes":  "Non-commercial Trial key capped at 1,000 req/month; demoted to Tier 3 overflow backup so default primary routing does not drain monthly quota.",
                                                       "benchmark_evidence":  {
                                                                                  "sample_count":  8,
                                                                                  "confidence":  "high",
@@ -715,24 +715,6 @@
                                                                                  "multi_turn_burst_limited":  true,
                                                                                  "notes":  "Stress Test #4 observed 7/7 multi-turn Executor burst failures within 23-90s on Cohere Trial key; capped executor_score to 78 as fast backup behind sustained zero-error routes."
                                                                              }
-                                                  },
-                   "cohere/north-mini-code-1-0":  {
-                                                      "cost_class":  "zero_billing",
-                                                      "tier":  2,
-                                                      "family":  "code-spec",
-                                                      "efficiency":  "high",
-                                                      "role_scores":  {
-                                                                          "maestro":  78,
-                                                                          "executor":  78,
-                                                                          "auditor":  80
-                                                                      },
-                                                      "score_provenance":  {
-                                                                               "type":  "live_probe_plus_heuristic",
-                                                                               "published_benchmark":  "none (stealth/unpublished)",
-                                                                               "live_probe":  "PONG verified (942ms, cost=0)",
-                                                                               "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                           },
-                                                      "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (942ms) | Aligned executor cap (78) with cohere/north-mini-code-1.0 multi-turn burst limit observed in Stress Test #4."
                                                   },
                    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free":  {
                                                                        "cost_class":  "zero_billing",
@@ -1786,324 +1768,401 @@
                                                                       }
                },
     "provider_policies":  {
-                              "opencode":  {
-                                               "classification":  "free_daily_quota",
-                                               "notes":  "Built-in OpenCode free tier; resets 00:00 UTC; burst limits observed during back-to-back Stage 2 sequential stress.",
-                                               "card_required":  false,
-                                               "billing_required":  false
-                                           },
-                              "nvidia":  {
-                                             "classification":  "developer_free_tier",
-                                             "notes":  "NVIDIA Developer Program prototyping endpoint (~40 RPM dynamic rate limit; credit system removed; non-commercial).",
-                                             "card_required":  false,
-                                             "billing_required":  false
-                                         },
-                              "tokenharbor":  {
-                                                  "classification":  "free_daily_quota",
-                                                  "notes":  "Free gateway :free models; per-model rate windows; deepseek-v4.1-flash:free \u0026 v4-flash:free sustained 8/8 runs.",
-                                                  "card_required":  false,
-                                                  "billing_required":  false
-                                              },
-                              "openrouter":  {
-                                                 "classification":  "free_daily_quota",
-                                                 "notes":  "20 RPM / 50 RPD without $10 lifetime credit (1,000 RPD with $10+); failed calls may count; resets 00:00 UTC.",
-                                                 "card_required":  false,
-                                                 "billing_required":  false
-                                             },
-                              "kilo":  {
-                                           "classification":  "free_daily_quota",
-                                           "notes":  "Free gateway routes; kilo/recursive/flint-v1.1:free \u0026 nemotron-3-ultra:free timed out 3/3 in Stage 1.",
-                                           "card_required":  false,
-                                           "billing_required":  false
-                                       },
-                              "inferx":  {
-                                             "classification":  "free_daily_quota",
-                                             "notes":  "Free FP8 gateway models; inferx/Qwen3.6-35B-A3B-FP8 timed out 3/3 in Stage 1.",
-                                             "card_required":  false,
-                                             "billing_required":  false
-                                         },
-                              "amd-tokenlab":  {
-                                                   "classification":  "free_trial_credit",
-                                                   "notes":  "AMD AI Developer Program (notebooks.amd.com/tokenlab): 30-day access period with points budget \u0026 ~20 RPM (tl- key prefix).",
-                                                   "card_required":  false,
-                                                   "billing_required":  false
-                                               },
-                              "inferall":  {
-                                               "classification":  "free_trial_credit",
-                                               "notes":  "25 trial calls then 25-50 open NIM req/day resetting 00:00 UTC; HTTP 402 billing_required observed live once 25/25 exhausted.",
-                                               "card_required":  false,
-                                               "billing_required":  false
-                                           },
-                              "pendra":  {
-                                             "classification":  "personal_use_restricted",
-                                             "notes":  "Free plan restricted to personal use; worker inventory varies per account; pendra/deepseek-v4-flash failed 3/3 live Stage 1.",
-                                             "card_required":  false,
-                                             "billing_required":  false
-                                         },
-                              "cohere":  {
-                                             "classification":  "free_trial_credit",
-                                             "notes":  "Free Trial key (non-commercial evaluation, rate capped); north-mini-code-1.0 passed 7/8 Stage 1+2 (p50=7.5s).",
-                                             "card_required":  false,
-                                             "billing_required":  false
-                                         },
-                              "zai":  {
-                                          "classification":  "free_daily_quota",
-                                          "notes":  "Free GLM Flash models with rate limits.",
-                                          "card_required":  false,
-                                          "billing_required":  false
-                                      },
-                              "google":  {
-                                             "classification":  "free_daily_quota",
-                                             "notes":  "Gated opt-in (OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true); GCP Billing MUST be disabled; prompts may improve Google products; Pacific midnight reset.",
-                                             "card_required":  false,
-                                             "billing_required":  false
-                                         },
-                              "groq":  {
-                                           "classification":  "developer_free_tier",
-                                           "notes":  "Gated dev tier: gpt-oss 30 RPM/1K RPD/8K TPM/200K TPD; qwen3.8-27b 7K ITPM. First-turn OpenCode agent prompts (~11.4K-12K tok) fail HTTP 413.",
-                                           "card_required":  false,
-                                           "billing_required":  false
-                                       },
-                              "sambanova":  {
-                                                "classification":  "free_trial_credit",
-                                                "notes":  "Developer Tier requires credit card ($5 credit for 3 months, then PAYG capped).",
-                                                "card_required":  true,
-                                                "billing_required":  true
-                                            },
-                              "mistral":  {
-                                                  "admission":  "excluded",
-                                                  "tos_policy":  "avoid",
-                                              "classification":  "prepaid_or_paid",
-                                              "notes":  "Free Mode is web-only in 2026; programmatic API returns HTTP 402 without prepaid credits.",
-                                              "card_required":  false,
-                                              "billing_required":  true
-                                          },
-                              "cerebras":  {
-                                                  "admission":  "excluded",
-                                                  "tos_policy":  "avoid",
-                                               "classification":  "free_trial_credit",
-                                               "notes":  "Not admitted: requires credit card for $5 one-time 30-day promo credit.",
-                                               "card_required":  true,
-                                               "billing_required":  true
-                                           },
-                              "huggingface":  {
-                                                  "admission":  "excluded",
-                                                  "tos_policy":  "avoid",
-                                                  "classification":  "prepaid_or_paid",
-                                                  "notes":  "Not admitted: free accounts receive $0 monthly inference credits (requires PAYG or $2/mo PRO).",
-                                                  "card_required":  true,
-                                                  "billing_required":  true
-                                              },
-                              "github-copilot":  {
-                                                     "classification":  "subscription_entitlement",
-                                                     "notes":  "Gated opt-in requiring Copilot subscription and $0.00 AI Credits overage cap.",
-                                                     "card_required":  false,
-                                                     "billing_required":  true
-                                                 },
-                              "github-models":  {
-                                                  "admission":  "excluded",
-                                                  "tos_policy":  "avoid",
-                                                    "classification":  "retired",
-                                                    "notes":  "Retired officially by GitHub on 2026-07-30; never admit.",
-                                                    "card_required":  false,
-                                                    "billing_required":  false
-                                                },
-                              "vaaya":  {
-                                  "classification":  "free_daily_quota",
-                                  "admission":  "candidate",
-                                  "tos_policy":  "allowed",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "base_url":  "https://vaaya.ai/api/llm/v1",
-                                  "limits":  { "rpm": 30, "tokens_per_day": 200000 },
-                                  "notes":  "Free tier (search 2026-12-16): 200K tokens/day, 30 RPM, :free models only; requires GitHub account >= 90 days and non-mainland-China IP. Not admitted until live probe + hard stop verified."
-                              },
-                              "ovhcloud":  {
-                                  "classification":  "free_daily_quota",
-                                  "admission":  "candidate",
-                                  "tos_policy":  "allowed",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "base_url":  "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-                                  "send_authorization_header":  false,
-                                  "role":  "emergency_tail_only",
-                                  "limits":  { "rpm_per_model": 2 },
-                                  "notes":  "Keyless anonymous tier: 2 req/min per IP per model (HTTP 429 beyond). Send NO Authorization header. Emergency tail fallback only, never primary. Not admitted until live probe passes."
-                              },
-                              "runcrate":  {
-                                  "classification":  "prepaid_or_paid",
-                                  "admission":  "rejected",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  true,
-                                  "billing_required":  true,
-                                  "notes":  "Sources describe prepaid pay-as-you-go GPU/inference platform; no verified free tier or hard stop. Re-evaluate only if a documented free tier appears."
-                              },
-                              "cloudflare-ai":  {
-                                  "classification":  "free_daily_quota",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Workers AI free allocation 10K Neurons/day. Before admission: enumerate and exclude the 7 Workers-Paid-only models explicitly in allowlist, verify hard stop (no overage billing)."
-                              },
-                              "requesty":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "kenari":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "empiriolabs":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "amd":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "hetzner":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "zenmux":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "opencode-go":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "gonka-broker":  {
-                                  "classification":  "unverified",
-                                  "admission":  "pending",
-                                  "tos_policy":  "unverified",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
-                              },
-                              "axforge":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "aion":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "siliconflow-cn":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "ollama-cloud":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "agy":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "kiro":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "t3-web":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "logfare":  {
-                                  "classification":  "excluded",
-                                  "admission":  "excluded",
-                                  "tos_policy":  "avoid",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "notes":  "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
-                              },
-                              "omniroute":  {
-                                  "classification":  "local_cloud_proxy_opt_in",
-                                  "admission":  "candidate",
-                                  "tos_policy":  "allowed",
-                                  "hard_stop_verified":  false,
-                                  "card_required":  false,
-                                  "billing_required":  false,
-                                  "requires_env":  "OPENCODE_OMNIROUTE_FREE_CONFIRMED",
-                                  "endpoint":  "http://localhost:20128/v1",
-                                  "notes":  "Optional local cloud proxy gateway (MIT), distinct from banned local GPU servers (ollama/lmstudio/vllm). Fail-closed opt-in requiring OPENCODE_OMNIROUTE_FREE_CONFIRMED=true, freeAccessPolicy=strict (or $0 Free Stack combos only), and live /v1/models probe."
-                              }
-                          }
+        "opencode": {
+            "classification": "free_daily_quota",
+            "notes": "Built-in OpenCode free tier; resets 00:00 UTC; burst limits observed during back-to-back Stage 2 sequential stress.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "nvidia": {
+            "classification": "developer_free_tier",
+            "notes": "NVIDIA Developer Program prototyping endpoint (~40 RPM dynamic rate limit; credit system removed; non-commercial).",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "tokenharbor": {
+            "classification": "free_daily_quota",
+            "notes": "Free gateway :free models; per-model rate windows; deepseek-v4.1-flash:free & v4-flash:free sustained 8/8 runs.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "openrouter": {
+            "classification": "free_daily_quota",
+            "notes": "20 RPM / 50 RPD without $10 lifetime credit (1,000 RPD with $10+); failed calls may count; resets 00:00 UTC.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "kilo": {
+            "classification": "free_daily_quota",
+            "notes": "Free gateway routes; kilo/recursive/flint-v1.1:free & nemotron-3-ultra:free timed out 3/3 in Stage 1.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "inferx": {
+            "classification": "free_daily_quota",
+            "notes": "Free FP8 gateway models; inferx/Qwen3.6-35B-A3B-FP8 timed out 3/3 in Stage 1.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "amd-tokenlab": {
+            "classification": "free_trial_credit",
+            "notes": "AMD AI Developer Program (notebooks.amd.com/tokenlab): 30-day access period with points budget & ~20 RPM (tl- key prefix).",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "inferall": {
+            "classification": "free_trial_credit",
+            "notes": "25 trial calls then 25-50 open NIM req/day resetting 00:00 UTC; HTTP 402 billing_required observed live once 25/25 exhausted.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "pendra": {
+            "classification": "personal_use_restricted",
+            "notes": "Free plan restricted to personal use; worker inventory varies per account; pendra/deepseek-v4-flash failed 3/3 live Stage 1.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false
+        },
+        "cohere": {
+            "classification": "free_trial_credit",
+            "monthly_request_cap": 1000,
+            "non_commercial_trial": true,
+            "notes": "Non-commercial Trial key capped at 1,000 requests/month (rate-limited evaluation); demoted to Tier 3 overflow backup so default primary routing does not silently drain monthly quota. north-mini-code-1.0 passed 7/8 Stage 1+2 (p50=7.5s).",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "zai": {
+            "classification": "free_daily_quota",
+            "notes": "Free GLM Flash models with rate limits.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true
+        },
+        "google": {
+            "classification": "free_daily_quota",
+            "notes": "Gated opt-in (OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true); GCP Billing MUST be disabled; prompts may improve Google products; Pacific midnight reset.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true,
+            "requires_env": "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED"
+        },
+        "groq": {
+            "classification": "developer_free_tier",
+            "notes": "Gated dev tier: gpt-oss 30 RPM/1K RPD/8K TPM/200K TPD; qwen3.8-27b 7K ITPM. First-turn OpenCode agent prompts (~11.4K-12K tok) fail HTTP 413.",
+            "card_required": false,
+            "billing_required": false,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true,
+            "requires_env": "OPENCODE_DEV_FREE_TIERS_CONFIRMED"
+        },
+        "sambanova": {
+            "classification": "free_trial_credit",
+            "notes": "Excluded in v2.5 remediation: Developer Tier requires credit card ($5 credit for 3 months, then PAYG capped).",
+            "card_required": true,
+            "billing_required": true,
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false
+        },
+        "mistral": {
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "classification": "prepaid_or_paid",
+            "notes": "Free Mode is web-only in 2026; programmatic API returns HTTP 402 without prepaid credits.",
+            "card_required": false,
+            "billing_required": true,
+            "hard_stop_verified": false
+        },
+        "cerebras": {
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "classification": "free_trial_credit",
+            "notes": "Not admitted: requires credit card for $5 one-time 30-day promo credit.",
+            "card_required": true,
+            "billing_required": true,
+            "hard_stop_verified": false
+        },
+        "huggingface": {
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "classification": "prepaid_or_paid",
+            "notes": "Not admitted: free accounts receive $0 monthly inference credits (requires PAYG or $2/mo PRO).",
+            "card_required": true,
+            "billing_required": true,
+            "hard_stop_verified": false
+        },
+        "github-copilot": {
+            "classification": "subscription_entitlement",
+            "notes": "Gated opt-in requiring Copilot subscription and $0.00 AI Credits overage cap.",
+            "card_required": false,
+            "billing_required": true,
+            "admission": "admitted",
+            "tos_policy": "allowed",
+            "hard_stop_verified": true,
+            "entitlement_only": true,
+            "requires_env": "OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED"
+        },
+        "github-models": {
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "classification": "retired",
+            "notes": "Retired officially by GitHub on 2026-07-30; never admit.",
+            "card_required": false,
+            "billing_required": false,
+            "hard_stop_verified": false
+        },
+        "vaaya": {
+            "classification": "free_daily_quota",
+            "admission": "candidate",
+            "tos_policy": "allowed",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "base_url": "https://vaaya.ai/api/llm/v1",
+            "limits": {
+                "rpm": 30,
+                "tokens_per_day": 200000
+            },
+            "notes": "Free tier (search 2026-12-16): 200K tokens/day, 30 RPM, :free models only; requires GitHub account >= 90 days and non-mainland-China IP. Not admitted until live probe + hard stop verified."
+        },
+        "ovhcloud": {
+            "classification": "free_daily_quota",
+            "admission": "candidate",
+            "tos_policy": "allowed",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "base_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+            "send_authorization_header": false,
+            "role": "emergency_tail_only",
+            "limits": {
+                "rpm_per_model": 2
+            },
+            "notes": "Keyless anonymous tier: 2 req/min per IP per model (HTTP 429 beyond). Send NO Authorization header. Emergency tail fallback only (allow_primary=false). Stays candidate until live probe and hard stop are verified.",
+            "allow_primary": false
+        },
+        "runcrate": {
+            "classification": "prepaid_or_paid",
+            "admission": "rejected",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": true,
+            "billing_required": true,
+            "notes": "Sources describe prepaid pay-as-you-go GPU/inference platform; no verified free tier or hard stop. Re-evaluate only if a documented free tier appears."
+        },
+        "cloudflare-ai": {
+            "classification": "free_daily_quota",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Workers AI free allocation 10K Neurons/day (resets 00:00 UTC). Paid-only models listed in excluded_paid_models per official Cloudflare Workers AI pricing docs (2026). Stays pending until live free-tier eligibility and hard stop are verified.",
+            "free_model_allowlist_required": true,
+            "limits": {
+                "neurons_per_day": 10000
+            },
+            "excluded_paid_models": [
+                "@cf/moonshotai/kimi-k2.6",
+                "@cf/moonshotai/kimi-k2.7-code",
+                "@cf/zai-org/glm-5.2",
+                "@cf/zai-org/glm-5.3",
+                "@cf/zai-org/glm-5.3-flash",
+                "@cf/deepseek-ai/deepseek-v4-flash-0731",
+                "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+                "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+                "@cf/deepseek-ai/deepseek-v4-pro-0813",
+                "@cf/thinkingmachines/inkling-2-small"
+            ]
+        },
+        "requesty": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "kenari": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "empiriolabs": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "amd": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "hetzner": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "zenmux": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "opencode-go": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "gonka-broker": {
+            "classification": "unverified",
+            "admission": "pending",
+            "tos_policy": "unverified",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission."
+        },
+        "axforge": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "aion": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "siliconflow-cn": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "ollama-cloud": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "agy": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "kiro": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "t3-web": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "logfare": {
+            "classification": "excluded",
+            "admission": "excluded",
+            "tos_policy": "avoid",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "notes": "Permanently excluded by owner policy (card/KYC, expired, or tos avoid)."
+        },
+        "omniroute": {
+            "classification": "local_cloud_proxy_opt_in",
+            "admission": "candidate",
+            "tos_policy": "allowed",
+            "hard_stop_verified": false,
+            "card_required": false,
+            "billing_required": false,
+            "requires_env": "OPENCODE_OMNIROUTE_FREE_CONFIRMED",
+            "endpoint": "http://localhost:20128/v1",
+            "notes": "Optional local cloud proxy gateway (MIT), distinct from banned local GPU servers (ollama/lmstudio/vllm). Fail-closed opt-in requiring OPENCODE_OMNIROUTE_FREE_CONFIRMED=true, freeAccessPolicy=strict (or $0 Free Stack combos only), and live /v1/models probe."
+        }
+    }
 }

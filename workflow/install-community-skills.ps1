@@ -80,6 +80,16 @@ $catalog = @(
         Note     = 'Crisp editorial HTML + SVG architecture and flow diagrams'
     },
     [pscustomobject]@{
+        Id       = 'design-hillclimb'
+        Name     = 'design-hillclimb'
+        Repo     = 'amElnagdy/design-hillclimb'
+        Branch   = 'main'
+        Subpath  = 'skills/design-hillclimb'
+        Pack     = 'DesignUI'
+        Category = 'Design'
+        Note     = 'Iterative UI screenshot council hill-climbing (revert on loss; use free judges)'
+    },
+    [pscustomobject]@{
         Id       = 'web-design-guidelines'
         Name     = 'web-design-guidelines'
         Repo     = 'vercel-labs/agent-skills'

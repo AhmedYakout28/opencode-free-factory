@@ -58,7 +58,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
 }
 
 $nonAutoProviders = @('opencode', 'github-copilot', 'google')
-$devTierProviders = @('groq', 'sambanova', 'mistral')
+$devTierProviders = @('groq')
 $devTierConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -eq 'true')
 $nonTextRegex = '(?i)(whisper|tts|audio|speech|image|flux|paligemma|lyria|embed|rerank|guard|moderation|streampetr|sparsedrive|bevformer|detector|voice)'
 
@@ -126,6 +126,13 @@ function Get-HeuristicRoleScores {
         if ($slug -match 'flash|mini|nano|instant|8b|3b|1\.7b') { $eff = 'high' }
     }
 
+    if ($BaseId -like 'cohere/*') {
+        # Non-commercial Trial key capped at 1,000 req/month; keep scores conservative for overflow backup only.
+        $m = [Math]::Min($m, 68)
+        $e = [Math]::Min($e, 68)
+        $a = [Math]::Min($a, 69)
+    }
+
     return [pscustomobject]@{
         family              = $family
         efficiency          = $eff
@@ -170,7 +177,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     }
     if ($isForbidden) { continue }
 
-    $provAdmission = Get-ProviderAdmission -Allowlist $allowlist -Provider $prov
+    $provAdmission = Get-ProviderAdmission -Allowlist $allowlist -Provider $prov -CheckEnv
     if ($provAdmission.Status -ne 'Admitted') {
         Write-Host "[INFO] Skipping provider '$prov': $($provAdmission.Reason)" -ForegroundColor Gray
         continue
@@ -179,12 +186,41 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     $provEntry = $modelsDb.PSObject.Properties[$prov]
     if (-not $provEntry -or -not $provEntry.Value.models) { continue }
     $provModels = $provEntry.Value.models
+    $provPolicyProp = if ($allowlist.PSObject.Properties['provider_policies'] -and $allowlist.provider_policies) { $allowlist.provider_policies.PSObject.Properties[$prov] } else { $null }
+    $provExcludedPaid = if ($provPolicyProp -and $provPolicyProp.Value -and $provPolicyProp.Value.PSObject.Properties['excluded_paid_models'] -and $provPolicyProp.Value.excluded_paid_models) {
+        @($provPolicyProp.Value.excluded_paid_models)
+    } else { @() }
 
     $candidates = [System.Collections.Generic.List[object]]::new()
     foreach ($baseId in $liveByProvider[$prov]) {
         if ($prov -eq 'openrouter' -and ($baseId -notmatch ':free$')) { continue }
-        if ($allowlist.excluded_broken_models.PSObject.Properties[$baseId]) { continue }
-        if ($allowlist.models.PSObject.Properties[$baseId]) { continue }
+        $canonBase = ConvertTo-CanonicalModelAlias -ModelRef $baseId
+        $isExcludedAlias = $false
+        foreach ($exProp in @($allowlist.excluded_broken_models.PSObject.Properties)) {
+            if ($exProp.Name -ieq $baseId -or (ConvertTo-CanonicalModelAlias -ModelRef ([string]$exProp.Name)) -eq $canonBase) {
+                $isExcludedAlias = $true
+                break
+            }
+        }
+        if ($isExcludedAlias) { continue }
+        foreach ($exm in $provExcludedPaid) {
+            $exStr = [string]$exm
+            if (-not $exStr) { continue }
+            $exFull = if ($exStr.Contains('/') -and $exStr.ToLowerInvariant().StartsWith("$($prov.ToLowerInvariant())/")) { $exStr } else { "$prov/$exStr" }
+            if ($baseId -ieq $exFull -or (ConvertTo-CanonicalModelAlias -ModelRef $exFull) -eq $canonBase) {
+                $isExcludedAlias = $true
+                break
+            }
+        }
+        if ($isExcludedAlias) { continue }
+        $alreadyListed = $false
+        foreach ($mp in @($allowlist.models.PSObject.Properties)) {
+            if ($mp.Name -ieq $baseId -or (ConvertTo-CanonicalModelAlias -ModelRef ([string]$mp.Name)) -eq $canonBase) {
+                $alreadyListed = $true
+                break
+            }
+        }
+        if ($alreadyListed) { continue }
 
         $modelSlug = $baseId.Substring($prov.Length + 1)
         if ($modelSlug -match $nonTextRegex) { continue }
@@ -192,9 +228,18 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
         $mProp = $provModels.PSObject.Properties[$modelSlug]
         if (-not $mProp) { continue }
         $m = $mProp.Value
-        if (-not $isDevTier) {
-            if (-not (Test-ZeroCostMetadata -CostObj $m.cost)) { continue }
+        if (-not (Test-ZeroCostMetadata -CostObj $m.cost)) { continue }
+        # Reject candidate if another model under the same provider shares its canonical alias (collision/paid alias protection)
+        $hasCanonicalCollision = $false
+        foreach ($otherProp in @($provModels.PSObject.Properties)) {
+            $otherSlug = [string]$otherProp.Name
+            if ($otherSlug -ceq $modelSlug) { continue }
+            if ((ConvertTo-CanonicalModelAlias -ModelRef "$prov/$otherSlug") -eq $canonBase) {
+                $hasCanonicalCollision = $true
+                break
+            }
         }
+        if ($hasCanonicalCollision) { continue }
         if ($m.tool_call -ne $true) { continue }
 
         $bm = Get-HeuristicRoleScores -BaseId $baseId -ModelMeta $m
@@ -213,21 +258,22 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
             $probe = Invoke-OpenCodeCaptured -CliPath $cli `
                 -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
                 -WorkingDirectory $probeDir -TimeoutSeconds 25
-            $baseOk = (-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.StdOut -match 'PONG')
-            $ok = if ($isDevTier) { $baseOk } else { $baseOk -and ($probe.StdOut -match '"cost":0') }
-            if ($allowlist.pending_unverified_candidates.PSObject.Properties[$cand.BaseId]) {
-                $allowlist.pending_unverified_candidates.PSObject.Properties.Remove($cand.BaseId)
-            }
+            $probeVerdict = Test-LiveProbeZeroCostResult -Probe $probe -CandidateBaseId $cand.BaseId
+            $ok = [bool]$probeVerdict.Valid
             if ($ok) {
+                if ($allowlist.pending_unverified_candidates.PSObject.Properties[$cand.BaseId]) {
+                    $allowlist.pending_unverified_candidates.PSObject.Properties.Remove($cand.BaseId)
+                }
                 $notes = if ($isDevTier) {
                     "Auto-synced & live-verified dev_free_tier_only tool-call model ($($probe.ElapsedMs)ms)"
                 } else {
                     "Auto-synced & live-verified `$0/0 tool-call model ($($probe.ElapsedMs)ms)"
                 }
                 $provType = if ($cand.Bench.has_published) { 'published_benchmark_plus_heuristic' } else { 'live_probe_plus_heuristic' }
+                $modelTier = if ($prov -eq 'cohere') { 3 } else { 2 }
                 $modelObj = [ordered]@{
                     cost_class           = $targetCostClass
-                    tier                 = 2
+                    tier                 = $modelTier
                     family               = $cand.Bench.family
                     efficiency           = $cand.Bench.efficiency
                     role_scores          = $cand.Bench.role_scores
@@ -246,10 +292,32 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
                 $allowlist.models | Add-Member -MemberType NoteProperty -Name $cand.BaseId -Value ([pscustomobject]$modelObj) -Force
                 $newlyAdmitted.Add($cand.BaseId)
                 Write-Host "[PASS] Admitted synced model ($targetCostClass): $($cand.BaseId) ($($probe.ElapsedMs)ms)" -ForegroundColor Green
+            } elseif ($probeVerdict.Reason -eq 'missing_model_identity') {
+                # Keep unverified-identity candidate pending and out of allowlist.models / fallback chains
+                $pendingObj = [ordered]@{
+                    discovered_at_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+                    cost_class        = $targetCostClass
+                    tier              = 2
+                    family            = $cand.Bench.family
+                    efficiency        = $cand.Bench.efficiency
+                    role_scores       = $cand.Bench.role_scores
+                    score_provenance  = [ordered]@{
+                        type                = 'heuristic_estimate'
+                        published_benchmark = $cand.Bench.published_benchmark
+                        live_probe          = 'pending_missing_model_identity'
+                        role_score_basis    = 'heuristic_routing_weight_not_measured_benchmark'
+                    }
+                }
+                $allowlist.pending_unverified_candidates | Add-Member -MemberType NoteProperty -Name $cand.BaseId -Value ([pscustomobject]$pendingObj) -Force
+                $newlyPending.Add($cand.BaseId)
+                Write-Host "[WARN] Keeping candidate pending (unverified model identity): $($cand.BaseId)" -ForegroundColor Yellow
             } else {
-                $allowlist.excluded_broken_models | Add-Member -MemberType NoteProperty -Name $cand.BaseId -Value "Failed live probe during sync-providers (exit=$($probe.ExitCode), timedOut=$($probe.TimedOut))" -Force
+                if ($allowlist.pending_unverified_candidates.PSObject.Properties[$cand.BaseId]) {
+                    $allowlist.pending_unverified_candidates.PSObject.Properties.Remove($cand.BaseId)
+                }
+                $allowlist.excluded_broken_models | Add-Member -MemberType NoteProperty -Name $cand.BaseId -Value "Failed live probe during sync-providers (reason=$($probeVerdict.Reason), exit=$($probe.ExitCode), timedOut=$($probe.TimedOut))" -Force
                 $newlyExcluded.Add($cand.BaseId)
-                Write-Host "[WARN] Excluded failing synced candidate: $($cand.BaseId)" -ForegroundColor Yellow
+                Write-Host "[WARN] Excluded failing synced candidate: $($cand.BaseId) ($($probeVerdict.Reason))" -ForegroundColor Yellow
             }
         } else {
             Write-Host "[INFO] Pending unverified candidate (pass -ProbeLive to verify and admit): $($cand.BaseId) (score=$($cand.Score), class=$targetCostClass)" -ForegroundColor Gray

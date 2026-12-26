@@ -399,48 +399,564 @@ function Test-RoundRobinProviderOrder {
 function Get-ProviderAdmission {
     param(
         [Parameter(Mandatory = $true)]$Allowlist,
-        [Parameter(Mandatory = $true)][string]$Provider
+        [Parameter(Mandatory = $true)][string]$Provider,
+        [switch]$CheckEnv
     )
 
-    $policy = $null
-    if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies) {
-        $prop = $Allowlist.provider_policies.PSObject.Properties[$Provider]
-        if ($prop) { $policy = $prop.Value }
+    if ([string]::IsNullOrWhiteSpace($Provider)) {
+        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = 'empty provider id (default-deny)' }
     }
-    if (-not $policy) {
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'no provider policy (legacy admission)' }
+    $provNorm = $Provider.Trim().ToLowerInvariant()
+    $permanentExclusions = @(
+        'axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface',
+        'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro',
+        't3-web', 'logfare', 'sambanova'
+    )
+    if ($permanentExclusions -contains $provNorm) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' is permanently excluded" }
     }
 
-    $admission = if ($policy.PSObject.Properties['admission']) { ([string]$policy.admission).ToLowerInvariant() } else { '' }
-    $tos = if ($policy.PSObject.Properties['tos_policy']) { ([string]$policy.tos_policy).ToLowerInvariant() } else { '' }
-    $hardStop = ($policy.PSObject.Properties['hard_stop_verified'] -and ($policy.hard_stop_verified -eq $true))
+    if ($null -eq $Allowlist -or -not $Allowlist.PSObject.Properties['provider_policies'] -or -not $Allowlist.provider_policies) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "missing provider_policies for '$provNorm' (default-deny)" }
+    }
+
+    $prop = $Allowlist.provider_policies.PSObject.Properties[$provNorm]
+    if (-not $prop -or $null -eq $prop.Value -or -not ($prop.Value -is [pscustomobject])) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "unknown provider '$provNorm' has no policy (default-deny)" }
+    }
+    $policy = $prop.Value
+
+    foreach ($boolField in @('hard_stop_verified', 'card_required', 'billing_required')) {
+        $bfProp = $policy.PSObject.Properties[$boolField]
+        if (-not $bfProp -or -not ($bfProp.Value -is [bool])) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' field '$boolField' must be a strict boolean" }
+        }
+    }
+    if ($policy.PSObject.Properties['kyc_required']) {
+        if (-not ($policy.kyc_required -is [bool])) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' field 'kyc_required' must be a strict boolean" }
+        }
+        if ($policy.kyc_required -eq $true) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' requires KYC" }
+        }
+    }
+    if ($policy.PSObject.Properties['retired']) {
+        if (-not ($policy.retired -is [bool])) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' field 'retired' must be a strict boolean" }
+        }
+        if ($policy.retired -eq $true) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' is retired" }
+        }
+    }
+
+    $admissionProp = $policy.PSObject.Properties['admission']
+    $tosProp = $policy.PSObject.Properties['tos_policy']
+    if (-not $admissionProp -or -not ($admissionProp.Value -is [string]) -or [string]::IsNullOrWhiteSpace($admissionProp.Value)) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' missing valid string 'admission' (default-deny)" }
+    }
+    if (-not $tosProp -or -not ($tosProp.Value -is [string]) -or [string]::IsNullOrWhiteSpace($tosProp.Value)) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' missing valid string 'tos_policy' (default-deny)" }
+    }
+
+    $admission = $admissionProp.Value.Trim().ToLowerInvariant()
+    $tos = $tosProp.Value.Trim().ToLowerInvariant()
+    $classification = if ($policy.PSObject.Properties['classification'] -and ($policy.classification -is [string])) { $policy.classification.Trim().ToLowerInvariant() } else { '' }
 
     if ($tos -eq 'avoid') {
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "tos_policy=avoid for provider '$Provider'" }
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "tos_policy=avoid for provider '$provNorm'" }
     }
     if ($admission -eq 'excluded' -or $admission -eq 'rejected') {
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' is $admission (see provider_policies notes)" }
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' is $admission (see provider_policies notes)" }
+    }
+    if ($classification -in @('retired', 'prepaid_or_paid', 'excluded')) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' classification '$classification' is ineligible" }
+    }
+    if ($policy.card_required -eq $true) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' requires a payment card" }
     }
     if ($admission -eq 'pending' -or $admission -eq 'candidate') {
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Pending'; Reason = "provider '$Provider' is ${admission}: needs live probe + hard_stop_verified before admission" }
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Pending'; Reason = "provider '$provNorm' is ${admission}: needs live probe + hard_stop_verified before admission" }
     }
-    if ($admission -eq 'admitted') {
-        if ($tos -ne 'allowed' -or -not $hardStop) {
-            return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' admitted without tos_policy=allowed and hard_stop_verified=true" }
+    if ($admission -ne 'admitted') {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' has unknown admission value '$admission'" }
+    }
+    if ($tos -ne 'allowed' -or $policy.hard_stop_verified -ne $true) {
+        return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' admitted without tos_policy=allowed and hard_stop_verified=true" }
+    }
+
+    if ($policy.billing_required -eq $true) {
+        $isEntitlement = ($classification -eq 'subscription_entitlement') -and
+            $policy.PSObject.Properties['entitlement_only'] -and ($policy.entitlement_only -is [bool]) -and ($policy.entitlement_only -eq $true) -and
+            $policy.PSObject.Properties['requires_env'] -and ($policy.requires_env -is [string]) -and (-not [string]::IsNullOrWhiteSpace($policy.requires_env))
+        if (-not $isEntitlement) {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' requires billing without strict entitlement_only zero-overage gate" }
         }
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'verified' }
     }
-    if ($admission -ne '') {
-        return [pscustomobject]@{ Provider = $Provider; Status = 'Blocked'; Reason = "provider '$Provider' has unknown admission value '$admission'" }
+
+    if ($CheckEnv -and $policy.PSObject.Properties['requires_env'] -and ($policy.requires_env -is [string]) -and (-not [string]::IsNullOrWhiteSpace($policy.requires_env))) {
+        $reqEnv = $policy.requires_env.Trim()
+        if ([Environment]::GetEnvironmentVariable($reqEnv) -ne 'true') {
+            return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' requires `$env:$reqEnv='true'" }
+        }
     }
-    return [pscustomobject]@{ Provider = $Provider; Status = 'Admitted'; Reason = 'legacy policy without admission field' }
+
+    return [pscustomobject]@{ Provider = $provNorm; Status = 'Admitted'; Reason = 'verified' }
+}
+
+function ConvertTo-CanonicalModelAlias {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModelRef
+    )
+    $raw = $ModelRef.Trim()
+    if (-not $raw) { return '' }
+    $hashIdx = $raw.IndexOf('#')
+    if ($hashIdx -ge 0) {
+        $raw = $raw.Substring(0, $hashIdx)
+    }
+    $slashIdx = $raw.IndexOf('/')
+    $prov = ''
+    $rest = $raw
+    if ($slashIdx -gt 0) {
+        $prov = $raw.Substring(0, $slashIdx).Trim().ToLowerInvariant()
+        $rest = $raw.Substring($slashIdx + 1)
+    }
+    $colonIdx = $rest.IndexOf(':')
+    $slugPart = $rest
+    $suffix = ''
+    if ($colonIdx -ge 0) {
+        $slugPart = $rest.Substring(0, $colonIdx)
+        $suffix = $rest.Substring($colonIdx).ToLowerInvariant()
+    }
+    $segs = @($slugPart.Split('/') | ForEach-Object {
+        $seg = $_.ToLowerInvariant()
+        $prev = $null
+        while ($seg -ne $prev) {
+            $prev = $seg
+            $seg = [regex]::Replace($seg, '([0-9])-([0-9])', '$1.$2')
+        }
+        $seg
+    })
+    $normPath = ($segs -join '/') + $suffix
+    if ($prov) { return "$prov/$normPath" }
+    return $normPath
+}
+
+function Test-StrictNumericZero {
+    param($Value)
+    if ($null -eq $Value) { return $false }
+    if ($Value -is [bool] -or $Value -is [string] -or $Value -is [char]) { return $false }
+    if (-not (
+        $Value -is [int] -or $Value -is [int64] -or $Value -is [uint32] -or $Value -is [uint64] -or
+        $Value -is [double] -or $Value -is [single] -or $Value -is [decimal] -or
+        $Value -is [byte] -or $Value -is [sbyte] -or $Value -is [int16] -or $Value -is [uint16]
+    )) {
+        return $false
+    }
+    try {
+        $d = [double]$Value
+        if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $false }
+        return ($d -eq 0.0)
+    } catch {
+        return $false
+    }
+}
+
+function Get-ProbeModelIdentities {
+    param($Container)
+    $results = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $Container -or -not ($Container -is [System.Management.Automation.PSCustomObject])) {
+        return $results
+    }
+
+    # Collect EVERY direct provider field and EVERY direct model string field (never break on first hit).
+    $directProvs = [System.Collections.Generic.List[string]]::new()
+    foreach ($pf in @('providerID', 'provider_id', 'provider')) {
+        if ($Container.PSObject.Properties[$pf] -and ($Container.$pf -is [string]) -and $Container.$pf.Trim()) {
+            $directProvs.Add($Container.$pf.Trim())
+        }
+    }
+    $directModels = [System.Collections.Generic.List[string]]::new()
+    foreach ($mf in @('modelID', 'model_id', 'model')) {
+        if ($Container.PSObject.Properties[$mf] -and ($Container.$mf -is [string]) -and $Container.$mf.Trim()) {
+            $directModels.Add($Container.$mf.Trim())
+        }
+    }
+    if ($directProvs.Count -gt 0 -and $directModels.Count -gt 0) {
+        foreach ($dp in $directProvs) {
+            foreach ($dm in $directModels) {
+                $results.Add([pscustomobject]@{ Provider = $dp; ModelRef = $dm })
+            }
+        }
+    } elseif ($directProvs.Count -gt 0) {
+        foreach ($dp in $directProvs) {
+            $results.Add([pscustomobject]@{ Provider = $dp; ModelRef = $null })
+        }
+    } elseif ($directModels.Count -gt 0) {
+        foreach ($dm in $directModels) {
+            $results.Add([pscustomobject]@{ Provider = $null; ModelRef = $dm })
+        }
+    }
+
+    # Inspect EVERY nested object container (model, info, metadata) exhaustively.
+    foreach ($nf in @('model', 'info', 'metadata')) {
+        if (-not $Container.PSObject.Properties[$nf]) { continue }
+        $nested = $Container.$nf
+        if ($null -eq $nested -or -not ($nested -is [System.Management.Automation.PSCustomObject])) { continue }
+        $nProvs = [System.Collections.Generic.List[string]]::new()
+        foreach ($pf in @('providerID', 'provider_id', 'provider')) {
+            if ($nested.PSObject.Properties[$pf] -and ($nested.$pf -is [string]) -and $nested.$pf.Trim()) {
+                $nProvs.Add($nested.$pf.Trim())
+            }
+        }
+        $nModels = [System.Collections.Generic.List[string]]::new()
+        foreach ($mf in @('id', 'modelID', 'model_id', 'model', 'name')) {
+            if ($nested.PSObject.Properties[$mf] -and ($nested.$mf -is [string]) -and $nested.$mf.Trim()) {
+                $nModels.Add($nested.$mf.Trim())
+            }
+        }
+        if ($nProvs.Count -gt 0 -and $nModels.Count -gt 0) {
+            foreach ($np in $nProvs) {
+                foreach ($nm in $nModels) {
+                    $results.Add([pscustomobject]@{ Provider = $np; ModelRef = $nm })
+                }
+            }
+        } elseif ($nProvs.Count -gt 0) {
+            foreach ($np in $nProvs) {
+                $results.Add([pscustomobject]@{ Provider = $np; ModelRef = $null })
+            }
+        } elseif ($nModels.Count -gt 0) {
+            foreach ($nm in $nModels) {
+                $results.Add([pscustomobject]@{ Provider = $null; ModelRef = $nm })
+            }
+        }
+    }
+    return $results
+}
+
+function Get-ProbeCorrelationIds {
+    param(
+        [Parameter(Mandatory = $true)]$EventObj,
+        $PartObj,
+        [Parameter(Mandatory = $true)][string[]]$FieldNames
+    )
+    $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $containers = [System.Collections.Generic.List[object]]::new()
+    if ($EventObj -is [System.Management.Automation.PSCustomObject]) {
+        $containers.Add($EventObj)
+        foreach ($nf in @('info', 'metadata')) {
+            if ($EventObj.PSObject.Properties[$nf] -and ($EventObj.$nf -is [System.Management.Automation.PSCustomObject])) {
+                $containers.Add($EventObj.$nf)
+            }
+        }
+    }
+    if ($PartObj -is [System.Management.Automation.PSCustomObject]) {
+        $containers.Add($PartObj)
+        foreach ($nf in @('info', 'metadata')) {
+            if ($PartObj.PSObject.Properties[$nf] -and ($PartObj.$nf -is [System.Management.Automation.PSCustomObject])) {
+                $containers.Add($PartObj.$nf)
+            }
+        }
+    }
+    foreach ($c in $containers) {
+        foreach ($fn in $FieldNames) {
+            if ($c.PSObject.Properties[$fn] -and ($c.$fn -is [string]) -and $c.$fn.Trim()) {
+                [void]$ids.Add($c.$fn.Trim())
+            }
+        }
+    }
+    return $ids
+}
+
+function Test-ProbeCostContainers {
+    param($Container)
+    if ($null -eq $Container -or -not ($Container -is [System.Management.Automation.PSCustomObject])) {
+        return [pscustomobject]@{ SawCost = $false; Valid = $true; Reason = '' }
+    }
+    $saw = $false
+    if ($Container.PSObject.Properties['cost']) {
+        $saw = $true
+        if (-not (Test-StrictNumericZero -Value $Container.cost)) {
+            return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
+        }
+    }
+    foreach ($nf in @('part', 'usage', 'info', 'metadata', 'model')) {
+        if (-not $Container.PSObject.Properties[$nf]) { continue }
+        $sub = $Container.$nf
+        if ($null -ne $sub -and ($sub -is [System.Management.Automation.PSCustomObject]) -and $sub.PSObject.Properties['cost']) {
+            $saw = $true
+            if (-not (Test-StrictNumericZero -Value $sub.cost)) {
+                return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
+            }
+        }
+    }
+    return [pscustomobject]@{ SawCost = $saw; Valid = $true; Reason = '' }
+}
+
+function Test-LiveProbeZeroCostResult {
+    param(
+        [Parameter(Mandatory = $true)]$Probe,
+        [Parameter(Mandatory = $true)][string]$CandidateBaseId
+    )
+    if ($null -eq $Probe) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'missing_probe_result' }
+    }
+    if ($Probe.TimedOut -eq $true) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'probe_timed_out' }
+    }
+    if ($Probe.ExitCode -ne 0) {
+        return [pscustomobject]@{ Valid = $false; Reason = "nonzero_exit:$($Probe.ExitCode)" }
+    }
+    $stdout = [string]$Probe.StdOut
+    if ([string]::IsNullOrWhiteSpace($stdout)) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'empty_stdout' }
+    }
+
+    $candCanon = ConvertTo-CanonicalModelAlias -ModelRef $CandidateBaseId
+    $candParts = $CandidateBaseId.Split('/', 2)
+    $candProv = $candParts[0].Trim().ToLowerInvariant()
+    $candSlug = if ($candParts.Count -gt 1) { $candParts[1].Trim() } else { '' }
+    $candSlugCanon = ConvertTo-CanonicalModelAlias -ModelRef $candSlug
+
+    $nonZeroCostTokenRe = '"cost"\s*:\s*[-+]?(?:0*[1-9]\d*(?:\.\d+)?|0*\.0*[1-9]\d*)(?:[eE][-+]?\d+)?'
+    $pongEvents = [System.Collections.Generic.List[object]]::new()
+    $finishEvents = [System.Collections.Generic.List[object]]::new()
+    $sawCostField = $false
+
+    $lines = $stdout -split "\r?\n"
+    foreach ($ln in $lines) {
+        $trimmed = $ln.Trim()
+        if (-not $trimmed) { continue }
+        if ($trimmed -match $nonZeroCostTokenRe) {
+            return [pscustomobject]@{ Valid = $false; Reason = 'nonzero_cost_token' }
+        }
+        $obj = $null
+        try {
+            $obj = $trimmed | ConvertFrom-Json
+        } catch {
+            return [pscustomobject]@{ Valid = $false; Reason = 'malformed_json' }
+        }
+        if ($null -eq $obj -or -not ($obj -is [System.Management.Automation.PSCustomObject])) {
+            return [pscustomobject]@{ Valid = $false; Reason = 'non_object_json_event' }
+        }
+
+        $evtType = if ($obj.PSObject.Properties['type'] -and ($obj.type -is [string])) { $obj.type.Trim().ToLowerInvariant() } else { '' }
+        $evtRole = if ($obj.PSObject.Properties['role'] -and ($obj.role -is [string])) { $obj.role.Trim().ToLowerInvariant() } else { '' }
+        if ($evtType -eq 'error') {
+            return [pscustomobject]@{ Valid = $false; Reason = 'error_event' }
+        }
+        if ($obj.PSObject.Properties['error'] -and $null -ne $obj.error) {
+            return [pscustomobject]@{ Valid = $false; Reason = 'event_contains_error' }
+        }
+
+        $partObj = if ($obj.PSObject.Properties['part'] -and ($obj.part -is [System.Management.Automation.PSCustomObject])) { $obj.part } else { $null }
+        $usageObj = if ($obj.PSObject.Properties['usage'] -and ($obj.usage -is [System.Management.Automation.PSCustomObject])) { $obj.usage } else { $null }
+
+        # Validate ALL direct and nested provider/model identities against the requested candidate.
+        # Support slash-bearing model slugs (e.g. org/free-coder) when a separate provider ID matches candidate namespace.
+        $evtIdentities = [System.Collections.Generic.List[object]]::new()
+        $evtSawMatchingProv = $false
+        foreach ($container in @($obj, $partObj, $usageObj)) {
+            if ($null -eq $container) { continue }
+            foreach ($ident in (Get-ProbeModelIdentities -Container $container)) {
+                $evtIdentities.Add($ident)
+                if ($ident.Provider) {
+                    $idProvLow = $ident.Provider.ToLowerInvariant()
+                    if ($idProvLow -ne $candProv) {
+                        return [pscustomobject]@{ Valid = $false; Reason = "wrong_provider:$idProvLow" }
+                    }
+                    $evtSawMatchingProv = $true
+                }
+            }
+        }
+        $evtHasVerifiedIdentity = $false
+        foreach ($ident in $evtIdentities) {
+            $idModel = $ident.ModelRef
+            if (-not $idModel) { continue }
+            $mCanon = ConvertTo-CanonicalModelAlias -ModelRef $idModel
+            $idProvLow = if ($ident.Provider) { $ident.Provider.ToLowerInvariant() } else { '' }
+            if ($idProvLow -eq $candProv -or $evtSawMatchingProv) {
+                $prefixedCanon = ConvertTo-CanonicalModelAlias -ModelRef "$candProv/$idModel"
+                if ($mCanon -eq $candCanon -or $prefixedCanon -eq $candCanon) {
+                    $evtHasVerifiedIdentity = $true
+                } else {
+                    return [pscustomobject]@{ Valid = $false; Reason = "wrong_model:$idModel" }
+                }
+            } elseif ($idModel.Contains('/')) {
+                if ($mCanon -eq $candCanon) {
+                    $evtHasVerifiedIdentity = $true
+                } else {
+                    return [pscustomobject]@{ Valid = $false; Reason = "wrong_model:$idModel" }
+                }
+            } else {
+                if ($mCanon -ne $candSlugCanon) {
+                    return [pscustomobject]@{ Valid = $false; Reason = "wrong_model_slug:$idModel" }
+                }
+            }
+        }
+
+        # Cost check: EVERY cost field present ANYWHERE must be strict finite numeric zero
+        $costCheck = Test-ProbeCostContainers -Container $obj
+        if ($costCheck.SawCost) { $sawCostField = $true }
+        if (-not $costCheck.Valid) {
+            return [pscustomobject]@{ Valid = $false; Reason = $costCheck.Reason }
+        }
+
+        # Exhaustive session/message correlation ID extraction (reject top-level vs nested conflicts on same event)
+        $evtSessIds = Get-ProbeCorrelationIds -EventObj $obj -PartObj $partObj -FieldNames @('sessionID', 'session_id')
+        if ($evtSessIds.Count -gt 1) {
+            return [pscustomobject]@{ Valid = $false; Reason = 'conflicting_session_id' }
+        }
+        $sessId = ''
+        foreach ($sv in $evtSessIds) { $sessId = $sv; break }
+
+        $evtMsgIds = Get-ProbeCorrelationIds -EventObj $obj -PartObj $partObj -FieldNames @('assistantMessageID', 'messageID', 'message_id')
+        if ($evtMsgIds.Count -gt 1) {
+            return [pscustomobject]@{ Valid = $false; Reason = 'conflicting_message_id' }
+        }
+        $msgId = ''
+        foreach ($mv in $evtMsgIds) { $msgId = $mv; break }
+
+        # Authoritative assistant PONG ONLY from supported assistant text/message events.
+        # Explicitly reject text marked as user/system/tool/input role, direction, source, or part.type.
+        $partRole = if ($partObj -and $partObj.PSObject.Properties['role'] -and ($partObj.role -is [string])) { $partObj.role.Trim().ToLowerInvariant() } else { '' }
+        $partType = if ($partObj -and $partObj.PSObject.Properties['type'] -and ($partObj.type -is [string])) { $partObj.type.Trim().ToLowerInvariant() } else { '' }
+        $evtDir = if ($obj.PSObject.Properties['direction'] -and ($obj.direction -is [string])) { $obj.direction.Trim().ToLowerInvariant() } else { '' }
+        $partDir = if ($partObj -and $partObj.PSObject.Properties['direction'] -and ($partObj.direction -is [string])) { $partObj.direction.Trim().ToLowerInvariant() } else { '' }
+        $evtSrc = if ($obj.PSObject.Properties['source'] -and ($obj.source -is [string])) { $obj.source.Trim().ToLowerInvariant() } else { '' }
+        $partSrc = if ($partObj -and $partObj.PSObject.Properties['source'] -and ($partObj.source -is [string])) { $partObj.source.Trim().ToLowerInvariant() } else { '' }
+        $isNonAssistant = (
+            ($evtRole -in @('user', 'system', 'tool', 'input')) -or
+            ($partRole -in @('user', 'system', 'tool', 'input')) -or
+            ($partType -in @('user', 'input')) -or
+            ($evtDir -eq 'input') -or ($partDir -eq 'input') -or
+            ($evtSrc -eq 'user') -or ($partSrc -eq 'user')
+        )
+
+        $isPong = $false
+        if (-not $isNonAssistant) {
+            if ($evtType -eq 'text' -and $partObj -and $partObj.PSObject.Properties['text'] -and ($partObj.text -is [string])) {
+                if ($partObj.text -match '(?i)\bPONG\b') { $isPong = $true }
+            } elseif ($evtType -eq 'message' -and $evtRole -eq 'assistant') {
+                if ($obj.PSObject.Properties['text'] -and ($obj.text -is [string]) -and ($obj.text -match '(?i)\bPONG\b')) { $isPong = $true }
+                if ($obj.PSObject.Properties['content'] -and ($obj.content -is [string]) -and ($obj.content -match '(?i)\bPONG\b')) { $isPong = $true }
+            }
+        }
+        if ($isPong) {
+            $pongEvents.Add([pscustomobject]@{
+                SessionID = $sessId
+                MessageID = $msgId
+                HasIdentity = $evtHasVerifiedIdentity
+            })
+        }
+
+        # Authoritative completion & zero-cost proof ONLY from step_finish event with strict numeric zero cost
+        if ($evtType -eq 'step_finish') {
+            $hasFinishZeroCost = $false
+            if ($partObj -and $partObj.PSObject.Properties['cost'] -and (Test-StrictNumericZero -Value $partObj.cost)) {
+                $hasFinishZeroCost = $true
+            } elseif ($obj.PSObject.Properties['cost'] -and (Test-StrictNumericZero -Value $obj.cost)) {
+                $hasFinishZeroCost = $true
+            } elseif ($usageObj -and $usageObj.PSObject.Properties['cost'] -and (Test-StrictNumericZero -Value $usageObj.cost)) {
+                $hasFinishZeroCost = $true
+            }
+            if ($hasFinishZeroCost) {
+                $finishEvents.Add([pscustomobject]@{
+                    SessionID = $sessId
+                    MessageID = $msgId
+                    HasIdentity = $evtHasVerifiedIdentity
+                })
+            }
+        }
+    }
+
+    if (-not $sawCostField -or $finishEvents.Count -eq 0) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'missing_authoritative_zero_cost' }
+    }
+    if ($pongEvents.Count -eq 0) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'missing_assistant_pong' }
+    }
+
+    # Check sessionID / messageID consistency across all correlated inference events
+    $allSessIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $allMsgIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($pe in $pongEvents) {
+        if ($pe.SessionID) { [void]$allSessIds.Add($pe.SessionID) }
+        if ($pe.MessageID) { [void]$allMsgIds.Add($pe.MessageID) }
+    }
+    foreach ($fe in $finishEvents) {
+        if ($fe.SessionID) { [void]$allSessIds.Add($fe.SessionID) }
+        if ($fe.MessageID) { [void]$allMsgIds.Add($fe.MessageID) }
+    }
+    if ($allSessIds.Count -gt 1) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'conflicting_session_id' }
+    }
+    if ($allMsgIds.Count -gt 1) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'conflicting_message_id' }
+    }
+    $correlatedPairFound = $false
+    $correlatedHasIdentity = $false
+    foreach ($pe in $pongEvents) {
+        foreach ($fe in $finishEvents) {
+            if (($pe.SessionID -and $fe.SessionID -and $pe.SessionID -ne $fe.SessionID) -or
+                ($pe.SessionID -and -not $fe.SessionID) -or
+                ($fe.SessionID -and -not $pe.SessionID)) {
+                continue
+            }
+            if (($pe.MessageID -and $fe.MessageID -and $pe.MessageID -ne $fe.MessageID) -or
+                ($pe.MessageID -and -not $fe.MessageID) -or
+                ($fe.MessageID -and -not $pe.MessageID)) {
+                continue
+            }
+            $correlatedPairFound = $true
+            if ($pe.HasIdentity -or $fe.HasIdentity) {
+                $correlatedHasIdentity = $true
+            }
+        }
+    }
+    if (-not $correlatedPairFound) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'conflicting_session_id' }
+    }
+
+    if (-not $correlatedHasIdentity) {
+        return [pscustomobject]@{ Valid = $false; Reason = 'missing_model_identity' }
+    }
+    return [pscustomobject]@{ Valid = $true; Reason = 'verified_zero_cost_pong' }
+}
+
+function Resolve-CanonicalAllowlistModel {
+    param(
+        [Parameter(Mandatory = $true)]$Allowlist,
+        [Parameter(Mandatory = $true)]$Parts
+    )
+    if ($null -eq $Allowlist -or $null -eq $Allowlist.models -or $null -eq $Parts -or -not $Parts.Provider -or -not $Parts.BaseId) {
+        return [pscustomobject]@{ Valid = $false; Code = 'MODEL_NOT_ALLOWLISTED'; Entry = $null; Count = 0 }
+    }
+    $canonBase = ConvertTo-CanonicalModelAlias -ModelRef $Parts.BaseId
+    $matches = [System.Collections.Generic.List[object]]::new()
+    foreach ($mp in @($Allowlist.models.PSObject.Properties)) {
+        $mk = [string]$mp.Name
+        $mSlash = $mk.IndexOf('/')
+        if ($mSlash -lt 1) { continue }
+        $mProv = $mk.Substring(0, $mSlash)
+        if ($mProv -ieq $Parts.Provider -and (ConvertTo-CanonicalModelAlias -ModelRef $mk) -eq $canonBase) {
+            $matches.Add($mp)
+        }
+    }
+    if ($matches.Count -eq 0) {
+        return [pscustomobject]@{ Valid = $false; Code = 'MODEL_NOT_ALLOWLISTED'; Entry = $null; Count = 0 }
+    }
+    if ($matches.Count -gt 1) {
+        return [pscustomobject]@{ Valid = $false; Code = 'AMBIGUOUS_MODEL_ALIAS'; Entry = $null; Count = $matches.Count }
+    }
+    return [pscustomobject]@{ Valid = $true; Code = $null; Entry = $matches[0]; Count = 1 }
 }
 
 function Test-AllowedModelRef {
     param(
         [Parameter(Mandatory = $true)][string]$ModelRef,
         [Parameter(Mandatory = $true)]$Allowlist,
-        [Parameter(Mandatory = $true)][string]$PresetName
+        [Parameter(Mandatory = $true)][string]$PresetName,
+        [switch]$IsPrimary
     )
 
     try {
@@ -448,6 +964,8 @@ function Test-AllowedModelRef {
     } catch {
         return [pscustomobject]@{ Valid = $false; Reason = $_.Exception.Message; Parts = $null }
     }
+
+    $canonBase = ConvertTo-CanonicalModelAlias -ModelRef $parts.BaseId
 
     if ($parts.Variant) {
         $allowedVars = @($Allowlist.allowed_variants)
@@ -462,12 +980,15 @@ function Test-AllowedModelRef {
         }
     }
 
-    $excludedProp = $Allowlist.excluded_broken_models.PSObject.Properties[$parts.BaseId]
-    if ($excludedProp) {
-        return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is excluded: $($excludedProp.Value)"; Parts = $parts }
+    # Exclusions ALWAYS take precedence over positive alias matches
+    foreach ($exProp in @($Allowlist.excluded_broken_models.PSObject.Properties)) {
+        $exKey = [string]$exProp.Name
+        if ($exKey -ieq $parts.BaseId -or (ConvertTo-CanonicalModelAlias -ModelRef $exKey) -eq $canonBase) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is excluded: $($exProp.Value)"; Parts = $parts }
+        }
     }
 
-    $providerAdmission = Get-ProviderAdmission -Allowlist $Allowlist -Provider $parts.Provider
+    $providerAdmission = Get-ProviderAdmission -Allowlist $Allowlist -Provider $parts.Provider -CheckEnv
     if ($providerAdmission.Status -ne 'Admitted') {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' blocked: $($providerAdmission.Reason)."; Parts = $parts }
     }
@@ -476,10 +997,41 @@ function Test-AllowedModelRef {
         return [pscustomobject]@{ Valid = $false; Reason = "OpenRouter model '$($parts.BaseId)' does not end with ':free'."; Parts = $parts }
     }
 
-    $modelEntry = $Allowlist.models.PSObject.Properties[$parts.BaseId]
-    if (-not $modelEntry) {
+    if ($parts.Provider -eq 'omniroute' -and ([Environment]::GetEnvironmentVariable('OPENCODE_OMNIROUTE_FREE_CONFIRMED') -ne 'true')) {
+        return [pscustomobject]@{ Valid = $false; Reason = "OmniRoute model '$($parts.BaseId)' requires `$env:OPENCODE_OMNIROUTE_FREE_CONFIRMED='true'."; Parts = $parts }
+    }
+
+    $provPolicyProp = if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies) { $Allowlist.provider_policies.PSObject.Properties[$parts.Provider] } else { $null }
+    if ($provPolicyProp -and $provPolicyProp.Value) {
+        $pv = $provPolicyProp.Value
+        if ($IsPrimary -and $pv.PSObject.Properties['allow_primary'] -and ($pv.allow_primary -is [bool]) -and ($pv.allow_primary -eq $false)) {
+            return [pscustomobject]@{ Valid = $false; Reason = "Provider '$($parts.Provider)' is emergency-tail only and cannot be selected as primary."; Parts = $parts }
+        }
+        if ($pv.PSObject.Properties['excluded_paid_models'] -and $pv.excluded_paid_models) {
+            $slug = $parts.BaseId.Substring($parts.Provider.Length + 1)
+            foreach ($exm in @($pv.excluded_paid_models)) {
+                $exStr = [string]$exm
+                if (-not $exStr) { continue }
+                $exFull = if ($exStr.Contains('/')) {
+                    if ($exStr.ToLowerInvariant().StartsWith("$($parts.Provider.ToLowerInvariant())/")) { $exStr } else { "$($parts.Provider)/$exStr" }
+                } else {
+                    "$($parts.Provider)/$exStr"
+                }
+                if ($slug -ieq $exStr -or $parts.BaseId -ieq $exFull -or (ConvertTo-CanonicalModelAlias -ModelRef $exFull) -eq $canonBase) {
+                    return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is a Workers-Paid-only excluded model."; Parts = $parts }
+                }
+            }
+        }
+    }
+
+    $canonMatch = Resolve-CanonicalAllowlistModel -Allowlist $Allowlist -Parts $parts
+    if (-not $canonMatch.Valid) {
+        if ($canonMatch.Code -eq 'AMBIGUOUS_MODEL_ALIAS') {
+            return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' matches multiple ambiguous aliases in allowlist.json."; Parts = $parts }
+        }
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' is not in workflow/allowlist.json."; Parts = $parts }
     }
+    $modelEntry = $canonMatch.Entry
 
     $presetProp = $Allowlist.presets.PSObject.Properties[$PresetName]
     if (-not $presetProp) {

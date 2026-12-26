@@ -216,7 +216,7 @@ try {
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
             $statusOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
-            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'mistral') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra') -and ($statusOut -match 'google')) 'connect-free-providers.ps1 -StatusOnly lists all 18 external free/opt-in providers'
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'groq') -and ($statusOut -notmatch '\bmistral\b') -and ($statusOut -notmatch '\bsambanova\b') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra') -and ($statusOut -match 'google')) 'connect-free-providers.ps1 -StatusOnly lists admitted external free/opt-in providers and excludes mistral/sambanova'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -358,7 +358,16 @@ try {
     & $psExe @psBaseArgs -File $deployScript `
         -SourceRoot $SourceRoot -TargetRoot $syncIso -BackupRoot (Join-Path $tempRoot 'sync-bk') -OfflineCatalogOnly | Out-Null
     $syncAl = Get-Allowlist -ConfigRoot $syncIso
-    $stubCatalogList = @($syncAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder', 'synthetic/sneaky-cache')
+    $syncAl.provider_policies | Add-Member -MemberType NoteProperty -Name 'synthetic' -Value ([pscustomobject]@{
+        classification     = 'free_daily_quota'
+        admission          = 'admitted'
+        tos_policy         = 'allowed'
+        hard_stop_verified = $true
+        card_required      = $false
+        billing_required   = $false
+    }) -Force
+    Write-Utf8NoBom -Path (Join-Path $syncIso 'workflow\allowlist.json') -Content (($syncAl | ConvertTo-Json -Depth 10) + "`n")
+    $stubCatalogList = @($syncAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder', 'synthetic/sneaky-cache', 'unadmittedprov/free-model')
     $stubModelsTxt = Join-Path $tempRoot 'stub-models.txt'
     Write-Utf8NoBom -Path $stubModelsTxt -Content (($stubCatalogList -join "`n") + "`n")
     $stubCmd = Join-Path $tempRoot 'stub-opencode.cmd'
@@ -381,6 +390,16 @@ try {
                 }
             }
         }
+        unadmittedprov = @{
+            models = @{
+                'free-model' = @{
+                    tool_call = $true
+                    reasoning = $true
+                    limit = @{ context = 256000; output = 64000 }
+                    cost = @{ input = 0; output = 0; cache_read = 0; cache_write = 0 }
+                }
+            }
+        }
     }
     Write-Utf8NoBom -Path $fakeModelsJson -Content ($fakeDbObj | ConvertTo-Json -Depth 10)
     $syncScriptPath = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
@@ -391,6 +410,7 @@ try {
     $freeCheck = Test-AllowedModelRef -ModelRef 'synthetic/free-coder' -Allowlist $syncAlAfter -PresetName 'strict-free-no-copilot'
     Assert-True (($null -ne $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/free-coder']) -and ($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/free-coder']) -and ($syncFbRaw -notmatch 'synthetic/free-coder') -and (-not $freeCheck.Valid)) 'Unprobed sync places free-coder only in pending_unverified_candidates, never allowlist.models or fallback chains'
     Assert-True (($null -eq $syncAlAfter.models.PSObject.Properties['synthetic/sneaky-cache']) -and ($null -eq $syncAlAfter.pending_unverified_candidates.PSObject.Properties['synthetic/sneaky-cache'])) 'sync-providers.ps1 rejects sneaky-cache model with non-zero cache_read'
+    Assert-True (($null -eq $syncAlAfter.models.PSObject.Properties['unadmittedprov/free-model']) -and ($null -eq $syncAlAfter.pending_unverified_candidates.PSObject.Properties['unadmittedprov/free-model'])) 'sync-providers.ps1 skips unadmitted provider under default-deny policy'
 
     # 17. Atomic rollback when sync-providers fails after modifying allowlist
     $atomicIso = Join-Path $tempRoot 'atomic-iso'
@@ -4341,6 +4361,12 @@ assert.equal(budgetPlan.reason, "fallback_budget_exceeded");
 // 3. Latency-aware & measured-score routing
 const synthAllow = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provC: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provD: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provA/slow-high-heuristic": {
       cost_class: "zero_billing",
@@ -4539,6 +4565,12 @@ assert.throws(
 // 2. Fallback budget reset on session.step.ended + cross-family auditor update after executor fallback
 const synthAllow236 = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provC: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provD: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provA/exec-primary": {
       cost_class: "zero_billing",
@@ -4765,7 +4797,9 @@ console.log("V236_SUITE32_TESTS_OK");
 
     # 33. v2.3.7 Debate Review Hardening Suite: regex guard tightening, step.ended race & cap, alias normalization, browser-qa grid escape fix
     $realAl33 = Get-Allowlist -ConfigRoot $SourceRoot
-    Assert-True ([int]$realAl33.models.'cohere/north-mini-code-1-0'.role_scores.executor -le 78) ("cohere/north-mini-code-1-0 alias executor score aligned <= 78 (got: $($realAl33.models.'cohere/north-mini-code-1-0'.role_scores.executor))")
+    $northParts33 = Split-ModelRef -ModelRef 'cohere/north-mini-code-1-0'
+    $northResolved33 = Resolve-CanonicalAllowlistModel -Allowlist $realAl33 -Parts $northParts33
+    Assert-True ($northResolved33.Valid -and ([int]$northResolved33.Entry.Value.role_scores.executor -le 78)) ("cohere/north-mini-code-1-0 resolves canonically with executor score <= 78 (got: $($northResolved33.Entry.Value.role_scores.executor))")
 
     $v237CfgRoot = Join-Path $tempRoot 'v237-cfg'
     $v237LibDir = Join-Path $v237CfgRoot 'lib'
@@ -4827,6 +4861,12 @@ for (const blockedCmd of [
 // 2. resolveAllowlistModelMeta dot/dash alias normalization
 const aliasAllow = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provC: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provD: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provA/model-a": {
       cost_class: "zero_billing",
@@ -4857,8 +4897,13 @@ const aliasAllow = {
 assert.equal(resolveAllowlistModelMeta(aliasAllow, "provB/north-mini-code-1-0")?.family, "beta-alias");
 assert.equal(resolveAllowlistModelMeta(aliasAllow, "provB/north-mini-code-1.0")?.family, "beta-alias");
 
-fs.writeFileSync(path.join("__CFG_ESC__", "workflow", "allowlist.json"), JSON.stringify(aliasAllow, null, 2), "utf8");
 const backupChain = Array.from({ length: 18 }, (_, i) => (i % 2 === 0 ? `provRec/m${i}` : `provAlt/m${i}`));
+aliasAllow.provider_policies.provRec = { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false };
+aliasAllow.provider_policies.provAlt = { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false };
+for (const mId of backupChain) {
+  aliasAllow.models[mId] = { cost_class: "zero_billing", tier: 2, family: "rec", efficiency: "high", role_scores: { maestro: 70, executor: 70, auditor: 70 } };
+}
+fs.writeFileSync(path.join("__CFG_ESC__", "workflow", "allowlist.json"), JSON.stringify(aliasAllow, null, 2), "utf8");
 const fb237 = {
   enabled: true,
   active_preset: "strict-free-no-copilot",
@@ -5566,6 +5611,10 @@ fs.writeFileSync(
   path.join(liveCfgRoot, "workflow", "allowlist.json"),
   JSON.stringify({
     presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+    provider_policies: {
+      provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
     models: {
       "provA/fast-wd": { cost_class: "zero_billing", family: "famA", benchmark_evidence: { sample_count: 8, latency_ms: { p95: 10 } } },
       "provB/med-wd": { cost_class: "zero_billing", family: "famB", benchmark_evidence: { sample_count: 8, latency_ms: { p95: 600 } } },
@@ -5652,6 +5701,12 @@ const mockAllow = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
   excluded_broken_models: { "provZ/broken": "timeout" },
   forbidden_runtime_prefixes: ["ollama/"],
+  provider_policies: {
+    provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provC: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provZ: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provA/coder-1": { cost_class: "zero_billing", family: "famA", role_scores: { executor: 90, auditor: 80 }, benchmark_evidence: { sample_count: 8, measured_scores: { executor_score: 90, auditor_score: 80 }, latency_ms: { p95: 9000 } } },
     "provB/aud-1": { cost_class: "zero_billing", family: "famB", role_scores: { executor: 80, auditor: 92 }, benchmark_evidence: { sample_count: 8, measured_scores: { executor_score: 80, auditor_score: 92 }, latency_ms: { p95: 12000 } } },
@@ -6284,6 +6339,10 @@ const roleIsoMetrics = summarizeTelemetryRouteMetrics([
 ]);
 const roleAllow = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provE: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provF: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provE/role-iso": { cost_class: "zero_billing", family: "famE", role_scores: { executor: 82, auditor: 82 } },
     "provF/steady": { cost_class: "zero_billing", family: "famF", role_scores: { executor: 80, auditor: 84 } },
@@ -6299,6 +6358,12 @@ const p4Allow = {
   presets: {
     "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] },
     "free-plus-google": { requires_env: "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED", allowed_cost_classes: ["zero_billing", "google_free_tier_only"] },
+  },
+  provider_policies: {
+    provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provB: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provC: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    google: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, requires_env: "OPENCODE_GOOGLE_FREE_TIER_CONFIRMED" },
   },
   models: {
     "provC/flaky-c": { cost_class: "zero_billing", family: "famC", role_scores: { executor: 88 } },
@@ -6565,6 +6630,10 @@ fs.writeFileSync(
   path.join(cfgRoot, "workflow", "allowlist.json"),
   JSON.stringify({
     presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+    provider_policies: {
+      provFast: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      provAlt: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
     models: {
       "provFast/coder-a": { cost_class: "zero_billing", family: "famA", role_scores: { executor: 90, auditor: 82 }, benchmark_evidence: { latency_ms: { p95: 8000 } } },
       "provAlt/auditor-b": { cost_class: "zero_billing", family: "famB", role_scores: { executor: 80, auditor: 92 }, benchmark_evidence: { latency_ms: { p95: 9000 } } },
@@ -6857,6 +6926,10 @@ assert.ok(cdPenaltyAdj.delta <= -4);
 
 const weakFastAllow = {
   presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provWeak: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    provStrong: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
   models: {
     "provWeak/fast-low": { cost_class: "zero_billing", family: "famW", role_scores: { executor: 65 }, benchmark_evidence: { latency_ms: { p95: 3000 } } },
     "provStrong/fast-ok": { cost_class: "zero_billing", family: "famS", role_scores: { executor: 75 }, benchmark_evidence: { latency_ms: { p95: 10000 } } },
@@ -7042,7 +7115,8 @@ const passLog = Array.from({ length: 500 }, (_, i) => `    \u2713 case ${i} (${i
 const ok = compressOutput(passLog, { command: "npm test", exitCode: 0 });
 assert.ok(ok.compressed && ok.compression_ratio >= 0.9 && ok.text.includes("Tests: 500 passed"));
 const dup = compressOutput(("same line repeated\n".repeat(300)) + "error: boom at src/q.js:3:1\n", { command: "npm run build" });
-assert.ok(dup.text.includes("error: boom at src/q.js:3:1") && dup.text.includes("repeated 299 more times"));
+// Pre-filter +/-3 context pins the 3 lines immediately before error:; remaining 297 collapse to 1 + 296 more
+assert.ok(dup.text.includes("error: boom at src/q.js:3:1") && dup.text.includes("repeated 296 more times"));
 assert.equal(isProtectedLine("    at foo (bar.js:1:2)"), true);
 assert.equal(isProtectedLine("just prose"), false);
 
@@ -7051,18 +7125,33 @@ const diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,400 +1,400 @@\n" + Arr
 const d = compressOutput(diff, { command: "git diff" });
 assert.ok(d.compressed && d.text.includes("-old value") && d.text.includes("+new value") && d.text.includes("@@ -1,400"));
 
-// 4. optional rtk: env/PATH discovery, no hardcoded locations, narrow rewrite
-const fake = new Set([path.join("/opt/tools", process.platform === "win32" ? "rtk.exe" : "rtk")]);
-const exists = (p) => fake.has(p) || fake.has(path.normalize(p));
-assert.equal(detectRtkBinary({ env: {}, platform: process.platform, existsSync: exists }), null);
-const viaPath = detectRtkBinary({ env: { PATH: ["/usr/bin", "/opt/tools"].join(path.delimiter) }, platform: process.platform, existsSync: exists });
+// 4. optional rtk: env/PATH discovery, no hardcoded locations, safe quoting, narrow rewrite
+const fakeBin = path.join("/opt/tools", process.platform === "win32" ? "rtk.exe" : "rtk");
+const customBin = process.platform === "win32" ? "C:\\custom\\rtk.exe" : "/custom/rtk";
+const fakeStat = (p) => {
+  const norm = path.normalize(p);
+  if (norm === path.normalize(fakeBin) || norm === path.normalize(customBin)) {
+    return { isFile: () => true };
+  }
+  if (norm === ".") return { isFile: () => false };
+  const e = new Error("ENOENT");
+  e.code = "ENOENT";
+  throw e;
+};
+const fakeAccess = () => {};
+assert.equal(detectRtkBinary({ env: {}, platform: process.platform, statSync: fakeStat, accessSync: fakeAccess }), null);
+assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: "." }, platform: process.platform, statSync: fakeStat, accessSync: fakeAccess }), null);
+const viaPath = detectRtkBinary({ env: { PATH: ["/usr/bin", "/opt/tools"].join(path.delimiter) }, platform: process.platform, statSync: fakeStat, accessSync: fakeAccess });
 assert.equal(viaPath && viaPath.source, "path");
-assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: "/custom/rtk" }, existsSync: (p) => p === "/custom/rtk" }).source, "env");
-assert.equal(rewriteCommandForRtk("git status", viaPath), "rtk git status");
-for (const bad of ["git status && rm -rf x", "git push origin main", "ls | sort", 'git log "--format=%H"', "npm test", "git diff; whoami"]) {
+assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: customBin }, platform: process.platform, statSync: fakeStat, accessSync: fakeAccess }).source, "env");
+assert.equal(rewriteCommandForRtk("git status", viaPath), `${viaPath.path} git status`);
+for (const bad of ["git status && rm -rf x", "git push origin main", "ls | sort", 'git log "--format=%H"', "npm test", "git diff; whoami", "git diff"]) {
   assert.equal(rewriteCommandForRtk(bad, viaPath), null, `must not rewrite: ${bad}`);
 }
-assert.equal(rewriteCommandForRtk("git status", { path: "C:/with space/rtk.exe", source: "env" }), null);
+const quotedWin = rewriteCommandForRtk("git status", { path: "D:/with space/rtk.exe", source: "env" }, { platform: "win32" });
+assert.equal(quotedWin, "& 'D:/with space/rtk.exe' git status");
+const quotedPosix = rewriteCommandForRtk("git status", { path: "/opt/with space/rtk", source: "env" }, { platform: "linux" });
+assert.equal(quotedPosix, "'/opt/with space/rtk' git status");
 const src = fs.readFileSync(fileURLToPath("__OC_URI__"), "utf8");
 assert.ok(!/["'`](?:[A-Za-z]:[\\/]|\/home\/|\/Users\/)/.test(src), "compressor must not hardcode absolute paths");
 
@@ -7114,7 +7203,7 @@ console.log("V25_PHASE1_SUITE39_JS_OK");
     Write-Host '--- Suite 40: v2.5 Phase 2 Provider Admission Gates (tos_policy / hard_stop_verified) ---' -ForegroundColor Cyan
     $v25AlPath = Join-Path $SourceRoot 'workflow\allowlist.json'
     $v25Al = Get-Content $v25AlPath -Raw | ConvertFrom-Json
-    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare', 'runcrate')) {
+    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare', 'runcrate', 'sambanova')) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $perm).Status -eq 'Blocked') "provider '$perm' is permanently blocked"
     }
     foreach ($cand in @('vaaya', 'ovhcloud')) {
@@ -7125,20 +7214,32 @@ console.log("V25_PHASE1_SUITE39_JS_OK");
     }
     Assert-True ($v25Al.provider_policies.ovhcloud.send_authorization_header -eq $false) 'ovhcloud policy sends NO Authorization header'
     Assert-True ($v25Al.provider_policies.ovhcloud.role -eq 'emergency_tail_only') 'ovhcloud is emergency-tail only'
+    Assert-True ($v25Al.provider_policies.ovhcloud.allow_primary -eq $false) 'ovhcloud blocks primary routing'
     Assert-True ($v25Al.provider_policies.vaaya.limits.tokens_per_day -eq 200000) 'vaaya documented daily token limit recorded'
-    Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider 'opencode').Status -eq 'Admitted') 'legacy providers without admission field stay admitted'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider 'opencode').Status -eq 'Admitted') 'explicitly migrated opencode provider is admitted'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider 'unknown-future-provider').Status -eq 'Blocked') 'unknown provider fails closed (Blocked)'
     $v25Fake = [pscustomobject]@{ provider_policies = [pscustomobject]@{
-        a = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true }
-        b = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $false }
-        c = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'unverified'; hard_stop_verified = $true }
-        d = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'avoid'; hard_stop_verified = $true }
+        a = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false }
+        b = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $false; card_required = $false; billing_required = $false }
+        c = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'unverified'; hard_stop_verified = $true; card_required = $false; billing_required = $false }
+        d = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'avoid'; hard_stop_verified = $true; card_required = $false; billing_required = $false }
         e = [pscustomobject]@{ admission = 'weird' }
+        f = [pscustomobject]@{ notes = 'legacy without admission' }
+        g = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = 'true'; card_required = $false; billing_required = $false }
+        h = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $true; billing_required = $false }
+        i = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false; kyc_required = $true }
+        j = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false; retired = $true }
     } }
-    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'a').Status -eq 'Admitted') 'admitted needs tos allowed + hard stop: full pass admitted'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'a').Status -eq 'Admitted') 'admitted needs tos allowed + hard stop + typed booleans: full pass admitted'
     Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'b').Status -eq 'Blocked') 'admitted without hard_stop_verified is blocked'
     Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'c').Status -eq 'Blocked') 'admitted without tos allowed is blocked'
     Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'd').Status -eq 'Blocked') 'tos_policy=avoid is blocked'
     Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'e').Status -eq 'Blocked') 'unknown admission value fails closed'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'f').Status -eq 'Blocked') 'policy without admission field fails closed'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'g').Status -eq 'Blocked') 'string "true" masquerading as boolean hard_stop_verified is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'h').Status -eq 'Blocked') 'admitted with card_required=true is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'i').Status -eq 'Blocked') 'admitted with kyc_required=true is blocked'
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Fake -Provider 'j').Status -eq 'Blocked') 'admitted with retired=true is blocked'
     $v25Gate = Test-AllowedModelRef -ModelRef 'vaaya/openai/gpt-oss-120b:free' -Allowlist $v25Al -PresetName 'strict-free-no-copilot'
     Assert-True (-not $v25Gate.Valid) 'Test-AllowedModelRef rejects models from non-admitted providers'
     foreach ($mp in $v25Al.models.PSObject.Properties) {
@@ -7273,6 +7374,7 @@ srv.listen(0, "127.0.0.1", () => {
 '@
         Write-Utf8NoBom -Path $mockOrScript -Content $mockOrBody
         $childArgs = @($psBaseArgs) + @('-File', $connectScript, '-ConfigRoot', $SourceRoot, '-Group', 'OmniRoute', '-CliPath', $dummyCli, '-WhatIf', '-OmniRouteEndpoint')
+        $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = 'true'
         $prevErrPref = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
@@ -7282,6 +7384,35 @@ srv.listen(0, "127.0.0.1", () => {
             $ErrorActionPreference = $prevErrPref
         }
         Assert-True (($orLiveExit -eq 0) -and ($orLiveOut -match 'live /v1/models probe succeeded') -and ($orLiveOut -match 'WHATIF')) 'connect-free-providers.ps1 -Group OmniRoute passes live /v1/models probe with opt-in'
+
+        # 42c-bad. Invalid JSON /v1/models response must fail closed
+        $mockOrBadScript = Join-Path $tempRoot 'mock-omniroute-bad.mjs'
+        $mockOrBadBody = @'
+import http from "node:http";
+import { spawn } from "node:child_process";
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/plain", "Connection": "close" });
+  res.end("NOT_JSON_RESPONSE");
+});
+srv.listen(0, "127.0.0.1", () => {
+  const port = srv.address().port;
+  const child = spawn(process.argv[2], [...process.argv.slice(3, -1), `http://127.0.0.1:${port}/v1`], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d.toString()));
+  child.stderr.on("data", (d) => (out += d.toString()));
+  child.on("close", (code) => { srv.close(); process.stdout.write(out); process.exit(code === 0 ? 0 : 1); });
+});
+'@
+        Write-Utf8NoBom -Path $mockOrBadScript -Content $mockOrBadBody
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $orBadOut = (& $nodeCmd.Source $mockOrBadScript $psExe @childArgs 'PLACEHOLDER' 2>&1 | Out-String)
+            $orBadExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True ($orBadExit -ne 0) 'connect-free-providers.ps1 -Group OmniRoute fails closed on invalid JSON /v1/models response'
     } finally {
         if ($null -eq $prevOmniEnv) { Remove-Item Env:OPENCODE_OMNIROUTE_FREE_CONFIRMED -ErrorAction SilentlyContinue } else { $env:OPENCODE_OMNIROUTE_FREE_CONFIRMED = $prevOmniEnv }
     }
@@ -7456,8 +7587,2597 @@ console.log("V25_PHASE3_SUITE42_JS_OK");
     Assert-True (($v25P3Exit -eq 0) -and ($v25P3Out -match 'V25_PHASE3_SUITE42_JS_OK')) ("v2.5 Phase-3 multi-key pool cooldown isolation passed ($($v25P3Out.Trim()))")
 
 
+    Write-Host '--- Suite 43: v2.5 Phase 4 Daily Quota, Compression Benchmark, Hillclimb & Feature Proof ---' -ForegroundColor Cyan
+    $v25P4Cfg = Join-Path $tempRoot 'v25-p4-cfg'
+    $v25P4Lib = Join-Path $v25P4Cfg 'lib'
+    New-Item -ItemType Directory -Path $v25P4Lib -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination $v25P4Lib -Force
+
+    # 43a. summarizeDailyQuotaUsage unit tests
+    $v25P4TelUri = ([System.Uri]::new((Join-Path $v25P4Lib 'telemetry.js'))).AbsoluteUri
+    $v25P4Mjs = Join-Path $tempRoot 'test-v25-phase4.mjs'
+    $v25P4Body = @'
+import assert from "node:assert/strict";
+import { summarizeDailyQuotaUsage, summarizeTelemetry } from "__TEL_URI__";
+
+const events = [
+  { ts: "2026-12-23T08:00:00Z", event: "auto_route", data: { target: "openrouter/model-a:free", totalTokens: 1200 } },
+  { ts: "2026-12-23T09:00:00Z", event: "fallback_dispatched", data: { newModel: "openrouter/model-b:free", inputTokens: 800, outputTokens: 200 } },
+  { ts: "2026-12-23T10:00:00Z", event: "tool_output_compressed", data: { tokens_saved_estimate: 500 } },
+  { ts: "2026-12-23T11:00:00Z", event: "auto_route", data: { target: "vaaya/gpt-oss-120b:free", totalTokens: 50000 } },
+  { ts: "2026-12-22T23:59:59Z", event: "auto_route", data: { target: "openrouter/old:free", totalTokens: 99999 } },
+];
+
+const dq = summarizeDailyQuotaUsage(events, {
+  dayUtc: "2026-12-23",
+  providerLimits: {
+    openrouter: { rpd: 50 },
+    vaaya: { tpd: 200000 },
+  },
+});
+assert.equal(dq.dayUtc, "2026-12-23");
+assert.equal(dq.approximate, true);
+assert.match(dq.disclaimer, /Approximate/i);
+assert.equal(dq.totals.requests, 3, "yesterday event must be excluded");
+assert.equal(dq.totals.estimatedTokens, 52200);
+assert.equal(dq.totals.tokensSavedEstimate, 500);
+assert.equal(dq.byProvider.openrouter.requests, 2);
+assert.equal(dq.byProvider.openrouter.pctOfDailyRequests, 4);
+assert.equal(dq.byProvider.vaaya.pctOfDailyTokens, 25);
+
+const fullSum = summarizeTelemetry(events, { dayUtc: "2026-12-23", providerLimits: { openrouter: { rpd: 50 } } });
+assert.equal(fullSum.dailyQuota.byProvider.openrouter.requests, 2);
+console.log("V25_PHASE4_SUITE43_JS_OK");
+'@
+    $v25P4Body = $v25P4Body.Replace('__TEL_URI__', $v25P4TelUri)
+    Write-Utf8NoBom -Path $v25P4Mjs -Content $v25P4Body
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $v25P4Out = (& $nodeCmd.Source $v25P4Mjs 2>&1 | Out-String)
+        $v25P4Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($v25P4Exit -eq 0) -and ($v25P4Out -match 'V25_PHASE4_SUITE43_JS_OK')) ("v2.5 Phase-4 summarizeDailyQuotaUsage passed ($($v25P4Out.Trim()))")
+
+    # 43b. factory-status.ps1 -Json includes compression & dailyQuota
+    $fsScriptP4 = Join-Path $SourceRoot 'workflow\factory-status.ps1'
+    $fsRawP4 = (& $psExe @psBaseArgs -File $fsScriptP4 -ConfigRoot $SourceRoot -ProjectDir $SourceRoot -OfflineCatalogOnly -Json 2>&1 | Out-String)
+    $fsObjP4 = $fsRawP4 | ConvertFrom-Json
+    Assert-True (($null -ne $fsObjP4.telemetry.compression) -and ($null -ne $fsObjP4.telemetry.dailyQuota) -and ($fsObjP4.telemetry.dailyQuota.approximate -eq $true)) 'factory-status.ps1 -Json exposes telemetry.compression and approximate telemetry.dailyQuota'
+
+    # 43c. workflow/compression-benchmark.mjs --json invariants
+    $benchScriptP4 = Join-Path $SourceRoot 'workflow\compression-benchmark.mjs'
+    $benchRawP4 = (& $nodeCmd.Source $benchScriptP4 --json 2>&1 | Out-String)
+    $benchExitP4 = $LASTEXITCODE
+    $benchObjP4 = $benchRawP4 | ConvertFrom-Json
+    Assert-True (($benchExitP4 -eq 0) -and ($benchObjP4.allProtectedLinesKept -eq $true) -and ($benchObjP4.shellSummary.reductionPct -ge 60) -and ($benchObjP4.cavemanComparison.reductionPct -ge 45)) "compression-benchmark.mjs verified (shell=$($benchObjP4.shellSummary.reductionPct)%, caveman=$($benchObjP4.cavemanComparison.reductionPct)%, protected=100%)"
+
+    # 43d. install-community-skills.ps1 -List exposes design-hillclimb
+    $icsListP4 = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\install-community-skills.ps1') -List 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($icsListP4 -match 'design-hillclimb')) 'install-community-skills.ps1 -List includes design-hillclimb'
+
+    # 43e. v24-feature-proof.ps1 read-only run succeeds
+    $fpScriptP4 = Join-Path $SourceRoot 'workflow\v24-feature-proof.ps1'
+    $fpOutP4 = (& $psExe @psBaseArgs -File $fpScriptP4 -ConfigRoot $SourceRoot -ProjectDir $SourceRoot 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($fpOutP4 -match 'Checkpoint 2\.0, Watchdog, Skill Router')) 'v24-feature-proof.ps1 executes read-only and passes module checks'
+
+
+    Write-Host '--- Suite 44: Round 008 v2.5 Final Audit Remediation (Comprehensive Behavioral Matrix) ---' -ForegroundColor Cyan
+    $r8Root = Join-Path $tempRoot 'r8-suite44'
+    $r8Cfg = Join-Path $r8Root 'cfg'
+    $r8Proj = Join-Path $r8Root 'proj'
+    $r8RootA = Join-Path $r8Proj 'proj-a'
+    $r8RootB = Join-Path $r8Proj 'proj-b'
+    $r8Undecl = Join-Path $r8Proj 'proj-undeclared'
+    $r8BinDir = Join-Path $r8Root 'bin with spaces'
+    New-Item -ItemType Directory -Path (Join-Path $r8Cfg 'lib'), (Join-Path $r8Cfg 'plugins'), (Join-Path $r8Cfg 'workflow'), (Join-Path $r8Proj '.opencode\work\a'), (Join-Path $r8Proj '.opencode\work\b'), $r8RootA, $r8RootB, $r8Undecl, $r8BinDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $r8Cfg 'lib') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'plugins\*.js') -Destination (Join-Path $r8Cfg 'plugins') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $r8Cfg 'workflow\allowlist.json') -Force
+    Write-Utf8NoBom -Path (Join-Path $r8Proj '.opencode\work\a\STATE.md') -Content ("- Deliverable Root: " + $r8RootA)
+    Write-Utf8NoBom -Path (Join-Path $r8Proj '.opencode\work\b\STATE.md') -Content ("- Deliverable Root: " + $r8RootB)
+    Write-Utf8NoBom -Path (Join-Path $r8RootB 'notes.txt') -Content 'declared-secret-note'
+    Write-Utf8NoBom -Path (Join-Path $r8Cfg 'opencode-fallback.jsonc') -Content '{"enabled":true,"active_preset":"strict-free-no-copilot","cooldown_seconds":120,"timeout_seconds":30,"max_fallback_attempts":4,"retry_on_errors":[429,503],"fallback_models":["nvidia/moonshotai/kimi-k3.1-pro","opencode/flint-v1.1-free"]}'
+    Write-Utf8NoBom -Path (Join-Path $r8Proj '.opencode\opencode-fallback.jsonc') -Content '{"active_preset":"free-plus-copilot","max_fallback_attempts":99,"fallback_models":["mistral/demo","omniroute/demo","ollama/demo","cloudflare-ai/demo","ovhcloud/demo","opencode/flint-v1.1-free"]}'
+
+    $r8FakeRtkPath = Join-Path $r8BinDir 'rtk.cmd'
+    Write-Utf8NoBom -Path $r8FakeRtkPath -Content "@echo off`r`nexit /b 0`r`n"
+
+    $r8Mjs = Join-Path $r8Root 'suite44.mjs'
+    $r8PluginUri = ([System.Uri]::new((Join-Path $r8Cfg 'plugins\factory-auto-router.js'))).AbsoluteUri
+    $r8CdUri = ([System.Uri]::new((Join-Path $r8Cfg 'lib\cooldown-fallback.js'))).AbsoluteUri
+    $r8OcUri = ([System.Uri]::new((Join-Path $r8Cfg 'lib\output-compressor.js'))).AbsoluteUri
+    $r8TelUri = ([System.Uri]::new((Join-Path $r8Cfg 'lib\telemetry.js'))).AbsoluteUri
+    $r8AlJsonPath = (Join-Path $r8Cfg 'workflow\allowlist.json').Replace('\', '\\')
+    $r8Body = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import plugin from "__PLUGIN_URI__";
+import {
+  evaluateProviderAdmission,
+  validateRuntimeModelAdmission,
+  readFallbackConfig,
+  planUnifiedFallback,
+  loadCooldownState,
+  sendProviderHttpRequest,
+  PERMANENTLY_EXCLUDED_PROVIDERS,
+  hashKeyId,
+  parseKeyPoolFromEnv,
+} from "__CD_URI__";
+import {
+  compressOutput,
+  compressToolResult,
+  detectRtkBinary,
+  rewriteCommandForRtk,
+  isConfirmedRtkLaunchFailure,
+} from "__OC_URI__";
+import {
+  toUtcDayString,
+  extractTelemetryProvider,
+  readTelemetryEventsForDay,
+  summarizeDailyQuotaUsage,
+  readRecentTelemetryEvents,
+} from "__TEL_URI__";
+
+const cfgRoot = "__CFG__";
+const projDir = "__PROJ__";
+const rootA = "__ROOTA__";
+const rootB = "__ROOTB__";
+const rootUndecl = "__UNDECL__";
+const fakeRtk = "__FAKERTK__";
+const realAllow = JSON.parse(fs.readFileSync("__AL_PATH__", "utf8"));
+
+// --- 1. P1-01 Compressor integrity (duplicates, extensionless, exits, @@, 700-add diff, ANSI, stderr, +/-3 context) ---
+const noisyPrefix = Array.from({ length: 120 }, (_, i) => `    \u2713 pass case ${i} (2 ms)`).join("\n") + "\n";
+const dupErr = "error: identical boom message";
+const sampleDiag =
+  noisyPrefix +
+  [
+    "ctx_before_3", "ctx_before_2", "ctx_before_1",
+    dupErr, dupErr, dupErr,
+    "ctx_after_1", "ctx_after_2", "ctx_after_3",
+    "Makefile:37: recipe for target 'all' failed",
+    "file:45: undefined ref",
+    "Process exited with exit 137",
+    "child failed exit: 2",
+    "@@",
+    "\u001b[31mFAIL\u001b[0m src/ansi.test.js:12:4",
+    "longline " + "x".repeat(500) + " error TS9999: bad type",
+  ].join("\n") +
+  "\n" +
+  noisyPrefix;
+const compRes = compressOutput(sampleDiag, { command: "npm test", exitCode: 0 });
+assert.equal((compRes.text.match(/error: identical boom message/g) || []).length, 3, "must keep all 3 identical error occurrences");
+for (const token of ["Makefile:37", "file:45", "exit 137", "exit: 2", "@@", "src/ansi.test.js:12:4", "TS9999", "ctx_before_3", "ctx_after_3"]) {
+  assert.ok(compRes.text.includes(token), `compressor dropped protected/context token: ${token}`);
+}
+// 700-addition git diff keeps ALL 700 additions
+const diff700 = [
+  "diff --git a/big.js b/big.js",
+  "--- a/big.js",
+  "+++ b/big.js",
+  "@@ -1,1 +1,700 @@",
+  ...Array.from({ length: 700 }, (_, i) => `+const addLine_${i} = ${i};`),
+].join("\n");
+const d700 = compressOutput(diff700, { command: "git diff" });
+for (let i = 0; i < 700; i++) {
+  assert.ok(d700.text.includes(`+const addLine_${i} = ${i};`), `git diff lost addition ${i}`);
+}
+// Nonzero / stderr conservative mode preserves diagnostics
+const failDiag = "noise line\n".repeat(120) + "stderr: failure detail\n" + "more line\n".repeat(80);
+const stderrRes = compressToolResult({ output: failDiag, stderr: "stderr: warning!", metadata: { exit: 1, tag: "keep" } }, { command: "npm test", env: {} });
+assert.equal(stderrRes.result.metadata.exit, 1);
+assert.equal(stderrRes.result.metadata.tag, "keep");
+assert.ok(stderrRes.result.output.includes("stderr: failure detail"));
+// OPENCODE_OUTPUT_COMPRESSION=off disables compression completely
+const offRes = compressToolResult({ output: sampleDiag, metadata: { exit: 0 } }, { command: "npm test", env: { OPENCODE_OUTPUT_COMPRESSION: "off" } });
+assert.equal(offRes.stats, null);
+assert.equal(offRes.result.output, sampleDiag);
+
+// --- 2. P1-05 RTK detection (missing, directory, broken, spaces) & launch-failure classifier ---
+assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: "." } }), null, "directory '.' must be rejected");
+assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: cfgRoot } }), null, "directory path must be rejected");
+assert.equal(detectRtkBinary({ env: { OPENCODE_RTK_BIN: path.join(cfgRoot, "nonexistent-rtk.exe") } }), null);
+assert.equal(isConfirmedRtkLaunchFailure(null, Object.assign(new Error("spawn ENOENT"), { code: "ENOENT", syscall: `spawn ${fakeRtk}`, path: fakeRtk }), { rtkPath: fakeRtk }), true);
+assert.equal(isConfirmedRtkLaunchFailure(null, Object.assign(new Error("ENOENT"), { code: "ENOENT" }), { rtkPath: fakeRtk }), false, "bare ENOENT without spawn syscall/path must never trigger retry");
+assert.equal(isConfirmedRtkLaunchFailure({ output: "'rtk' is not recognized as an internal or external command", metadata: { exit: 1 } }, null, { rtkPath: fakeRtk }), false, "text fragment alone must never trigger retry");
+assert.equal(isConfirmedRtkLaunchFailure({ output: "spawn failed", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", syscall: `spawn ${fakeRtk}`, executable: fakeRtk } }, null, { rtkPath: fakeRtk }), true);
+assert.equal(isConfirmedRtkLaunchFailure({ output: "spawn failed", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", executable: fakeRtk } }, null, { rtkPath: fakeRtk }), false, "metadata launchFailed with executable but missing syscall must never trigger retry");
+assert.equal(isConfirmedRtkLaunchFailure({ output: "spawn failed", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT" } }, null, { rtkPath: fakeRtk }), false, "metadata launchFailed without executable path must never trigger retry");
+assert.equal(isConfirmedRtkLaunchFailure({ output: "fatal: not a git repository", metadata: { exit: 128 } }), false);
+assert.equal(isConfirmedRtkLaunchFailure(null, new Error("network timeout")), false);
+
+// --- 3. P0-01 / P0-02 Admission parity, permanent exclusions, Cloudflare & project-local override blocking ---
+const fbMerged = readFallbackConfig(cfgRoot, projDir);
+assert.equal(fbMerged.active_preset, "strict-free-no-copilot", "project-local config must not override global active_preset");
+assert.equal(fbMerged.max_fallback_attempts, 4, "project-local config must not raise global max_fallback_attempts");
+for (const excl of ["axforge", "aion", "siliconflow-cn", "mistral", "huggingface", "ollama-cloud", "cerebras", "github-models", "agy", "kiro", "t3-web", "logfare", "sambanova"]) {
+  assert.ok(PERMANENTLY_EXCLUDED_PROVIDERS.has(excl), `missing permanent exclusion: ${excl}`);
+  assert.equal(evaluateProviderAdmission(realAllow, excl, { env: {}, checkEnv: true }).status, "Blocked");
+}
+// Missing provider_policies fails closed
+assert.equal(evaluateProviderAdmission({ models: {}, presets: {} }, "opencode", { env: {} }).status, "Blocked");
+assert.equal(evaluateProviderAdmission(realAllow, "unknown-xyz", { env: {} }).status, "Blocked");
+// Synthetic fallback rejecting forbidden/unadmitted providers even WITH matching availableModels
+const availWithBad = new Map([
+  ["mistral/demo", new Set()],
+  ["omniroute/demo", new Set()],
+  ["ollama/demo", new Set()],
+  ["cloudflare-ai/demo", new Set()],
+  ["ovhcloud/demo", new Set()],
+]);
+const badPlan = planUnifiedFallback({
+  currentModel: "opencode/flint-v1.1-free",
+  fallbackConfig: { enabled: true, active_preset: "strict-free-no-copilot", fallback_models: ["mistral/demo", "omniroute/demo", "ollama/demo", "cloudflare-ai/demo", "ovhcloud/demo"] },
+  allowlist: realAllow,
+  availableModels: availWithBad,
+  env: {},
+});
+assert.equal(badPlan.success, false, "all disallowed fallback candidates must be rejected even when in live catalog");
+assert.equal(badPlan.rejectedCount, 5);
+// Cloudflare paid-only & unknown paid-status models rejected
+const cfSynth = JSON.parse(JSON.stringify(realAllow));
+cfSynth.provider_policies["cloudflare-ai"] = {
+  ...cfSynth.provider_policies["cloudflare-ai"],
+  admission: "admitted",
+  tos_policy: "allowed",
+  hard_stop_verified: true,
+  card_required: false,
+  billing_required: false,
+};
+cfSynth.models["cloudflare-ai/@cf/moonshotai/kimi-k2.6"] = { cost_class: "zero_billing" };
+cfSynth.models["cloudflare-ai/@cf/deepseek-ai/deepseek-v4-pro-0813"] = { cost_class: "zero_billing" };
+assert.equal(validateRuntimeModelAdmission("cloudflare-ai/@cf/moonshotai/kimi-k2.6", { allowlist: cfSynth, env: {} }).code, "EXCLUDED_PAID_MODEL");
+assert.equal(validateRuntimeModelAdmission("cloudflare-ai/@cf/deepseek-ai/deepseek-v4-pro-0813", { allowlist: cfSynth, env: {} }).code, "EXCLUDED_PAID_MODEL");
+assert.equal(validateRuntimeModelAdmission("cloudflare-ai/@cf/unlisted/unknown", { allowlist: cfSynth, env: {} }).code, "MODEL_NOT_ALLOWLISTED");
+// OVHcloud emergency-tail only (cannot be primary)
+const ovhSynth = JSON.parse(JSON.stringify(realAllow));
+ovhSynth.provider_policies.ovhcloud = {
+  ...ovhSynth.provider_policies.ovhcloud,
+  admission: "admitted",
+  tos_policy: "allowed",
+  hard_stop_verified: true,
+  card_required: false,
+  billing_required: false,
+};
+ovhSynth.models["ovhcloud/demo"] = { cost_class: "zero_billing" };
+assert.equal(validateRuntimeModelAdmission("ovhcloud/demo", { allowlist: ovhSynth, env: {}, isPrimary: true }).code, "EMERGENCY_TAIL_ONLY");
+assert.equal(validateRuntimeModelAdmission("ovhcloud/demo", { allowlist: ovhSynth, env: {}, isPrimary: false }).valid, true);
+
+// --- 4. P1-04 OVHcloud loopback anonymous HTTP mock (Authorization MUST be absent!) ---
+let receivedAuth = "UNSET";
+const ovhSrv = http.createServer((req, res) => {
+  receivedAuth = req.headers.authorization;
+  res.writeHead(200, { "Content-Type": "application/json", "Connection": "close" });
+  res.end(JSON.stringify({ ok: true }));
+});
+await new Promise((resolve) => ovhSrv.listen(0, "127.0.0.1", resolve));
+try {
+  const port = ovhSrv.address().port;
+  const resp = await sendProviderHttpRequest({
+    url: `http://127.0.0.1:${port}/chat/completions`,
+    providerID: "ovhcloud",
+    allowlist: realAllow,
+    headers: { Authorization: "Bearer SHOULD_BE_STRIPPED", "X-Api-Key": "STRIP_ME" },
+    secret: "ALSO_STRIP_ME",
+    method: "POST",
+    body: { ping: true },
+  });
+  assert.equal(resp.status, 200);
+  assert.equal(receivedAuth, undefined, "OVHcloud anonymous transport must omit Authorization header entirely");
+} finally {
+  ovhSrv.close();
+}
+
+// --- 5. Live plugin integration: Shell sentinel + RTK launch fallback + Multi-key routing + Maestro isolation ---
+const rawKey1 = "pool-live-key-ALPHA-1111";
+const rawKey2 = "pool-live-key-BETA-2222";
+const prevPoolEnv = process.env.OPENCODE_KEY_POOL_NVIDIA;
+const prevRtkEnv = process.env.OPENCODE_RTK_BIN;
+const prevRtkRewrite = process.env.OPENCODE_RTK_REWRITE;
+const prevOff = process.env.OPENCODE_OUTPUT_COMPRESSION;
+process.env.OPENCODE_KEY_POOL_NVIDIA = `${rawKey1},${rawKey2}`;
+delete process.env.OPENCODE_OUTPUT_COMPRESSION;
+
+const hooks = {};
+const switched = [];
+const sessions = {
+  "s-mk-1": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+  "s-mk-2": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+  "s-adm": { agent: "executor", model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" } },
+  "s-maestro": { agent: "maestro", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+  "s-exec": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+  "s-aud": { agent: "auditor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+};
+let eventPush = null;
+const eventQueue = [];
+const shellCalls = [];
+const sentinel = "SENTINEL_RAW_OUTPUT_884422";
+const tools = [
+  {
+    id: "shell",
+    name: "shell",
+    execute: async (inp) => {
+      shellCalls.push(String(inp.command || ""));
+      if (String(inp.command || "").includes("ambiguous")) {
+        throw new Error("ambiguous runtime crash");
+      }
+      if (String(inp.command || "").includes("bare-enoent")) {
+        const e = new Error("ENOENT");
+        e.code = "ENOENT";
+        throw e;
+      }
+      if (String(inp.command || "").includes("rtk.cmd")) {
+        const e = new Error("spawn ENOENT");
+        e.code = "ENOENT";
+        e.syscall = `spawn ${fakeRtk}`;
+        e.path = fakeRtk;
+        throw e;
+      }
+      return {
+        output: "    \u2713 ok (1 ms)\n".repeat(250) + `${sentinel} error: kept diag\n`,
+        metadata: { exit: 0, keepMeta: 42 },
+      };
+    },
+  },
+  { id: "read", name: "read", execute: async () => ({ ok: true }) },
+  { id: "write", name: "write", execute: async () => ({ ok: true }) },
+];
+const ctx = {
+  location: { directory: projDir },
+  session: {
+    hook: async (name, fn) => { hooks[name] = fn; return { dispose() {} }; },
+    get: async ({ sessionID }) => sessions[sessionID] || null,
+    switchModel: async ({ sessionID, model }) => {
+      switched.push({ sessionID, model });
+      if (sessions[sessionID]) sessions[sessionID].model = model;
+    },
+    wait: async () => {},
+    prompt: async () => {},
+    interrupt: async () => ({ interrupted: true }),
+  },
+  event: {
+    subscribe: async function* () {
+      while (true) {
+        if (eventQueue.length > 0) yield eventQueue.shift();
+        else await new Promise((r) => { eventPush = r; });
+      }
+    },
+  },
+  tool: {
+    transform: async (fn) => {
+      fn({
+        list: () => tools,
+        update: (id, u) => { const t = tools.find((x) => x.id === id); if (t) u(t); },
+      });
+      return { dispose() {} };
+    },
+  },
+  provider: {
+    transform: async () => ({ dispose() {} }),
+  },
+};
+
+const dispose = await plugin.setup(ctx);
+try {
+  // 5a. Shell hook sentinel absence + metadata preservation
+  const shellTool = tools.find((t) => t.id === "shell");
+  const shRes = await shellTool.execute({ command: "npm test", workdir: rootA }, { sessionID: "s-exec" });
+  assert.ok(shRes.output.includes(sentinel), "sentinel error line kept in returned tool output");
+  assert.equal(shRes.metadata.keepMeta, 42, "shell metadata preserved");
+  const telAfterShell = readRecentTelemetryEvents(cfgRoot, { limit: 200 });
+  assert.ok(!JSON.stringify(telAfterShell).includes(sentinel), "raw sentinel output MUST NOT leak into telemetry JSONL");
+
+  // 5b. OPENCODE_OUTPUT_COMPRESSION=off disables both RTK rewrite and JS compression
+  process.env.OPENCODE_RTK_BIN = fakeRtk;
+  process.env.OPENCODE_RTK_REWRITE = "true";
+  process.env.OPENCODE_OUTPUT_COMPRESSION = "off";
+  shellCalls.length = 0;
+  const offRun = await shellTool.execute({ command: "git status", workdir: rootA }, { sessionID: "s-exec" });
+  assert.equal(shellCalls.length, 1);
+  assert.ok(!shellCalls[0].includes("rtk.cmd"), "kill switch must disable RTK rewrite too");
+  assert.ok(offRun.output.length > 3000, "kill switch must skip JS compression");
+  delete process.env.OPENCODE_OUTPUT_COMPRESSION;
+
+  // 5c. Confirmed structured RTK launch failure falls back ONCE to original read-only command
+  shellCalls.length = 0;
+  const fbRun = await shellTool.execute({ command: "git status", workdir: rootA }, { sessionID: "s-exec" });
+  assert.equal(shellCalls.length, 2, "must fall back once after confirmed launch failure");
+  assert.ok(shellCalls[0].includes("rtk.cmd") && shellCalls[1] === "git status");
+  assert.ok(fbRun.output.includes(sentinel));
+
+  // 5c-neg. Bare ENOENT without spawn syscall or exact executable path MUST NOT re-execute
+  shellCalls.length = 0;
+  await assert.rejects(() => shellTool.execute({ command: "git status bare-enoent", workdir: rootA }, { sessionID: "s-exec" }));
+  assert.equal(shellCalls.length, 1, "bare ENOENT without launch identity must NOT trigger fallback re-execution");
+
+  // 5d. Ambiguous failure does NOT re-execute command
+  shellCalls.length = 0;
+  await assert.rejects(() => shellTool.execute({ command: "git status ambiguous", workdir: rootA }, { sessionID: "s-exec" }));
+  assert.equal(shellCalls.length, 1, "must NOT re-execute on ambiguous failure");
+  delete process.env.OPENCODE_RTK_REWRITE;
+  delete process.env.OPENCODE_RTK_BIN;
+
+  // 5e-plugin-adm. Real plugin dispatch rejects disallowed project-local models & routes only to admitted fallback
+  const pushEvt = (e) => { eventQueue.push(e); if (eventPush) { const fn = eventPush; eventPush = null; fn(); } };
+  switched.length = 0;
+  await hooks.context({ sessionID: "s-adm", agent: "executor", model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" } });
+  await hooks.retry({
+    sessionID: "s-adm",
+    agent: "executor",
+    model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" },
+    error: { status: 503, message: "service unavailable" },
+  });
+  pushEvt({ type: "session.execution.failed", data: { sessionID: "s-adm", agent: "executor", model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" }, error: { status: 503, message: "service unavailable" } } });
+  await new Promise((r) => setTimeout(r, 120));
+  const admSwitches = switched.filter((s) => s.sessionID === "s-adm");
+  assert.ok(admSwitches.length >= 1, "plugin must dispatch admitted fallback candidate");
+  for (const sw of admSwitches) {
+    assert.ok(!["mistral", "omniroute", "ollama", "cloudflare-ai", "ovhcloud"].includes(sw.model.providerID), `disallowed provider dispatched: ${sw.model.providerID}`);
+  }
+  assert.equal(`${admSwitches[0].model.providerID}/${admSwitches[0].model.id}`, "opencode/flint-v1.1-free");
+
+  // Verify model.request strips auth for ovhcloud
+  const ovhEvt = { sessionID: "s-ovh", providerID: "ovhcloud", headers: { Authorization: "Bearer leak" } };
+  hooks["model.request"](ovhEvt);
+  assert.equal(ovhEvt.headers.Authorization, undefined, "model.request must strip Authorization for ovhcloud");
+
+  // 5f. Real Maestro read-only declared-root access vs executor/auditor isolation via tool hooks
+  const readTool = tools.find((t) => t.id === "read");
+  const writeTool = tools.find((t) => t.id === "write");
+  await hooks.context({ sessionID: "s-maestro", agent: "maestro", model: { providerID: "opencode", id: "flint-v1.1-free" } });
+  await hooks.context({ sessionID: "s-exec", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
+  await hooks.context({ sessionID: "s-aud", agent: "auditor", model: { providerID: "opencode", id: "flint-v1.1-free" } });
+  // Bind each session strictly to activeRoot=rootA via its work slug STATE.md
+  await readTool.execute({ filePath: path.join(projDir, ".opencode", "work", "a", "STATE.md") }, { sessionID: "s-maestro" });
+  await readTool.execute({ filePath: path.join(projDir, ".opencode", "work", "a", "STATE.md") }, { sessionID: "s-exec" });
+  await readTool.execute({ filePath: path.join(projDir, ".opencode", "work", "a", "STATE.md") }, { sessionID: "s-aud" });
+  await assert.doesNotReject(() => readTool.execute({ filePath: path.join(rootB, "notes.txt") }, { sessionID: "s-maestro" }));
+  await assert.rejects(() => writeTool.execute({ filePath: path.join(rootB, "x.txt"), content: "no" }, { sessionID: "s-maestro" }));
+  await assert.rejects(() => readTool.execute({ filePath: path.join(rootUndecl, "x.txt") }, { sessionID: "s-maestro" }));
+  await assert.rejects(() => readTool.execute({ filePath: path.join(rootB, "notes.txt") }, { sessionID: "s-exec" }));
+  await assert.rejects(() => readTool.execute({ filePath: path.join(rootB, "notes.txt") }, { sessionID: "s-aud" }));
+} finally {
+  if (typeof dispose === "function") await dispose();
+}
+
+// 5e. Live Multi-Key Routing through isolated plugin instance (concurrent sessions, same-model key retry, fallback on exhaustion, persistence & expiry)
+const mkCfg = path.join(cfgRoot, "..", "r8-mk-cfg");
+const mkProj = path.join(cfgRoot, "..", "r8-mk-proj");
+fs.mkdirSync(path.join(mkCfg, "lib"), { recursive: true });
+fs.mkdirSync(path.join(mkCfg, "plugins"), { recursive: true });
+fs.mkdirSync(path.join(mkCfg, "workflow"), { recursive: true });
+fs.mkdirSync(mkProj, { recursive: true });
+for (const d of ["lib", "plugins"]) {
+  for (const f of fs.readdirSync(path.join(cfgRoot, d))) {
+    fs.copyFileSync(path.join(cfgRoot, d, f), path.join(mkCfg, d, f));
+  }
+}
+fs.writeFileSync(
+  path.join(mkCfg, "workflow", "allowlist.json"),
+  JSON.stringify({
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+    provider_policies: {
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
+    models: {
+      "nvidia/moonshotai/kimi-k3.1-pro": { cost_class: "zero_billing", family: "kimi", role_scores: { executor: 95 } },
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", family: "flint", role_scores: { executor: 80 } },
+    },
+  }),
+  "utf8"
+);
+fs.writeFileSync(
+  path.join(mkCfg, "opencode-fallback.jsonc"),
+  JSON.stringify({
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    cooldown_seconds: 120,
+    timeout_seconds: 30,
+    max_fallback_attempts: 4,
+    retry_on_errors: [429, 503],
+    fallback_models: ["nvidia/moonshotai/kimi-k3.1-pro", "opencode/flint-v1.1-free"],
+  }),
+  "utf8"
+);
+const mkPluginUrl = new URL(`file:///${path.join(mkCfg, "plugins", "factory-auto-router.js").replace(/\\/g, "/")}`).href;
+const mkPlugin = (await import(mkPluginUrl)).default;
+const mkHooks = {};
+const mkSwitched = [];
+const mkSessions = {
+  "s-mk-1": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+  "s-mk-2": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+};
+let mkEvtPush = null;
+const mkEvtQueue = [];
+const mkDispose = await mkPlugin.setup({
+  location: { directory: mkProj },
+  session: {
+    hook: async (name, fn) => { mkHooks[name] = fn; return { dispose() {} }; },
+    get: async ({ sessionID }) => mkSessions[sessionID] || null,
+    switchModel: async ({ sessionID, model }) => {
+      mkSwitched.push({ sessionID, model });
+      if (mkSessions[sessionID]) mkSessions[sessionID].model = model;
+    },
+    wait: async () => {},
+    prompt: async () => {},
+    interrupt: async () => ({ interrupted: true }),
+  },
+  event: {
+    subscribe: async function* () {
+      while (true) {
+        if (mkEvtQueue.length > 0) yield mkEvtQueue.shift();
+        else await new Promise((r) => { mkEvtPush = r; });
+      }
+    },
+  },
+  tool: { transform: async () => ({ dispose() {} }) },
+  provider: { transform: async () => ({ dispose() {} }) },
+});
+try {
+  const pushMk = (e) => { mkEvtQueue.push(e); if (mkEvtPush) { const fn = mkEvtPush; mkEvtPush = null; fn(); } };
+  await mkHooks.prompt({ sessionID: "s-mk-1", prompt: "implement feature A" });
+  await mkHooks.prompt({ sessionID: "s-mk-2", prompt: "implement feature B" });
+  const req1 = { sessionID: "s-mk-1", providerID: "nvidia", model: mkSessions["s-mk-1"].model, headers: {} };
+  const req2 = { sessionID: "s-mk-2", providerID: "nvidia", model: mkSessions["s-mk-2"].model, headers: {} };
+  mkHooks["model.request"](req1);
+  mkHooks["model.request"](req2);
+  assert.equal(req1.headers.Authorization, `Bearer ${rawKey1}`, "concurrent session 1 must receive key1");
+  assert.equal(req2.headers.Authorization, `Bearer ${rawKey2}`, "concurrent session 2 must receive key2");
+  assert.equal(process.env.OPENCODE_KEY_POOL_NVIDIA, `${rawKey1},${rawKey2}`, "process.env pool must never be mutated");
+  assert.equal(process.env.NVIDIA_API_KEY, undefined, "global NVIDIA_API_KEY must never be mutated");
+
+  // 429 on key1 -> cools key1 ONLY and retries SAME model with key2
+  const mkSwBefore = mkSwitched.length;
+  await mkHooks.retry({
+    sessionID: "s-mk-1",
+    agent: "executor",
+    model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" },
+    error: { status: 429, message: "rate limit exceeded" },
+  });
+  pushMk({ type: "session.execution.failed", data: { sessionID: "s-mk-1", agent: "executor", model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" }, error: { status: 429, message: "rate limit exceeded" } } });
+  for (let w = 0; w < 20 && mkSwitched.length === mkSwBefore; w++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(mkSwitched.length > mkSwBefore, "same-model sibling key retry must dispatch");
+  assert.equal(`${mkSwitched[mkSwBefore].model.providerID}/${mkSwitched[mkSwBefore].model.id}`, "nvidia/moonshotai/kimi-k3.1-pro", "must retry SAME model on sibling key");
+  const req1After = { sessionID: "s-mk-1", providerID: "nvidia", model: mkSessions["s-mk-1"].model, headers: {} };
+  mkHooks["model.request"](req1After);
+  assert.equal(req1After.headers.Authorization, `Bearer ${rawKey2}`, "retried session must switch to key2 in request headers");
+
+  // Second 429 cools key2 too -> advances to fallback model opencode/flint-v1.1-free
+  const mkSwBefore2 = mkSwitched.length;
+  await mkHooks.retry({
+    sessionID: "s-mk-1",
+    agent: "executor",
+    model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" },
+    error: { status: 429, message: "rate limit exceeded" },
+  });
+  pushMk({ type: "session.execution.failed", data: { sessionID: "s-mk-1", agent: "executor", model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" }, error: { status: 429, message: "rate limit exceeded" } } });
+  for (let w = 0; w < 20 && mkSwitched.length === mkSwBefore2; w++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(mkSwitched.length > mkSwBefore2, "all-keys-cooled must fall back to next model");
+  assert.equal(`${mkSwitched[mkSwBefore2].model.providerID}/${mkSwitched[mkSwBefore2].model.id}`, "opencode/flint-v1.1-free");
+
+  // Persistence check: hashed keyIds only, zero raw secrets, recovers after expiry
+  const mkCdPath = path.join(mkCfg, "factory-auto-cooldown.state.json");
+  const mkCdRaw = fs.readFileSync(mkCdPath, "utf8");
+  assert.ok(mkCdRaw.includes(hashKeyId(rawKey1)) && mkCdRaw.includes(hashKeyId(rawKey2)), "persisted cooldown must record hashed keyIds");
+  assert.ok(!mkCdRaw.includes(rawKey1) && !mkCdRaw.includes(rawKey2), "persisted cooldown must NOT contain raw secrets");
+  const mkTelRaw = JSON.stringify(readRecentTelemetryEvents(mkCfg, { limit: 200 }));
+  assert.ok(!mkTelRaw.includes(rawKey1) && !mkTelRaw.includes(rawKey2), "telemetry must NOT contain raw secrets");
+  const recoveredMap = loadCooldownState(mkCdPath, Date.now() + 180000);
+  assert.equal(recoveredMap.size, 0, "cooled keys must recover after expiry");
+} finally {
+  if (typeof mkDispose === "function") await mkDispose();
+  if (prevPoolEnv === undefined) delete process.env.OPENCODE_KEY_POOL_NVIDIA; else process.env.OPENCODE_KEY_POOL_NVIDIA = prevPoolEnv;
+  if (prevRtkEnv === undefined) delete process.env.OPENCODE_RTK_BIN; else process.env.OPENCODE_RTK_BIN = prevRtkEnv;
+  if (prevRtkRewrite === undefined) delete process.env.OPENCODE_RTK_REWRITE; else process.env.OPENCODE_RTK_REWRITE = prevRtkRewrite;
+  if (prevOff === undefined) delete process.env.OPENCODE_OUTPUT_COMPRESSION; else process.env.OPENCODE_OUTPUT_COMPRESSION = prevOff;
+}
+
+// --- 6. P1-03 Daily Quota Accounting (>5,000 events across rotated files, TZ offsets, fallback model field, no double count) ---
+const qCfg = path.join(cfgRoot, "quota-test");
+const qTelDir = path.join(qCfg, "telemetry");
+fs.mkdirSync(qTelDir, { recursive: true });
+assert.equal(toUtcDayString("2026-12-23T23:30:00-02:00"), "2026-12-24", "UTC offset rollover must normalize to UTC day");
+assert.equal(extractTelemetryProvider({ model: "openrouter/demo:free" }), "openrouter");
+assert.equal(extractTelemetryProvider({ provider: "nvidia", target: "other/x" }), "nvidia");
+const todayUtc = new Date().toISOString().slice(0, 10);
+const yesterdayUtc = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+const rot1 = Array.from({ length: 3000 }, () =>
+  JSON.stringify({ ts: `${todayUtc}T01:00:00Z`, event: "auto_route", data: { model: "openrouter/r1:free", totalTokens: 10 } })
+).join("\n") + "\n";
+const rotCur =
+  Array.from({ length: 2500 }, () =>
+    JSON.stringify({ ts: `${todayUtc}T02:00:00Z`, event: "fallback_dispatched", data: { model: "nvidia/n1", inputTokens: 6, outputTokens: 4 } })
+  ).join("\n") +
+  "\n" +
+  JSON.stringify({ ts: `${todayUtc}T03:00:00Z`, event: "session_step_completed", data: { model: "nvidia/n1", totalTokens: 5 } }) +
+  "\n{corrupt-json-line\n" +
+  JSON.stringify({ ts: `${yesterdayUtc}T23:59:59Z`, event: "auto_route", data: { model: "openrouter/old:free", totalTokens: 999 } }) +
+  "\n";
+fs.writeFileSync(path.join(qTelDir, "events.1.jsonl"), rot1, "utf8");
+fs.writeFileSync(path.join(qTelDir, "events.jsonl"), rotCur, "utf8");
+const scanned = readTelemetryEventsForDay(qCfg, { dayUtc: todayUtc });
+assert.equal(scanned.events.length, 5501, "must scan >5,000 events across rotated files without tail undercount");
+assert.equal(scanned.malformedLines, 1);
+const jsQuota = summarizeDailyQuotaUsage(scanned.events, { dayUtc: todayUtc, coverageComplete: scanned.coverageComplete });
+assert.equal(jsQuota.totals.requests, 5500, "session_step_completed must NOT inflate request count");
+assert.equal(jsQuota.totals.steps, 1);
+assert.equal(jsQuota.totals.estimatedTokens, 55005);
+assert.equal(jsQuota.byProvider.openrouter.requests, 3000);
+assert.equal(jsQuota.byProvider.nvidia.requests, 2500);
+assert.equal(jsQuota.coverageComplete, false, "malformed line marks coverageComplete=false");
+
+console.log(JSON.stringify({ ok: true, jsQuota }));
+'@
+    $r8Body = $r8Body.Replace('__PLUGIN_URI__', $r8PluginUri).Replace('__CD_URI__', $r8CdUri).Replace('__OC_URI__', $r8OcUri).Replace('__TEL_URI__', $r8TelUri).Replace('__CFG__', $r8Cfg.Replace('\', '\\')).Replace('__PROJ__', $r8Proj.Replace('\', '\\')).Replace('__ROOTA__', $r8RootA.Replace('\', '\\')).Replace('__ROOTB__', $r8RootB.Replace('\', '\\')).Replace('__UNDECL__', $r8Undecl.Replace('\', '\\')).Replace('__FAKERTK__', $r8FakeRtkPath.Replace('\', '\\')).Replace('__AL_PATH__', $r8AlJsonPath)
+    Write-Utf8NoBom -Path $r8Mjs -Content $r8Body
+
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $r8Out = (& $nodeCmd.Source $r8Mjs 2>&1 | Out-String)
+        $r8Exit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    Assert-True (($r8Exit -eq 0) -and ($r8Out -match '"ok":true')) ("Suite 44 JS behavioral matrix passed ($($r8Out.Trim()))")
+
+    # 44b. Exact JS vs PowerShell quota parity across >5,000 rotated events
+    $qCfgPath = Join-Path $r8Cfg 'quota-test'
+    New-Item -ItemType Directory -Path (Join-Path $qCfgPath 'agents'), (Join-Path $qCfgPath 'workflow') -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $qCfgPath 'agents') -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode.json') -Destination $qCfgPath -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination $qCfgPath -Force
+    Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $qCfgPath 'workflow\allowlist.json') -Force
+    $r8PsQOut = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\factory-status.ps1') -ConfigRoot $qCfgPath -ProjectDir $SourceRoot -OfflineCatalogOnly -Json 2>&1 | Out-String)
+    $r8PsQ = $r8PsQOut | ConvertFrom-Json
+    Assert-True (($r8PsQ.telemetry.dailyQuota.totals.requests -eq 5500) -and ($r8PsQ.telemetry.dailyQuota.totals.steps -eq 1) -and ($r8PsQ.telemetry.dailyQuota.totals.estimatedTokens -eq 55005) -and ($r8PsQ.telemetry.dailyQuota.byProvider.openrouter.requests -eq 3000) -and ($r8PsQ.telemetry.dailyQuota.byProvider.nvidia.requests -eq 2500) -and ($r8PsQ.telemetry.dailyQuota.coverageComplete -eq $false)) 'Suite 44 PowerShell factory-status.ps1 matches JS quota accounting identically across >5,000 rotated events'
+
+    # 44c. Repo-wide PS 5.1 & PS 7 parser check with exact single-path negative fixture exception
+    $negFixtureRel = 'workflow\model-benchmark-tasks\executor-ps51\check-env.ps1'
+    $negFixtureAbs = Join-Path $SourceRoot $negFixtureRel
+    $allPs1 = Get-ChildItem -Path $SourceRoot -Filter '*.ps1' -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.FullName -notmatch '\\node_modules\\' }
+    $badProdPs1 = @()
+    foreach ($pf in $allPs1) {
+        if ($pf.FullName -ieq $negFixtureAbs) { continue }
+        $parseErrs = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($pf.FullName, [ref]$null, [ref]$parseErrs)
+        if ($parseErrs -and $parseErrs.Count -gt 0) {
+            $badProdPs1 += "$($pf.Name):$($parseErrs[0].Message)"
+        }
+    }
+    Assert-True ($badProdPs1.Count -eq 0) ("All production .ps1 files parse cleanly under current PowerShell edition ($($badProdPs1 -join '; '))")
+
+    # 44d. Hillclimb clean deployment companion preservation, AGENTS.md discovery & skill-router selection (P2-02)
+    $r8HcTarget = Join-Path $r8Root 'hc-target'
+    $r8IsoHome = Join-Path $r8Root 'iso-home'
+    $r8DhDir = Join-Path $r8IsoHome '.gemini\config\skills\design-hillclimb'
+    $r8AhDir = Join-Path $r8IsoHome '.gemini\config\skills\anthropic-hillclimb'
+    New-Item -ItemType Directory -Path $r8HcTarget, (Join-Path $r8DhDir 'scripts'), (Join-Path $r8AhDir 'references') -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $r8DhDir 'SKILL.md') -Content "---`nname: design-hillclimb`ndescription: Polish visual screenshot UI design hillclimb council`n---`n# Design Hillclimb`n"
+    Write-Utf8NoBom -Path (Join-Path $r8DhDir 'scripts\council.mjs') -Content "// companion script`n"
+    Write-Utf8NoBom -Path (Join-Path $r8AhDir 'SKILL.md') -Content "---`nname: anthropic-hillclimb`ndescription: Anthropic eval hillclimb cost grader optimization loop`n---`n# Anthropic Hillclimb`n"
+    Write-Utf8NoBom -Path (Join-Path $r8AhDir 'references\eval-hillclimb.md') -Content "# Eval Hillclimb Reference`n"
+    $prevUserProf44 = $env:USERPROFILE
+    $prevHome44 = $env:HOME
+    $prevLocalApp44 = $env:LOCALAPPDATA
+    $prevAppData44 = $env:APPDATA
+    try {
+        $env:USERPROFILE = $r8IsoHome
+        $env:HOME = $r8IsoHome
+        $env:LOCALAPPDATA = Join-Path $r8IsoHome 'AppData\Local'
+        $env:APPDATA = Join-Path $r8IsoHome 'AppData\Roaming'
+        New-Item -ItemType Directory -Path $env:LOCALAPPDATA, $env:APPDATA -Force | Out-Null
+        & $psExe @psBaseArgs -File $deployScript -SourceRoot $SourceRoot -TargetRoot $r8HcTarget -BackupRoot (Join-Path $r8Root 'hc-bk') -IncludeGeminiSkills -OfflineCatalogOnly | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0) 'deploy.ps1 -IncludeGeminiSkills completes cleanly in isolated target'
+    } finally {
+        $env:USERPROFILE = $prevUserProf44
+        $env:HOME = $prevHome44
+        $env:LOCALAPPDATA = $prevLocalApp44
+        $env:APPDATA = $prevAppData44
+    }
+    Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\scripts\council.mjs'))) 'deploy.ps1 -IncludeGeminiSkills preserves design-hillclimb SKILL.md and scripts/council.mjs'
+    Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\references\eval-hillclimb.md'))) 'deploy.ps1 -IncludeGeminiSkills preserves anthropic-hillclimb SKILL.md and references/eval-hillclimb.md'
+    $r8AgentsMd = [System.IO.File]::ReadAllText((Join-Path $r8HcTarget 'AGENTS.md'), [System.Text.Encoding]::UTF8)
+    Assert-True (($r8AgentsMd -match 'design-hillclimb') -and ($r8AgentsMd -match 'anthropic-hillclimb')) 'deployed AGENTS.md discovers both hillclimb skills'
+    $r8SrUri = ([System.Uri]::new((Join-Path $r8Cfg 'lib\skill-router.js'))).AbsoluteUri
+    $r8SrMjs = Join-Path $r8Root 'test-sr.mjs'
+    $r8SrBody = @"
+import assert from "node:assert/strict";
+import { scanSkillsDirectory, selectSkillsForTask } from "$r8SrUri";
+const skills = scanSkillsDirectory([{ path: "$((Join-Path $r8HcTarget 'skills').Replace('\', '\\'))", source: "local" }]);
+const uiPick = selectSkillsForTask({ role: "executor", taskText: "polish visual screenshot UI design hillclimb", installedSkills: skills, maxSkills: 3 });
+assert.ok(uiPick.recommended.some((s) => s.name === "design-hillclimb"), "skill-router must select design-hillclimb");
+const evalPick = selectSkillsForTask({ role: "auditor", taskText: "anthropic eval hillclimb cost grader optimization", installedSkills: skills, maxSkills: 3 });
+assert.ok(evalPick.recommended.some((s) => s.name === "anthropic-hillclimb"), "skill-router must select anthropic-hillclimb");
+console.log("SKILL_ROUTER_HILLCLIMB_OK");
+"@
+    Write-Utf8NoBom -Path $r8SrMjs -Content $r8SrBody
+    $r8SrOut = (& $nodeCmd.Source $r8SrMjs 2>&1 | Out-String)
+    Assert-True (($LASTEXITCODE -eq 0) -and ($r8SrOut -match 'SKILL_ROUTER_HILLCLIMB_OK')) ("skill-router.js routes design-hillclimb and anthropic-hillclimb cleanly ($($r8SrOut.Trim()))")
+
+    Write-Host '--- Suite 45: Round 008 v2.5 Final Remediation Pass 2 (45a-45h) ---' -ForegroundColor Cyan
+    $s45Root = Join-Path $env:TEMP ('ocf45-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s45Root -Force | Out-Null
+    try {
+        # 45a, 45c, 45d, 45e, 45f, 45g, 45h JS behavioral matrix
+        $s45Cfg = Join-Path $s45Root 'cfg'
+        $s45Proj = Join-Path $s45Root 'proj'
+        $s45Bin = Join-Path $s45Root 'bin'
+        New-Item -ItemType Directory -Path (Join-Path $s45Cfg 'lib'), (Join-Path $s45Cfg 'plugins'), (Join-Path $s45Cfg 'workflow'), (Join-Path $s45Proj '.opencode'), $s45Bin -Force | Out-Null
+        Copy-Item -Path (Join-Path $SourceRoot 'lib\*.js') -Destination (Join-Path $s45Cfg 'lib') -Force
+        Copy-Item -Path (Join-Path $SourceRoot 'plugins\*.js') -Destination (Join-Path $s45Cfg 'plugins') -Force
+        Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $s45Cfg 'workflow\allowlist.json') -Force
+        $s45FakeRtk = Join-Path $s45Bin 'rtk.cmd'
+        Write-Utf8NoBom -Path $s45FakeRtk -Content "@echo off`r`nexit /b 0`r`n"
+
+        $s45PluginUri = ([System.Uri]::new((Join-Path $s45Cfg 'plugins\factory-auto-router.js'))).AbsoluteUri
+        $s45CdUri = ([System.Uri]::new((Join-Path $s45Cfg 'lib\cooldown-fallback.js'))).AbsoluteUri
+        $s45OcUri = ([System.Uri]::new((Join-Path $s45Cfg 'lib\output-compressor.js'))).AbsoluteUri
+        $s45TelUri = ([System.Uri]::new((Join-Path $s45Cfg 'lib\telemetry.js'))).AbsoluteUri
+
+        $s45Mjs = Join-Path $s45Root 's45.mjs'
+        $s45Body = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import plugin, { AdmissionBlockedError, canonicalizeModelAlias, validateRuntimeModelAdmission, readFallbackConfig, planUnifiedFallback, loadCooldownState, hashKeyId } from "__PLUG__";
+import { compressOutput, compressToolResult, rewriteCommandForRtk, isConfirmedRtkLaunchFailure } from "__OC__";
+import { extractNormalizedTokenUsage, readTelemetryEventsForDay, summarizeDailyQuotaUsage, readRecentTelemetryEvents } from "__TEL__";
+
+const root = "__ROOT__";
+const baseLib = path.join(root, "cfg", "lib");
+const basePlug = path.join(root, "cfg", "plugins");
+const realAllow = JSON.parse(fs.readFileSync(path.join(root, "cfg", "workflow", "allowlist.json"), "utf8"));
+const fakeRtk = "__FAKERTK__";
+
+const makeIsolatedPlugin = async (tag, allowObj, fbObj, projFbObj = null) => {
+  const c = path.join(root, `c-${tag}`);
+  const p = path.join(root, `p-${tag}`);
+  fs.mkdirSync(path.join(c, "lib"), { recursive: true });
+  fs.mkdirSync(path.join(c, "plugins"), { recursive: true });
+  fs.mkdirSync(path.join(c, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(p, ".opencode"), { recursive: true });
+  for (const f of fs.readdirSync(baseLib)) fs.copyFileSync(path.join(baseLib, f), path.join(c, "lib", f));
+  for (const f of fs.readdirSync(basePlug)) fs.copyFileSync(path.join(basePlug, f), path.join(c, "plugins", f));
+  if (allowObj === "MISSING") {
+    // intentionally omit allowlist.json
+  } else if (typeof allowObj === "string") {
+    fs.writeFileSync(path.join(c, "workflow", "allowlist.json"), allowObj, "utf8");
+  } else {
+    fs.writeFileSync(path.join(c, "workflow", "allowlist.json"), JSON.stringify(allowObj), "utf8");
+  }
+  if (fbObj !== null) {
+    fs.writeFileSync(path.join(c, "opencode-fallback.jsonc"), typeof fbObj === "string" ? fbObj : JSON.stringify(fbObj), "utf8");
+  }
+  if (projFbObj !== null) {
+    fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), typeof projFbObj === "string" ? projFbObj : JSON.stringify(projFbObj), "utf8");
+  }
+  const mod = (await import(new URL(`file:///${path.join(c, "plugins", "factory-auto-router.js").replace(/\\/g, "/")}`).href)).default;
+  return { c, p, mod };
+};
+
+// === 45a: Adaptive executor admission + malformed/missing policy fail-closed ===
+{
+  const fb = { enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 120, timeout_seconds: 30, max_fallback_attempts: 4, max_total_fallback_seconds: 60, retry_on_errors: [429, 503], fallback_models: ["opencode/flint-v1.1-free"] };
+  const iso = await makeIsolatedPlugin("45a", realAllow, fb);
+  const hooks = {};
+  const switches = [];
+  let curSess = { agent: "executor", model: { providerID: "mistral", id: "demo", variant: "medium" } };
+  const pRecords = ["mistral", "omniroute", "ollama", "cloudflare-ai", "ovhcloud"].map((pid) => ({
+    provider: { id: pid },
+    models: new Map([["demo", { id: "demo", variants: [{ id: "medium" }, { id: "high" }] }]]),
+  }));
+  pRecords.push({ provider: { id: "opencode" }, models: new Map([["flint-v1.1-free", { id: "flint-v1.1-free", variants: [{ id: "medium" }, { id: "high" }] }]]) });
+  const dispose = await iso.mod.setup({
+    location: { directory: iso.p },
+    provider: { transform: async (fn) => { fn({ list: () => pRecords, get: () => null, models: new Map() }); return { dispose() {} }; } },
+    session: {
+      hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+      get: async () => curSess,
+      switchModel: async (arg) => { switches.push(arg); },
+    },
+  });
+  try {
+    for (const badProv of ["mistral", "omniroute", "ollama", "cloudflare-ai", "ovhcloud"]) {
+      curSess = { agent: "executor", model: { providerID: badProv, id: "demo", variant: "medium" } };
+      await assert.rejects(
+        () => hooks.prompt({ sessionID: `s-${badProv}`, prompt: "Fix failing security error bug" }),
+        (e) => e && e.name === "AdmissionBlockedError",
+        `adaptive effort must block forbidden provider ${badProv}`
+      );
+    }
+    assert.equal(switches.length, 0, "ZERO unauthorized switchModel calls for all 5 forbidden providers");
+    // Valid admitted executor model still supports adaptive effort -> high
+    curSess = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free", variant: "medium" } };
+    await hooks.prompt({ sessionID: "s-ok", prompt: "Fix failing security error bug" });
+    assert.equal(switches.length, 1);
+    assert.equal(switches[0].model.variant, "high");
+    // Revoke admission between calls -> next adaptive switch blocked
+    const revoked = JSON.parse(JSON.stringify(realAllow));
+    delete revoked.models["opencode/flint-v1.1-free"];
+    fs.writeFileSync(path.join(iso.c, "workflow", "allowlist.json"), JSON.stringify(revoked), "utf8");
+    await assert.rejects(() => hooks.prompt({ sessionID: "s-rev", prompt: "Fix failing security error bug" }), (e) => e && e.name === "AdmissionBlockedError");
+    assert.equal(switches.length, 1, "revoked model must produce 0 new switchModel calls");
+  } finally {
+    await dispose();
+  }
+  // Missing allowlist, invalid JSON, missing provider_policies, corrupt preset
+  for (const [label, al, fbc] of [
+    ["miss", "MISSING", fb],
+    ["badjson", "{broken", fb],
+    ["nopp", { models: {}, presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } } }, fb],
+    ["badpreset", realAllow, { ...fb, active_preset: "nonexistent-preset" }],
+  ]) {
+    const b = await makeIsolatedPlugin(`45a-${label}`, al, fbc);
+    const bh = {};
+    const bs = [];
+    const bd = await b.mod.setup({
+      location: { directory: b.p },
+      session: {
+        hook: async (n, fn) => { bh[n] = fn; return { dispose() {} }; },
+        get: async () => ({ agent: "executor", model: { providerID: "opencode", id: "auto" } }),
+        switchModel: async (arg) => { bs.push(arg); },
+      },
+    });
+    try {
+      await assert.rejects(() => bh.prompt({ sessionID: `s-${label}`, prompt: "implement x" }), (e) => e && (e.name === "AdmissionBlockedError" || e.code === "PRESET_INVALID" || e.code === "NO_HEALTHY_ROUTE"));
+      assert.equal(bs.length, 0, `${label} must make 0 switchModel calls`);
+    } finally {
+      await bd();
+    }
+  }
+}
+
+// === 45c (JS half): Canonical model alias normalization & exclusion precedence ===
+const aliasAl = {
+  presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+  provider_policies: {
+    provx: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, excluded_paid_models: ["paid-1.2.3", "org/sub-2.3.4:free"] },
+    provy: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+  },
+  excluded_broken_models: { "provx/brk-1.2": "broken", "provx/brk-1.2.3": "broken", "provx/brk-1.2.3.4": "broken" },
+  models: {
+    "provx/brk-1-2": { cost_class: "zero_billing" },
+    "provx/brk-1-2-3": { cost_class: "zero_billing" },
+    "provx/brk-1-2-3-4": { cost_class: "zero_billing" },
+    "provx/paid-1-2-3": { cost_class: "zero_billing" },
+    "provx/org/sub-2-3-4:free": { cost_class: "zero_billing" },
+    "provx/ok-3.1.4": { cost_class: "zero_billing" },
+    "provx/amb-1.2": { cost_class: "zero_billing" },
+    "provx/amb-1-2": { cost_class: "zero_billing" },
+    "provy/brk-1.2": { cost_class: "zero_billing" },
+  },
+};
+assert.equal(canonicalizeModelAlias("provX/org/test-1-2-3-4:free#high"), "provx/org/test-1.2.3.4:free");
+assert.equal(validateRuntimeModelAdmission("provx/brk-1-2", { allowlist: aliasAl }).code, "EXCLUDED_MODEL");
+assert.equal(validateRuntimeModelAdmission("provx/brk-1-2-3", { allowlist: aliasAl }).code, "EXCLUDED_MODEL");
+assert.equal(validateRuntimeModelAdmission("provx/brk-1-2-3-4", { allowlist: aliasAl }).code, "EXCLUDED_MODEL");
+assert.equal(validateRuntimeModelAdmission("provx/paid-1-2-3", { allowlist: aliasAl }).code, "EXCLUDED_PAID_MODEL");
+assert.equal(validateRuntimeModelAdmission("provx/org/sub-2-3-4:free", { allowlist: aliasAl }).code, "EXCLUDED_PAID_MODEL");
+assert.equal(validateRuntimeModelAdmission("PROVX/OK-3-1-4", { allowlist: aliasAl }).valid, true);
+assert.equal(validateRuntimeModelAdmission("provx/amb-1.2.0", { allowlist: aliasAl }).code, "MODEL_NOT_ALLOWLISTED");
+assert.equal(validateRuntimeModelAdmission("provy/brk-1-2", { allowlist: aliasAl }).valid, true, "cross-provider must not collide");
+// Ambiguous alias collision rejection
+const ambOnly = JSON.parse(JSON.stringify(aliasAl));
+delete ambOnly.models["provx/amb-1.2"];
+ambOnly.models["provx/amb-1.2.5"] = { cost_class: "zero_billing" };
+ambOnly.models["provx/amb-1-2.5"] = { cost_class: "zero_billing" };
+assert.equal(validateRuntimeModelAdmission("provx/amb-1-2-5", { allowlist: ambOnly }).code, "AMBIGUOUS_MODEL_ALIAS");
+
+// === 45d: Global/project fallback safety ceilings ===
+{
+  const gDir = path.join(root, "ceil-g");
+  const pDir = path.join(root, "ceil-p");
+  fs.mkdirSync(gDir, { recursive: true });
+  fs.mkdirSync(path.join(pDir, ".opencode"), { recursive: true });
+  // Global disabled -> project enabled=true MUST stay disabled
+  fs.writeFileSync(path.join(gDir, "opencode-fallback.jsonc"), JSON.stringify({ enabled: false, active_preset: "strict-free-no-copilot", max_fallback_attempts: 1, max_total_fallback_seconds: 1, timeout_seconds: 10, agents: { executor: { max_fallback_attempts: 1, max_total_fallback_seconds: 1 } } }), "utf8");
+  fs.writeFileSync(path.join(pDir, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({ enabled: true, active_preset: "free-plus-copilot", max_fallback_attempts: "99", max_total_fallback_seconds: 999, timeout_seconds: 0, agents: { executor: { max_fallback_attempts: 99, max_total_fallback_seconds: 999 } } }), "utf8");
+  const m1 = readFallbackConfig(gDir, pDir);
+  assert.equal(m1.enabled, false, "global disabled must stay disabled");
+  assert.equal(m1.active_preset, "strict-free-no-copilot");
+  assert.equal(m1.max_fallback_attempts, 1, "string '99' must not override global 1");
+  assert.equal(m1.max_total_fallback_seconds, 1, "999s must not override global 1s");
+  assert.equal(m1.timeout_seconds, 10, "0 must not disable global timeout");
+  assert.equal(m1.agents.executor.max_fallback_attempts, 1);
+  assert.equal(m1.agents.executor.max_total_fallback_seconds, 1);
+  // Global enabled=true, project requests stricter limits -> allowed; runtime planning enforces strict ceiling
+  fs.writeFileSync(path.join(gDir, "opencode-fallback.jsonc"), JSON.stringify({ enabled: true, active_preset: "strict-free-no-copilot", max_fallback_attempts: 3, max_total_fallback_seconds: 10, fallback_models: ["opencode/flint-v1.1-free"] }), "utf8");
+  fs.writeFileSync(path.join(pDir, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({ max_fallback_attempts: 1, max_total_fallback_seconds: 2 }), "utf8");
+  const m2 = readFallbackConfig(gDir, pDir);
+  assert.equal(m2.max_fallback_attempts, 1);
+  assert.equal(m2.max_total_fallback_seconds, 2);
+  assert.equal(planUnifiedFallback({ currentModel: "opencode/iceman-free", fallbackConfig: m2, allowlist: realAllow, attemptCount: 1 }).reason, "max_attempts_reached");
+  assert.equal(planUnifiedFallback({ currentModel: "opencode/iceman-free", fallbackConfig: m2, allowlist: realAllow, elapsedFallbackMs: 2500 }).reason, "fallback_budget_exceeded");
+  assert.equal(planUnifiedFallback({ currentModel: "opencode/iceman-free", fallbackConfig: { enabled: true, max_fallback_attempts: "99", max_total_fallback_seconds: 10, fallback_models: ["opencode/flint-v1.1-free"] }, allowlist: realAllow }).reason, "invalid_safety_config");
+  // Malformed global config fails closed
+  fs.writeFileSync(path.join(gDir, "opencode-fallback.jsonc"), "{bad-json", "utf8");
+  const mc = readFallbackConfig(gDir, pDir);
+  assert.equal(mc.enabled, false);
+  assert.equal(mc._globalConfigCorrupt, true);
+}
+
+// === 45e: Exact whitespace, CRLF/LF, missing final newline & pre-filter +/-3 context ===
+{
+  const diffLines = [
+    "diff --git a/ws.txt b/ws.txt",
+    "--- a/ws.txt",
+    "+++ b/ws.txt",
+    "@@ -1,4 +1,702 @@",
+    "+   ",
+    "-  \t",
+    ...Array.from({ length: 700 }, (_, i) => `+val_${i}   \t`),
+    "\\ No newline at end of file",
+  ];
+  const diffText = diffLines.join("\r\n"); // intentionally NO final newline
+  const dr = compressOutput(diffText, { command: "git diff" });
+  assert.equal(dr.text, diffText, "exact whitespace-sensitive git diff must stay byte-identical");
+
+  // Duplicate protected lines with different trailing whitespace + PASS lines inside +/-3 window
+  const testOut =
+    Array.from({ length: 120 }, (_, i) => `    \u2713 far_pass_${i} (1 ms)`).join("\n") +
+    "\n    \u2713 near_before_3 (1 ms)\n    \u2713 near_before_2 (1 ms)\n    \u2713 near_before_1 (1 ms)\n" +
+    "error: boom \nerror: boom \t\n" +
+    "    \u2713 near_after_1 (1 ms)\n    \u2713 near_after_2 (1 ms)\n    \u2713 near_after_3 (1 ms)\n" +
+    Array.from({ length: 120 }, (_, i) => `    \u2713 far_after_${i} (1 ms)`).join("\n");
+  const tr = compressOutput(testOut, { command: "npm test", exitCode: 0 });
+  assert.ok(tr.compressed);
+  for (const exact of ["error: boom ", "error: boom \t", "    \u2713 near_before_3 (1 ms)", "    \u2713 near_after_3 (1 ms)"]) {
+    assert.ok(tr.text.split("\n").includes(exact), `must preserve exact untouched line: ${JSON.stringify(exact)}`);
+  }
+}
+
+// === 45f: Credential lifecycle, concurrent Promise.all, early session.deleted, failed switchModel, removed cred ===
+{
+  const k1 = "pool-s45-KEY-ONE-1111";
+  const k2 = "pool-s45-KEY-TWO-2222";
+  const prevPool = process.env.OPENCODE_KEY_POOL_NVIDIA;
+  process.env.OPENCODE_KEY_POOL_NVIDIA = `${k1},${k2}`;
+  const mkAl = {
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+    provider_policies: {
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
+    models: {
+      "nvidia/moonshotai/kimi-k3.1-pro": { cost_class: "zero_billing", family: "kimi", role_scores: { executor: 95 } },
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", family: "flint", role_scores: { executor: 80 } },
+    },
+  };
+  const mkFb = { enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 120, timeout_seconds: 30, max_fallback_attempts: 4, max_total_fallback_seconds: 60, retry_on_errors: [429], fallback_models: ["nvidia/moonshotai/kimi-k3.1-pro", "opencode/flint-v1.1-free"] };
+  const iso = await makeIsolatedPlugin("45f", mkAl, mkFb);
+  const hooks = {};
+  const q = [];
+  let wake = null;
+  let failSwitch = false;
+  const sessions = {
+    "p-1": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    "p-2": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    "early-del": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    "sw-fail": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+  };
+  const push = (e) => { q.push(e); if (wake) { const f = wake; wake = null; f(); } };
+  const dispose = await iso.mod.setup({
+    location: { directory: iso.p },
+    session: {
+      hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+      get: async ({ sessionID }) => sessions[sessionID] || null,
+      switchModel: async ({ sessionID, model }) => { if (failSwitch) throw new Error("boom-switch"); if (sessions[sessionID]) sessions[sessionID].model = model; },
+      wait: async () => {},
+      prompt: async () => {},
+    },
+    event: { subscribe: async function* () { while (true) { if (q.length > 0) yield q.shift(); else await new Promise((r) => { wake = r; }); } } },
+  });
+  try {
+    // Concurrent Promise.all routing gets distinct keys without env mutation
+    await Promise.all([
+      hooks.prompt({ sessionID: "p-1", prompt: "task 1" }),
+      hooks.prompt({ sessionID: "p-2", prompt: "task 2" }),
+    ]);
+    const h1 = { sessionID: "p-1", providerID: "nvidia", headers: {} };
+    const h2 = { sessionID: "p-2", providerID: "nvidia", headers: {} };
+    hooks["model.request"](h1);
+    hooks["model.request"](h2);
+    assert.notEqual(h1.headers.Authorization, h2.headers.Authorization, "concurrent sessions must receive distinct keys");
+    assert.equal(process.env.OPENCODE_KEY_POOL_NVIDIA, `${k1},${k2}`);
+
+    // Delete BEFORE step.started (when fallbackSessions has NO entry yet!)
+    await hooks.prompt({ sessionID: "early-del", prompt: "early" });
+    const heBefore = { sessionID: "early-del", providerID: "nvidia", headers: {} };
+    hooks["model.request"](heBefore);
+    assert.ok(heBefore.headers.Authorization, "early-del must bind key");
+    push({ type: "session.deleted", data: { sessionID: "early-del" } });
+    await new Promise((r) => setTimeout(r, 40));
+    const heAfter = { sessionID: "early-del", providerID: "nvidia", headers: {} };
+    hooks["model.request"](heAfter);
+    assert.equal(heAfter.headers.Authorization, undefined, "early delete BEFORE step.started MUST clear key binding");
+
+    // Failed switchModel must NOT leave stale key binding
+    failSwitch = true;
+    await assert.rejects(() => hooks.prompt({ sessionID: "sw-fail", prompt: "will fail" }));
+    failSwitch = false;
+    const hf = { sessionID: "sw-fail", providerID: "nvidia", headers: {} };
+    hooks["model.request"](hf);
+    assert.equal(hf.headers.Authorization, undefined, "failed switchModel must not leave key binding");
+
+    // Credential removed mid-session drops stale binding
+    process.env.OPENCODE_KEY_POOL_NVIDIA = k2;
+    const hRemoved = { sessionID: "p-1", providerID: "nvidia", headers: {} };
+    hooks["model.request"](hRemoved);
+    assert.equal(hRemoved.headers.Authorization, undefined, "removed credential must not inject stale key");
+    process.env.OPENCODE_KEY_POOL_NVIDIA = `${k1},${k2}`;
+
+    // No raw secrets leaked into telemetry/state
+    const telStr = JSON.stringify(readRecentTelemetryEvents(iso.c, { limit: 200 }));
+    assert.ok(!telStr.includes(k1) && !telStr.includes(k2));
+  } finally {
+    await dispose();
+    if (prevPool === undefined) delete process.env.OPENCODE_KEY_POOL_NVIDIA; else process.env.OPENCODE_KEY_POOL_NVIDIA = prevPool;
+  }
+}
+
+// === 45g: Production event -> telemetry JSONL -> JS quota (input=12, output=34, total=46 + confirmed 0 + unavailable + sentinel) ===
+{
+  const fb = { enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30, max_fallback_attempts: 4, max_total_fallback_seconds: 60, retry_on_errors: [429], fallback_models: ["opencode/flint-v1.1-free"] };
+  const iso = await makeIsolatedPlugin("45g", realAllow, fb);
+  const q = [];
+  let wake = null;
+  const push = (e) => { q.push(e); if (wake) { const f = wake; wake = null; f(); } };
+  const dispose = await iso.mod.setup({
+    location: { directory: iso.p },
+    session: { hook: async () => ({ dispose() {} }), get: async () => null, switchModel: async () => {} },
+    event: { subscribe: async function* () { while (true) { if (q.length > 0) yield q.shift(); else await new Promise((r) => { wake = r; }); } } },
+  });
+  try {
+    const sent = "SENTINEL_PROMPT_991122";
+    push({ type: "session.step.started", data: { sessionID: "u1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, assistantMessageID: "m1" } });
+    push({ type: "session.step.ended", data: { sessionID: "u1", assistantMessageID: "m1", prompt: sent, usage: { inputTokens: 12, outputTokens: 34, totalTokens: 46 } } });
+    // Duplicate step.ended for SAME messageID must NOT double-count
+    push({ type: "session.step.ended", data: { sessionID: "u1", assistantMessageID: "m1", usage: { inputTokens: 12, outputTokens: 34, totalTokens: 46 } } });
+    // Unavailable usage step must NOT fabricate counters
+    push({ type: "session.step.ended", data: { sessionID: "u1", assistantMessageID: "m2" } });
+    // Confirmed zero usage preserves 0
+    push({ type: "session.step.ended", data: { sessionID: "u1", assistantMessageID: "m3", part: { tokens: { input: 0, output: 0, total: 0 } } } });
+    await new Promise((r) => setTimeout(r, 80));
+    const evs = readRecentTelemetryEvents(iso.c, { limit: 20 });
+    assert.ok(!JSON.stringify(evs).includes(sent), "raw prompt sentinel must never leak into telemetry");
+    const stepEvs = evs.filter((e) => e.event === "session_step_completed");
+    assert.equal(stepEvs.length, 4);
+    assert.equal(stepEvs[0].data.inputTokens, 12);
+    assert.equal(stepEvs[0].data.outputTokens, 34);
+    assert.equal(stepEvs[0].data.totalTokens, 46);
+    assert.equal(stepEvs[1].data.totalTokens, undefined, "duplicate messageID must not double count");
+    assert.equal(stepEvs[2].data.totalTokens, undefined, "unavailable usage must not fabricate counters");
+    assert.equal(stepEvs[3].data.totalTokens, 0, "confirmed 0 must be preserved");
+    assert.equal(extractNormalizedTokenUsage({ input: 5, output: 7 }).totalTokens, 12);
+    assert.equal(extractNormalizedTokenUsage({ foo: "bar" }), null);
+    const today = new Date().toISOString().slice(0, 10);
+    const dayScan = readTelemetryEventsForDay(iso.c, { dayUtc: today });
+    const qSum = summarizeDailyQuotaUsage(dayScan.events, { dayUtc: today, coverageComplete: dayScan.coverageComplete });
+    assert.equal(qSum.totals.estimatedTokens, 46);
+    assert.equal(qSum.totals.steps, 4);
+  } finally {
+    await dispose();
+  }
+}
+
+// === 45h: RTK wrapped shell execution-count & ambiguous failure safety ===
+{
+  const fb = { enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30, max_fallback_attempts: 4, max_total_fallback_seconds: 60, retry_on_errors: [429], fallback_models: ["opencode/flint-v1.1-free"] };
+  const iso = await makeIsolatedPlugin("45h", realAllow, fb);
+  const calls = [];
+  let mode = "ok-denied";
+  const tools = [{
+    id: "shell",
+    name: "shell",
+    execute: async (inp) => {
+      calls.push(String(inp.command || ""));
+      if (mode === "ok-denied") return { output: "commit: Permission denied\n", metadata: { exit: 0 } };
+      if (mode === "ok-notfound") return { output: "commit msg: command not found\n", metadata: { exit: 0 } };
+      if (mode === "exit-126") return { output: "denied", metadata: { exit: 126 } };
+      if (mode === "exit-127") return { output: "not found", metadata: { exit: 127 } };
+      if (mode === "exit-9009") return { output: "is not recognized", metadata: { exit: 9009 } };
+      if (mode === "git-fail") return { output: "fatal: bad revision", metadata: { exit: 128 } };
+      if (mode === "ambig-throw") throw new Error("ambiguous crash");
+      if (mode === "res-no-syscall") {
+        return { output: "spawn failed", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", executable: fakeRtk } };
+      }
+      if (mode === "confirmed-rtk" && String(inp.command || "").includes("rtk.cmd")) {
+        return { output: "spawn failed", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", syscall: `spawn ${fakeRtk}`, executable: fakeRtk } };
+      }
+      return { output: "clean status", metadata: { exit: 0 } };
+    },
+  }];
+  const dispose = await iso.mod.setup({
+    location: { directory: iso.p },
+    session: { hook: async () => ({ dispose() {} }), get: async () => null, switchModel: async () => {} },
+    tool: { transform: async (fn) => { fn({ list: () => tools, update: (id, u) => u(tools[0]) }); return { dispose() {} }; } },
+  });
+  const prevBin = process.env.OPENCODE_RTK_BIN;
+  const prevRw = process.env.OPENCODE_RTK_REWRITE;
+  const prevOff = process.env.OPENCODE_OUTPUT_COMPRESSION;
+  try {
+    process.env.OPENCODE_RTK_BIN = fakeRtk;
+    process.env.OPENCODE_RTK_REWRITE = "true";
+    delete process.env.OPENCODE_OUTPUT_COMPRESSION;
+    assert.equal(rewriteCommandForRtk("git log --output=x", { path: fakeRtk, source: "env" }), null, "mutating flag --output must be rejected");
+    for (const m of ["ok-denied", "ok-notfound", "exit-126", "exit-127", "exit-9009", "git-fail", "res-no-syscall"]) {
+      mode = m;
+      calls.length = 0;
+      await tools[0].execute({ command: "git log", workdir: iso.p }, { sessionID: "s-rtk" });
+      assert.equal(calls.length, 1, `mode ${m} must execute EXACTLY ONCE`);
+    }
+    mode = "ambig-throw";
+    calls.length = 0;
+    await assert.rejects(() => tools[0].execute({ command: "git log", workdir: iso.p }, { sessionID: "s-rtk" }));
+    assert.equal(calls.length, 1, "ambiguous throw must execute ONCE");
+    mode = "confirmed-rtk";
+    calls.length = 0;
+    await tools[0].execute({ command: "git status", workdir: iso.p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 2, "confirmed structured launch failure must fall back ONCE");
+    // Missing/unusable RTK + kill switch
+    process.env.OPENCODE_RTK_BIN = path.join(root, "does-not-exist.exe");
+    calls.length = 0;
+    await tools[0].execute({ command: "git status", workdir: iso.p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 1);
+    process.env.OPENCODE_RTK_BIN = fakeRtk;
+    process.env.OPENCODE_OUTPUT_COMPRESSION = "off";
+    calls.length = 0;
+    await tools[0].execute({ command: "git status", workdir: iso.p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 1);
+    assert.ok(!calls[0].includes("rtk.cmd"));
+  } finally {
+    await dispose();
+    if (prevBin === undefined) delete process.env.OPENCODE_RTK_BIN; else process.env.OPENCODE_RTK_BIN = prevBin;
+    if (prevRw === undefined) delete process.env.OPENCODE_RTK_REWRITE; else process.env.OPENCODE_RTK_REWRITE = prevRw;
+    if (prevOff === undefined) delete process.env.OPENCODE_OUTPUT_COMPRESSION; else process.env.OPENCODE_OUTPUT_COMPRESSION = prevOff;
+  }
+}
+
+// === 45g parity export path ===
+console.log("S45_JS_OK");
+'@
+        $s45Body = $s45Body.Replace('__PLUG__', $s45PluginUri).Replace('__OC__', $s45OcUri).Replace('__TEL__', $s45TelUri).Replace('__ROOT__', $s45Root.Replace('\', '\\')).Replace('__FAKERTK__', $s45FakeRtk.Replace('\', '\\'))
+        Write-Utf8NoBom -Path $s45Mjs -Content $s45Body
+        $prevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $s45Out = (& $nodeCmd.Source $s45Mjs 2>&1 | Out-String)
+            $s45Exit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrPref
+        }
+        Assert-True (($s45Exit -eq 0) -and ($s45Out -match 'S45_JS_OK')) ("Suite 45a/45c-JS/45d/45e/45f/45g-JS/45h passed ($($s45Out.Trim()))")
+
+        # 45g-PS: verify factory-status.ps1 matches emitted 45g telemetry (46 tokens, 4 steps)
+        $s45gCfg = Join-Path $s45Root 'c-45g'
+        New-Item -ItemType Directory -Path (Join-Path $s45gCfg 'agents') -Force | Out-Null
+        Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $s45gCfg 'agents') -Force
+        Copy-Item -Path (Join-Path $SourceRoot 'opencode.json') -Destination $s45gCfg -Force
+        $s45gPsOut = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\factory-status.ps1') -ConfigRoot $s45gCfg -ProjectDir $SourceRoot -OfflineCatalogOnly -Json 2>&1 | Out-String)
+        $s45gPsObj = $s45gPsOut | ConvertFrom-Json
+        Assert-True (($s45gPsObj.telemetry.dailyQuota.totals.estimatedTokens -eq 46) -and ($s45gPsObj.telemetry.dailyQuota.totals.steps -eq 4)) 'Suite 45g factory-status.ps1 matches production emitted token usage (46 tokens, 4 steps)'
+
+        # 45c-PS: PowerShell canonical model alias exclusion parity
+        $s45AliasAl = [pscustomobject]@{
+            allowed_variants = @('low', 'medium', 'high')
+            forbidden_runtime_prefixes = @()
+            presets = [pscustomobject]@{ 'strict-free-no-copilot' = [pscustomobject]@{ allowed_cost_classes = @('zero_billing') } }
+            provider_policies = [pscustomobject]@{
+                provx = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false; excluded_paid_models = @('paid-1.2.3', 'org/sub-2.3.4:free') }
+                provy = [pscustomobject]@{ admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false }
+            }
+            excluded_broken_models = [pscustomobject]@{ 'provx/brk-1.2' = 'broken'; 'provx/brk-1.2.3' = 'broken'; 'provx/brk-1.2.3.4' = 'broken' }
+            models = [pscustomobject]@{
+                'provx/brk-1-2' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/brk-1-2-3' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/brk-1-2-3-4' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/paid-1-2-3' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/org/sub-2-3-4:free' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/ok-3.1.4' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/amb-1.2.5' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provx/amb-1-2.5' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+                'provy/brk-1.2' = [pscustomobject]@{ cost_class = 'zero_billing'; tier = 2 }
+            }
+        }
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/brk-1-2' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS blocks 1.2<->1-2 broken alias'
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/brk-1-2-3' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS blocks 1.2.3<->1-2-3 broken alias'
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/brk-1-2-3-4' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS blocks 1.2.3.4<->1-2-3-4 broken alias'
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/paid-1-2-3' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS blocks paid alias 1.2.3<->1-2-3'
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/org/sub-2-3-4:free' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS blocks nested paid :free alias'
+        Assert-True ((Test-AllowedModelRef -ModelRef 'PROVX/OK-3-1-4' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS admits valid case/alias match'
+        Assert-True (-not (Test-AllowedModelRef -ModelRef 'provx/amb-1-2-5' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS rejects ambiguous alias collision'
+        Assert-True ((Test-AllowedModelRef -ModelRef 'provy/brk-1-2' -Allowlist $s45AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 45c PS keeps cross-provider boundary isolated'
+
+        # 45b: Real production sync-providers.ps1 -ProbeLive fractional/invalid cost rejection matrix (14 cases)
+        $s45SyncScript = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
+        $s45ProbeCases = @(
+            @{ Name = 'valid_zero'; ExpectAdmit = $true; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'cost_001'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0.01}}') },
+            @{ Name = 'cost_012'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0.12}}') },
+            @{ Name = 'cost_1'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":1}}') },
+            @{ Name = 'cost_sci'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":1e-5}}') },
+            @{ Name = 'cost_str'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":"0"}}') },
+            @{ Name = 'cost_bool'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":false}}') },
+            @{ Name = 'cost_null'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":null}}') },
+            @{ Name = 'cost_miss'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{}}') },
+            @{ Name = 'bad_json'; ExpectAdmit = $false; Exit = 0; Lines = @('not-valid-json', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'mixed_cost'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}', '{"type":"step_finish","part":{"cost":0.01}}') },
+            @{ Name = 'pong_input'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"input","role":"user","text":"Reply PONG"}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'nonzero_ex'; ExpectAdmit = $false; Exit = 1; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'wrong_mod'; ExpectAdmit = $false; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","modelID":"other/paid"}}', '{"type":"step_finish","part":{"cost":0,"modelID":"other/paid"}}') }
+        )
+        $s45bFailures = @()
+        foreach ($tc in $s45ProbeCases) {
+            $tcDir = Join-Path $s45Root ("sp-" + $tc.Name)
+            New-Item -ItemType Directory -Path (Join-Path $tcDir 'workflow'), (Join-Path $tcDir 'agents') -Force | Out-Null
+            Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $tcDir 'agents') -Force
+            Copy-Item -Path (Join-Path $SourceRoot 'opencode.json') -Destination $tcDir -Force
+            Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination $tcDir -Force
+            $tcAl = Get-Allowlist -ConfigRoot $SourceRoot
+            $tcAl.provider_policies | Add-Member -MemberType NoteProperty -Name 'synthetic' -Value ([pscustomobject]@{
+                classification = 'free_daily_quota'; admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false
+            }) -Force
+            Write-Utf8NoBom -Path (Join-Path $tcDir 'workflow\allowlist.json') -Content (($tcAl | ConvertTo-Json -Depth 10) + "`n")
+            $tcModelsTxt = Join-Path $tcDir 'models.txt'
+            Write-Utf8NoBom -Path $tcModelsTxt -Content ((@($tcAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @('synthetic/free-coder')) -join "`n")
+            $tcRespFile = Join-Path $tcDir 'resp.jsonl'
+            Write-Utf8NoBom -Path $tcRespFile -Content ($tc.Lines -join "`r`n")
+            $tcDb = Join-Path $tcDir 'db.json'
+            Write-Utf8NoBom -Path $tcDb -Content ('{"synthetic":{"models":{"free-coder":{"tool_call":true,"reasoning":true,"limit":{"context":128000,"output":32000},"cost":{"input":0,"output":0,"cache_read":0,"cache_write":0}}}}}')
+            $tcCli = Join-Path $tcDir 'cli.cmd'
+            Write-Utf8NoBom -Path $tcCli -Content ("@echo off`r`nif `"%1`"==`"models`" (`r`n  type `"$tcModelsTxt`"`r`n  exit /b 0`r`n)`r`nif `"%1`"==`"run`" (`r`n  type `"$tcRespFile`"`r`n  exit /b $($tc.Exit)`r`n)`r`nexit /b 1`r`n")
+            & $psExe @psBaseArgs -File $s45SyncScript -ConfigRoot $tcDir -ModelsCachePath $tcDb -CliPath $tcCli -ProbeLive | Out-Null
+            $afterAl = Get-Allowlist -ConfigRoot $tcDir
+            $afterFb = [System.IO.File]::ReadAllText((Join-Path $tcDir 'opencode-fallback.jsonc'), [System.Text.Encoding]::UTF8)
+            $admitted = ($null -ne $afterAl.models.PSObject.Properties['synthetic/free-coder'])
+            if ($tc.ExpectAdmit -and -not $admitted) { $s45bFailures += "$($tc.Name):expected_admit" }
+            if (-not $tc.ExpectAdmit -and ($admitted -or ($afterFb -match 'synthetic/free-coder'))) { $s45bFailures += "$($tc.Name):unexpected_admit" }
+        }
+        Assert-True ($s45bFailures.Count -eq 0) ("Suite 45b real sync-providers.ps1 14-case cost verification matrix passed ($($s45bFailures -join '; '))")
+    } finally {
+        Remove-Item -Path $s45Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # --- Suite 46: Round 008 Pass 3 Final Remediation (46a-46h) ---
     Write-Host ''
-    Write-Host '[PASS] All 42 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, and v2.5 Phase-1 output-compression, and v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, and v2.5 Phase-3 omniroute/multi-key assertions succeeded.' -ForegroundColor Green
+    Write-Host '--- Suite 46: Round 008 Pass 3 Final Remediation (46a-46h) ---' -ForegroundColor Cyan
+    $s46Root = Join-Path $tempRoot 's46'
+    New-Item -ItemType Directory -Path $s46Root -Force | Out-Null
+    try {
+        # 46a, 46c (JS), 46d, 46e, 46f (JS), 46g, 46h
+        $s46NodeScript = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [srcRoot, s46Root] = process.argv.slice(2);
+const cfMod = await import(pathToFileURL(path.join(srcRoot, "lib", "cooldown-fallback.js")).href);
+const ocMod = await import(pathToFileURL(path.join(srcRoot, "lib", "output-compressor.js")).href);
+const telMod = await import(pathToFileURL(path.join(srcRoot, "lib", "telemetry.js")).href);
+
+const {
+  readFallbackConfig,
+  planUnifiedFallback,
+  validateRuntimeModelAdmission,
+  canonicalizeModelAlias,
+  resolveCanonicalAllowlistModel,
+} = cfMod;
+const { isConfirmedRtkLaunchFailure, rewriteCommandForRtk } = ocMod;
+const { readRecentTelemetryEvents, readTelemetryEventsForDay, summarizeDailyQuotaUsage } = telMod;
+
+const makeIsoPlugin = (name, alObj, fbObj, projFbObj = null) => {
+  const c = path.join(s46Root, `${name}-c`);
+  const p = path.join(s46Root, `${name}-p`);
+  fs.mkdirSync(path.join(c, "lib"), { recursive: true });
+  fs.mkdirSync(path.join(c, "plugins"), { recursive: true });
+  fs.mkdirSync(path.join(c, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(p, ".opencode"), { recursive: true });
+  for (const d of ["lib", "plugins"]) {
+    for (const f of fs.readdirSync(path.join(srcRoot, d))) {
+      fs.copyFileSync(path.join(srcRoot, d, f), path.join(c, d, f));
+    }
+  }
+  fs.writeFileSync(path.join(c, "workflow", "allowlist.json"), typeof alObj === "string" ? alObj : JSON.stringify(alObj), "utf8");
+  if (fbObj !== null) {
+    fs.writeFileSync(path.join(c, "opencode-fallback.jsonc"), typeof fbObj === "string" ? fbObj : JSON.stringify(fbObj), "utf8");
+  }
+  if (projFbObj !== null) {
+    fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), typeof projFbObj === "string" ? projFbObj : JSON.stringify(projFbObj), "utf8");
+  }
+  return { c, p };
+};
+
+const importPlugin = async (cfgDir) =>
+  (await import(`${pathToFileURL(path.join(cfgDir, "plugins", "factory-auto-router.js")).href}?t=${Date.now()}-${Math.random()}`)).default;
+
+const baseAllow = {
+  allowed_variants: ["low", "medium", "high", "none"],
+  forbidden_runtime_prefixes: ["ollama/", "lmstudio/", "vllm/"],
+  excluded_broken_models: { "provx/brk-1.2": "broken" },
+  presets: {
+    "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] },
+    "entitlement-plus": { allowed_cost_classes: ["zero_billing", "subscription_zero_overage"], requires_envs: ["OPENCODE_ENT_CONFIRMED"] },
+  },
+  provider_policies: {
+    opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    entprov: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    mistral: { admission: "excluded", tos_policy: "avoid", hard_stop_verified: false, card_required: true, billing_required: true },
+  },
+  models: {
+    "opencode/flint-v1.1-free": { cost_class: "zero_billing", family: "flint", role_scores: { executor: 80 } },
+    "opencode/iceman-free": { cost_class: "zero_billing", family: "iceman", role_scores: { executor: 75 } },
+    "nvidia/moonshotai/kimi-k3.1-pro": { cost_class: "zero_billing", family: "kimi", role_scores: { executor: 95 } },
+    "entprov/ent-model": { cost_class: "subscription_zero_overage", family: "ent", role_scores: { executor: 99 } },
+  },
+};
+
+const makeProviderTransform = (entries) => ({
+  transform: async (fn) => {
+    const pRecords = entries.map(([pid, id, vars = ["medium", "high"]]) => ({
+      provider: { id: pid },
+      models: new Map([[id, { id, variants: vars.map((v) => ({ id: v })) }]]),
+    }));
+    fn({ list: () => pRecords, get: () => null, models: new Map() });
+    return { dispose() {} };
+  },
+});
+
+// ===== 46a: Fresh dispatch policy & malformed active_preset fail-closed =====
+{
+  const prevEnt = process.env.OPENCODE_ENT_CONFIRMED;
+  process.env.OPENCODE_ENT_CONFIRMED = "true";
+  try {
+    // 1. Stricter active_preset written between planning and switchModel blocks dispatch (0 switches)
+    const { c, p } = makeIsoPlugin("46a-race", baseAllow, {
+      enabled: true,
+      active_preset: "entitlement-plus",
+      max_fallback_attempts: 3,
+      max_total_fallback_seconds: 30,
+      retry_on_errors: [429, 503],
+      fallback_models: ["entprov/ent-model", "opencode/flint-v1.1-free"],
+    });
+    const mod = await importPlugin(c);
+    const hooks = {};
+    const switched = [];
+    const evQ = [];
+    let evPush = null;
+    const emitEv = (ev) => { evQ.push(ev); if (evPush) { const f = evPush; evPush = null; f(); } };
+    const sessions = {
+      "s-race": { agent: "executor", model: { providerID: "opencode", id: "iceman-free", variant: "medium" } },
+      "s-bad": { agent: "executor", model: { providerID: "mistral", id: "demo", variant: "medium" } },
+      "s-ok": { agent: "executor", model: { providerID: "opencode", id: "iceman-free", variant: "medium" } },
+    };
+    const ctx = {
+      location: { directory: p },
+      provider: makeProviderTransform([
+        ["opencode", "flint-v1.1-free"],
+        ["opencode", "iceman-free"],
+        ["entprov", "ent-model"],
+        ["mistral", "demo"],
+      ]),
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sessions[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => { switched.push({ sessionID, model }); },
+        prompt: async () => {},
+      },
+      event: {
+        subscribe: async function* () {
+          while (true) {
+            if (evQ.length > 0) yield evQ.shift();
+            else await new Promise((r) => { evPush = r; });
+          }
+        },
+      },
+    };
+    const disp = await mod.setup(ctx);
+    try {
+      // Mid-flight plan-to-dispatch race: retry plans entprov/ent-model under entitlement-plus,
+      // then global policy tightens to strict-free-no-copilot BEFORE session.execution.failed dispatches!
+      await hooks.retry({
+        sessionID: "s-race",
+        agent: "executor",
+        model: { providerID: "opencode", id: "iceman-free" },
+        error: { status: 503, message: "service unavailable" },
+      });
+      fs.writeFileSync(path.join(c, "opencode-fallback.jsonc"), JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        max_fallback_attempts: 3,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429, 503],
+        fallback_models: ["opencode/flint-v1.1-free"],
+      }), "utf8");
+      emitEv({ type: "session.execution.failed", data: { sessionID: "s-race", agent: "executor", model: { providerID: "opencode", id: "iceman-free" }, error: { status: 503, message: "service unavailable" } } });
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(switched.filter((s) => s.sessionID === "s-race" && s.model.providerID === "entprov").length, 0, "tightened global preset between plan and dispatch must block entprov switchModel");
+
+      // Adaptive effort on ent-model after policy tightened to strict-free-no-copilot -> 0 switches
+      sessions["s-ent"] = { agent: "executor", model: { providerID: "entprov", id: "ent-model", variant: "medium" } };
+      await assert.rejects(() => hooks.prompt({ sessionID: "s-ent", prompt: { text: "Fix failing security error bug" } }), (e) => e.name === "AdmissionBlockedError");
+      assert.equal(switched.filter((s) => s.sessionID === "s-ent").length, 0);
+
+      // Direct race: allow strict-free-no-copilot initially, then replace allowed_cost_classes with [] before switchModel inside safeSwitchModel
+      const { c: c2, p: p2 } = makeIsoPlugin("46a-cc", baseAllow, {
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        max_fallback_attempts: 3,
+        max_total_fallback_seconds: 30,
+        fallback_models: ["opencode/flint-v1.1-free"],
+      });
+      const mod2 = await importPlugin(c2);
+      const hooks2 = {};
+      const sw2 = [];
+      let rev = false;
+      const disp2 = await mod2.setup({
+        location: { directory: p2 },
+        provider: makeProviderTransform([["opencode", "iceman-free"]]),
+        session: {
+          hook: async (n, fn) => { hooks2[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => {
+            if (sessionID === "s-mid" && !rev) {
+              rev = true;
+              const tight = structuredClone(baseAllow);
+              tight.presets["strict-free-no-copilot"].allowed_cost_classes = [];
+              fs.writeFileSync(path.join(c2, "workflow", "allowlist.json"), JSON.stringify(tight), "utf8");
+            }
+            return { agent: "executor", model: { providerID: "opencode", id: "iceman-free", variant: "medium" } };
+          },
+          switchModel: async ({ sessionID, model }) => { sw2.push({ sessionID, model }); },
+        },
+      });
+      try {
+        await assert.rejects(() => hooks2.prompt({ sessionID: "s-mid", prompt: { text: "Fix failing security error bug" } }), (e) => e.name === "AdmissionBlockedError");
+        assert.equal(sw2.length, 0, "allowed_cost_classes=[] during dispatch must block switchModel");
+      } finally { await disp2(); }
+
+      // Provider/model revoked before dispatch
+      const { c: c3, p: p3 } = makeIsoPlugin("46a-rev", baseAllow, {
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        max_fallback_attempts: 3,
+        max_total_fallback_seconds: 30,
+        fallback_models: ["opencode/flint-v1.1-free"],
+      });
+      const mod3 = await importPlugin(c3);
+      const hooks3 = {};
+      const sw3 = [];
+      const disp3 = await mod3.setup({
+        location: { directory: p3 },
+        provider: makeProviderTransform([["opencode", "iceman-free"]]),
+        session: {
+          hook: async (n, fn) => { hooks3[n] = fn; return { dispose() {} }; },
+          get: async () => {
+            const revoked = structuredClone(baseAllow);
+            delete revoked.models["opencode/iceman-free"];
+            fs.writeFileSync(path.join(c3, "workflow", "allowlist.json"), JSON.stringify(revoked), "utf8");
+            return { agent: "executor", model: { providerID: "opencode", id: "iceman-free", variant: "medium" } };
+          },
+          switchModel: async ({ sessionID, model }) => { sw3.push({ sessionID, model }); },
+        },
+      });
+      try {
+        await assert.rejects(() => hooks3.prompt({ sessionID: "s-rv", prompt: { text: "Fix failing security error bug" } }), (e) => e.name === "AdmissionBlockedError");
+        assert.equal(sw3.length, 0, "revoked model must block switchModel");
+      } finally { await disp3(); }
+
+      // Forbidden provider with valid high/medium variants -> 0 switches
+      await assert.rejects(() => hooks.prompt({ sessionID: "s-bad", prompt: { text: "Fix failing security error bug" } }), (e) => e.name === "AdmissionBlockedError");
+      assert.equal(switched.filter((s) => s.sessionID === "s-bad").length, 0);
+
+      // Valid unchanged policy still switches adaptive effort
+      await hooks.prompt({ sessionID: "s-ok", prompt: { text: "Fix failing security error bug" } });
+      assert.equal(switched.filter((s) => s.sessionID === "s-ok").length, 1);
+
+      // Malformed active_preset shapes MUST all fail closed
+      const badPresets = [undefined, "", "   ", null, {}, [], 42, true];
+      for (const [idx, bp] of badPresets.entries()) {
+        const gDir = path.join(s46Root, `46a-bp-${idx}`);
+        fs.mkdirSync(gDir, { recursive: true });
+        const fb = { enabled: true, max_fallback_attempts: 3, max_total_fallback_seconds: 30, fallback_models: ["opencode/flint-v1.1-free"] };
+        if (bp !== undefined) fb.active_preset = bp;
+        fs.writeFileSync(path.join(gDir, "opencode-fallback.jsonc"), JSON.stringify(fb), "utf8");
+        const cfg = readFallbackConfig(gDir, null);
+        assert.equal(cfg._globalConfigCorrupt, true, `active_preset=${JSON.stringify(bp)} must fail closed`);
+        assert.equal(cfg.enabled, false);
+        const pl = planUnifiedFallback({ currentModel: "opencode/iceman-free", fallbackConfig: cfg, allowlist: baseAllow });
+        assert.equal(pl.success, false);
+      }
+
+      // Missing global fallback config fails closed in readFallbackConfig + planUnifiedFallback
+      const missDir = path.join(s46Root, "46a-miss");
+      fs.mkdirSync(missDir, { recursive: true });
+      const missCfg = readFallbackConfig(missDir, null);
+      assert.equal(missCfg._globalConfigMissing, true);
+      assert.equal(planUnifiedFallback({ currentModel: "opencode/iceman-free", fallbackConfig: missCfg, allowlist: baseAllow }).success, false);
+
+      // Stale activePresetOverride cannot weaken newly tightened global preset via prompt_route
+      const { c: c4, p: p4 } = makeIsoPlugin("46a-stale", baseAllow, {
+        enabled: true,
+        active_preset: "entitlement-plus",
+        max_fallback_attempts: 3,
+        max_total_fallback_seconds: 30,
+        fallback_models: ["entprov/ent-model"],
+      });
+      const mod4 = await importPlugin(c4);
+      const hooks4 = {};
+      const sw4 = [];
+      let tightened4 = false;
+      const disp4 = await mod4.setup({
+        location: { directory: p4 },
+        provider: makeProviderTransform([["entprov", "ent-model"], ["opencode", "flint-v1.1-free"]]),
+        session: {
+          hook: async (n, fn) => { hooks4[n] = fn; return { dispose() {} }; },
+          get: async () => {
+            if (!tightened4) {
+              tightened4 = true;
+              // Flip global config from entitlement-plus to strict-free-no-copilot right as prompt routes
+              fs.writeFileSync(path.join(c4, "opencode-fallback.jsonc"), JSON.stringify({
+                enabled: true,
+                active_preset: "strict-free-no-copilot",
+                max_fallback_attempts: 3,
+                max_total_fallback_seconds: 30,
+                fallback_models: ["opencode/flint-v1.1-free"],
+              }), "utf8");
+            }
+            return { agent: "executor", model: { providerID: "opencode", id: "auto" } };
+          },
+          switchModel: async ({ sessionID, model }) => { sw4.push({ sessionID, model }); },
+        },
+      });
+      try {
+        await hooks4.prompt({ sessionID: "s-stale", prompt: { text: "implement auth" } });
+        assert.ok(sw4.every((s) => s.model.providerID !== "entprov"), "stale entitlement preset must NOT dispatch entprov after global tightened");
+      } finally { await disp4(); }
+    } finally { await disp(); }
+  } finally {
+    if (prevEnt === undefined) delete process.env.OPENCODE_ENT_CONFIRMED;
+    else process.env.OPENCODE_ENT_CONFIRMED = prevEnt;
+  }
+}
+
+// ===== 46c (JS): Canonical alias collision & exact-match bypass parity =====
+{
+  const aliasAl = {
+    allowed_variants: ["medium", "high"],
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: { "provx/brk-1.2": "b1", "provx/brk-1.2.3": "b2", "provx/brk-1.2.3.4": "b3" },
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      provx: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, excluded_paid_models: ["paid-1.2.3", "org/sub-2.3.4:free", "mix-1.2-3"] },
+      provy: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
+    models: {
+      "provx/brk-1-2": { cost_class: "zero_billing" },
+      "provx/brk-1-2-3": { cost_class: "zero_billing" },
+      "provx/brk-1-2-3-4": { cost_class: "zero_billing" },
+      "provx/paid-1-2-3": { cost_class: "zero_billing" },
+      "provx/org/sub-2-3-4:free": { cost_class: "zero_billing" },
+      "provx/mix-1-2.3": { cost_class: "zero_billing" },
+      "provx/amb-1.2.5": { cost_class: "zero_billing" },
+      "provx/amb-1-2.5": { cost_class: "zero_billing" },
+      "provx/ok-3.1.4": { cost_class: "zero_billing" },
+      "provy/brk-1-2": { cost_class: "zero_billing" },
+    },
+  };
+  for (const blocked of [
+    "provx/brk-1-2", "provx/brk-1-2-3", "provx/brk-1-2-3-4",
+    "provx/paid-1-2-3", "provx/org/sub-2-3-4:free", "provx/mix-1-2.3",
+    "provx/amb-1.2.5", "PROVX/AMB-1.2.5", "provx/amb-1-2.5", "PROVX/AMB-1-2-5",
+  ]) {
+    assert.equal(validateRuntimeModelAdmission(blocked, { allowlist: aliasAl, activePreset: "strict-free-no-copilot" }).valid, false, `JS must block ${blocked}`);
+  }
+  // Exact zero-cost alias colliding with paid alias or broken alias -> blocked
+  assert.equal(resolveCanonicalAllowlistModel(aliasAl, { providerID: "provx", baseId: "provx/amb-1.2.5" }).code, "AMBIGUOUS_MODEL_ALIAS");
+  assert.equal(validateRuntimeModelAdmission("PROVX/OK-3-1-4", { allowlist: aliasAl, activePreset: "strict-free-no-copilot" }).valid, true);
+  assert.equal(validateRuntimeModelAdmission("provy/brk-1-2", { allowlist: aliasAl, activePreset: "strict-free-no-copilot" }).valid, true);
+  // Non-ASCII digit parity: JS & PS must treat Arabic-Indic and Fullwidth digits identically (NOT normalized to '.')
+  assert.equal(canonicalizeModelAlias("provx/m-\u0661-\u0662"), "provx/m-\u0661-\u0662");
+  assert.equal(canonicalizeModelAlias("provx/m-\uFF11-\uFF12"), "provx/m-\uFF11-\uFF12");
+  assert.notEqual(canonicalizeModelAlias("provx/m-\u0661-\u0662"), canonicalizeModelAlias("provx/m-\u0661.\u0662"));
+  assert.notEqual(canonicalizeModelAlias("provx/m-\uFF11-\uFF12"), canonicalizeModelAlias("provx/m-\uFF11.\uFF12"));
+  const nonAsciiAl = {
+    allowed_variants: ["medium"],
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: { "provx/na-\u0661.\u0662": "b_ar", "provx/fw-\uFF11.\uFF12": "b_fw" },
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: { provx: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false } },
+    models: {
+      "provx/na-\u0661-\u0662": { cost_class: "zero_billing" },
+      "provx/fw-\uFF11-\uFF12": { cost_class: "zero_billing" },
+    },
+  };
+  assert.equal(validateRuntimeModelAdmission("provx/na-\u0661-\u0662", { allowlist: nonAsciiAl, activePreset: "strict-free-no-copilot" }).valid, true);
+  assert.equal(validateRuntimeModelAdmission("provx/fw-\uFF11-\uFF12", { allowlist: nonAsciiAl, activePreset: "strict-free-no-copilot" }).valid, true);
+}
+
+// ===== 46d: Inherited per-agent safety ceilings preserved =====
+{
+  const g = path.join(s46Root, "46d-g");
+  const p = path.join(s46Root, "46d-p");
+  fs.mkdirSync(g, { recursive: true });
+  fs.mkdirSync(path.join(p, ".opencode"), { recursive: true });
+  fs.writeFileSync(path.join(g, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    max_fallback_attempts: 5,
+    max_total_fallback_seconds: 10,
+    agents: {
+      executor: { max_fallback_attempts: 1, max_total_fallback_seconds: 1, fallback_models: ["opencode/flint-v1.1-free"] },
+      auditor: { max_fallback_attempts: 2, max_total_fallback_seconds: 3 },
+    },
+  }), "utf8");
+
+  // 1. Project sets fallback_models only -> executor caps MUST survive
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    fallback_models: ["opencode/iceman-free"],
+  }), "utf8");
+  const c1 = readFallbackConfig(g, p);
+  assert.equal(c1.agents.executor.max_fallback_attempts, 1);
+  assert.equal(c1.agents.executor.max_total_fallback_seconds, 1);
+  assert.equal(c1.agents.executor.fallback_models, undefined, "old chain stripped when project supplies fallback_models");
+  assert.equal(planUnifiedFallback({ currentModel: "opencode/flint-v1.1-free", agent: "executor", fallbackConfig: c1, allowlist: baseAllow, attemptCount: 1 }).reason, "max_attempts_reached");
+  assert.equal(planUnifiedFallback({ currentModel: "opencode/flint-v1.1-free", agent: "executor", fallbackConfig: c1, allowlist: baseAllow, elapsedFallbackMs: 1500 }).reason, "fallback_budget_exceeded");
+
+  // 2. Empty agents object -> caps still preserved
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    fallback_models: ["opencode/iceman-free"],
+    agents: {},
+  }), "utf8");
+  const c2 = readFallbackConfig(g, p);
+  assert.equal(c2.agents.executor.max_fallback_attempts, 1);
+  assert.equal(c2.agents.executor.max_total_fallback_seconds, 1);
+
+  // 3. Partial / loosening / invalid overrides (incl. uppercase agent key) -> cannot weaken caps
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    agents: {
+      Executor: { max_fallback_attempts: "99", max_total_fallback_seconds: 999 },
+      auditor: { max_fallback_attempts: 99, max_total_fallback_seconds: 0 },
+      maestro: { max_fallback_attempts: -1, max_total_fallback_seconds: null },
+    },
+  }), "utf8");
+  const c3 = readFallbackConfig(g, p);
+  assert.equal(c3.agents.executor.max_fallback_attempts, 1);
+  assert.equal(c3.agents.executor.max_total_fallback_seconds, 1);
+  assert.equal(c3.agents.auditor.max_fallback_attempts, 2);
+  assert.equal(c3.agents.auditor.max_total_fallback_seconds, 3);
+  assert.equal(c3.agents.maestro.max_fallback_attempts, 5);
+  assert.equal(c3.agents.maestro.max_total_fallback_seconds, 10);
+
+  // 4. Valid stricter override works
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    agents: { auditor: { max_fallback_attempts: 1, max_total_fallback_seconds: 1 } },
+  }), "utf8");
+  const c4 = readFallbackConfig(g, p);
+  assert.equal(c4.agents.auditor.max_fallback_attempts, 1);
+  assert.equal(c4.agents.auditor.max_total_fallback_seconds, 1);
+
+  // 5. Global enabled=false remains authoritative
+  fs.writeFileSync(path.join(g, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: false,
+    active_preset: "strict-free-no-copilot",
+    max_fallback_attempts: 5,
+    max_total_fallback_seconds: 10,
+  }), "utf8");
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({ enabled: true }), "utf8");
+  assert.equal(readFallbackConfig(g, p).enabled, false);
+
+  // 6. Global capitalized "Executor" normalizes to "executor" and preserves max_recovery_dispatches_per_session across overlays
+  fs.writeFileSync(path.join(g, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    max_fallback_attempts: 5,
+    max_total_fallback_seconds: 10,
+    max_recovery_dispatches_per_session: 3,
+    agents: {
+      Executor: { max_fallback_attempts: 1, max_total_fallback_seconds: 1, max_recovery_dispatches_per_session: 1, fallback_models: ["opencode/flint-v1.1-free"] },
+    },
+  }), "utf8");
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    fallback_models: ["opencode/iceman-free"],
+  }), "utf8");
+  const c6a = readFallbackConfig(g, p);
+  assert.equal(c6a.agents.executor.max_fallback_attempts, 1);
+  assert.equal(c6a.agents.executor.max_total_fallback_seconds, 1);
+  assert.equal(c6a.agents.executor.max_recovery_dispatches_per_session, 1);
+  assert.equal(c6a.agents.Executor, undefined, "agent keys must be normalized to lowercase");
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    agents: {},
+    max_recovery_dispatches_per_session: 99,
+  }), "utf8");
+  const c6b = readFallbackConfig(g, p);
+  assert.equal(c6b.max_recovery_dispatches_per_session, 3, "project must not loosen global recovery cap");
+  assert.equal(c6b.agents.executor.max_recovery_dispatches_per_session, 1, "agents:{} must preserve global Executor recovery cap");
+  // Stricter valid project override lowers cap cleanly
+  fs.writeFileSync(path.join(p, ".opencode", "opencode-fallback.jsonc"), JSON.stringify({
+    max_recovery_dispatches_per_session: 2,
+    agents: { executor: { max_recovery_dispatches_per_session: 1 } },
+  }), "utf8");
+  const c6c = readFallbackConfig(g, p);
+  assert.equal(c6c.max_recovery_dispatches_per_session, 2);
+  assert.equal(c6c.agents.executor.max_recovery_dispatches_per_session, 1);
+}
+
+// ===== 46e: Transactional sibling-key binding via real plugin hooks =====
+{
+  const keyA = "synth-nv-key-a-46e-11111";
+  const keyB = "synth-nv-key-b-46e-22222";
+  const prevPool = process.env.OPENCODE_KEY_POOL_NVIDIA;
+  process.env.OPENCODE_KEY_POOL_NVIDIA = `${keyA},${keyB}`;
+  try {
+    const { c, p } = makeIsoPlugin("46e", baseAllow, {
+      enabled: true,
+      active_preset: "strict-free-no-copilot",
+      cooldown_seconds: 60,
+      timeout_seconds: 30,
+      max_fallback_attempts: 4,
+      max_total_fallback_seconds: 30,
+      retry_on_errors: [429, 503],
+      fallback_models: ["nvidia/moonshotai/kimi-k3.1-pro", "opencode/flint-v1.1-free"],
+    });
+    const mod = await importPlugin(c);
+    const hooks = {};
+    const switched = [];
+    const sess = {
+      "s1": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+      "s2": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    };
+    const eventQ = [];
+    let pushFn = null;
+    const emitEvt = (ev) => { eventQ.push(ev); if (pushFn) { const f = pushFn; pushFn = null; f(); } };
+    let switchImpl = async ({ sessionID, model }) => {
+      switched.push({ sessionID, model });
+      if (sess[sessionID]) sess[sessionID].model = model;
+    };
+    const disp = await mod.setup({
+      location: { directory: p },
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sess[sessionID] || null,
+        switchModel: async (args) => switchImpl(args),
+        prompt: async () => {},
+      },
+      provider: makeProviderTransform([
+        ["nvidia", "moonshotai/kimi-k3.1-pro"],
+        ["opencode", "flint-v1.1-free"],
+      ]),
+      event: {
+        subscribe: async function* () {
+          while (true) {
+            if (eventQ.length > 0) yield eventQ.shift();
+            else await new Promise((r) => { pushFn = r; });
+          }
+        },
+      },
+    });
+    try {
+      // 1. Concurrent Promise.all spreads across keys A and B
+      await Promise.all([
+        hooks.prompt({ sessionID: "s1", prompt: { text: "task 1" } }),
+        hooks.prompt({ sessionID: "s2", prompt: { text: "task 2" } }),
+      ]);
+      const r1 = { sessionID: "s1", providerID: "nvidia", headers: {} };
+      const r2 = { sessionID: "s2", providerID: "nvidia", headers: {} };
+      hooks["model.request"](r1);
+      hooks["model.request"](r2);
+      const auth1 = r1.headers.Authorization || "";
+      const auth2 = r2.headers.Authorization || "";
+      assert.ok(auth1.includes("synth-nv-key-") && auth2.includes("synth-nv-key-") && auth1 !== auth2, "concurrent Promise.all must spread across distinct keys");
+      const firstKey = auth1.includes(keyA) ? keyA : keyB;
+      const sibKey = firstKey === keyA ? keyB : keyA;
+
+      // 2. 429 triggers sibling plan -> model.request BEFORE switchModel dispatch MUST NOT expose sibKey!
+      const swBefore = switched.length;
+      await hooks.retry({
+        sessionID: "s1",
+        agent: "executor",
+        model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" },
+        error: { status: 429, message: "rate limit" },
+      });
+      assert.equal(switched.length, swBefore, "retry hook plans without dispatching switchModel yet");
+      const rPre = { sessionID: "s1", providerID: "nvidia", headers: {} };
+      hooks["model.request"](rPre);
+      assert.ok(!(rPre.headers.Authorization || "").includes(sibKey), "MUST NOT expose sibling key BEFORE switchModel dispatch");
+
+      // 3. Hold switchModel unresolved via deferred Promise -> model.request MUST NOT expose sibKey until resolved!
+      let releaseSwitch = null;
+      let switchEntered = null;
+      const enteredP = new Promise((res) => { switchEntered = res; });
+      const holdP = new Promise((res) => { releaseSwitch = res; });
+      switchImpl = async ({ sessionID, model }) => {
+        if (switchEntered) { const f = switchEntered; switchEntered = null; f(); }
+        await holdP;
+        switched.push({ sessionID, model });
+        if (sess[sessionID]) sess[sessionID].model = model;
+      };
+      emitEvt({ type: "session.execution.failed", data: { sessionID: "s1", agent: "executor", model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" }, error: { status: 429, message: "rate limit" } } });
+      await enteredP;
+      const rHeld = { sessionID: "s1", providerID: "nvidia", headers: {} };
+      hooks["model.request"](rHeld);
+      assert.ok(!(rHeld.headers.Authorization || "").includes(sibKey), "MUST NOT expose sibling key while switchModel is held unresolved");
+      releaseSwitch();
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(switched.length > swBefore, "sibling retry must dispatch switchModel");
+      const rPost = { sessionID: "s1", providerID: "nvidia", headers: {} };
+      hooks["model.request"](rPost);
+      assert.ok((rPost.headers.Authorization || "").includes(sibKey), "sibling key must be bound AFTER successful switchModel");
+      switchImpl = async ({ sessionID, model }) => { switched.push({ sessionID, model }); if (sess[sessionID]) sess[sessionID].model = model; };
+
+      // 4. Reject switchModel -> must NOT bind key
+      sess["s3"] = { agent: "executor", model: { providerID: "opencode", id: "auto" } };
+      switchImpl = async () => { throw new Error("mock switch failure"); };
+      await assert.rejects(() => hooks.prompt({ sessionID: "s3", prompt: { text: "task 3" } }));
+      const r3 = { sessionID: "s3", providerID: "nvidia", headers: {} };
+      hooks["model.request"](r3);
+      assert.equal(r3.headers.Authorization, undefined, "failed switchModel must leave zero bound key");
+
+      // 5. Credential removed between plan and dispatch -> switchModel NOT called with missing key
+      sess["s4"] = { agent: "executor", model: { providerID: "opencode", id: "auto" } };
+      switchImpl = async ({ sessionID, model }) => { switched.push({ sessionID, model }); if (sess[sessionID]) sess[sessionID].model = model; };
+      await hooks.prompt({ sessionID: "s4", prompt: { text: "task 4" } });
+      await hooks.retry({
+        sessionID: "s4",
+        agent: "executor",
+        model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" },
+        error: { status: 429, message: "rate limit" },
+      });
+      const swBeforeRem = switched.length;
+      process.env.OPENCODE_KEY_POOL_NVIDIA = `${firstKey}`; // remove sibling key before dispatch
+      emitEvt({ type: "session.execution.failed", data: { sessionID: "s4", agent: "executor", model: { providerID: "nvidia", id: "moonshotai/kimi-k3.1-pro" }, error: { status: 429, message: "rate limit" } } });
+      await new Promise((r) => setTimeout(r, 150));
+      const s4Post = { sessionID: "s4", providerID: "nvidia", headers: {} };
+      hooks["model.request"](s4Post);
+      assert.ok(!(s4Post.headers.Authorization || "").includes(sibKey), "removed sibling key must never be bound or exposed");
+
+      // Verify zero raw secret leakage in state, logs, or telemetry
+      for (const fName of fs.readdirSync(c)) {
+        if (!fName.endsWith(".json") && !fName.endsWith(".jsonl") && !fName.endsWith(".log")) continue;
+        const txt = fs.readFileSync(path.join(c, fName), "utf8");
+        assert.ok(!txt.includes(keyA) && !txt.includes(keyB), `raw key leaked in ${fName}`);
+      }
+      assert.equal(process.env.OPENCODE_KEY_POOL_NVIDIA, firstKey, "plugin must not mutate process.env keys");
+    } finally {
+      await disp();
+      // 6. After dispose, session key lookup yields no binding
+      const rDisp = { sessionID: "s1", providerID: "nvidia", headers: {} };
+      hooks["model.request"](rDisp);
+      assert.equal(rDisp.headers.Authorization, undefined, "disposed plugin must not expose stale credentials");
+    }
+  } finally {
+    if (prevPool === undefined) delete process.env.OPENCODE_KEY_POOL_NVIDIA;
+    else process.env.OPENCODE_KEY_POOL_NVIDIA = prevPool;
+  }
+}
+
+// ===== 46f: Nonconsecutive telemetry deduplication (m1->dup->m2->m3->delayed m1 => 46, never 92) =====
+{
+  const { c, p } = makeIsoPlugin("46f", baseAllow, {
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    max_fallback_attempts: 3,
+    max_total_fallback_seconds: 30,
+    fallback_models: ["opencode/flint-v1.1-free"],
+  });
+  const mod = await importPlugin(c);
+  const eventQ = [];
+  let pushFn = null;
+  const emitEvt = (ev) => { eventQ.push(ev); if (pushFn) { const f = pushFn; pushFn = null; f(); } };
+  const promptSentinel = "PROMPT_SENTINEL_46F_998877";
+  const disp = await mod.setup({
+    location: { directory: p },
+    session: {
+      hook: async () => ({ dispose() {} }),
+      get: async () => ({ agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } }),
+    },
+    event: {
+      subscribe: async function* () {
+        while (true) {
+          if (eventQ.length > 0) yield eventQ.shift();
+          else await new Promise((r) => { pushFn = r; });
+        }
+      },
+    },
+  });
+  try {
+    const start = (sid, mid) => emitEvt({ type: "session.step.started", data: { sessionID: sid, agent: "executor", assistantMessageID: mid, model: { providerID: "opencode", id: "flint-v1.1-free" } } });
+    const end = (sid, mid, extra) => emitEvt({ type: "session.step.ended", data: { sessionID: sid, assistantMessageID: mid, ...extra } });
+    start("t1", "m1");
+    end("t1", "m1", { tokens: { input: 12, output: 34, total: 46 }, prompt: promptSentinel });
+    end("t1", "m1", { tokens: { input: 12, output: 34, total: 46 } }); // immediate dup
+    end("t1", "m2", {}); // unavailable
+    end("t1", "m3", { tokens: { input: 0, output: 0, total: 0 } }); // confirmed zero
+    end("t1", "m1", { tokens: { input: 12, output: 34, total: 46 } }); // DELAYED dup (must NOT double count!)
+    // Same message ID in a SEPARATE session MUST count (46 + 46 = 92 total across 2 sessions, or 46 per session)
+    // Wait: assert exact single-session config in separate dir for factory-status.ps1 parity
+    await new Promise((r) => setTimeout(r, 120));
+    const day1 = readTelemetryEventsForDay(c);
+    const q = summarizeDailyQuotaUsage(day1.events, { coverageComplete: day1.coverageComplete });
+    assert.equal(q.totals.estimatedTokens, 46, `delayed duplicate m1 must yield 46, got ${q.totals.estimatedTokens}`);
+    // Malformed followed by valid usage with same ID MUST still count on the valid event
+    end("t1", "m4", { tokens: { input: "bad", output: null, total: "NaN" } });
+    end("t1", "m4", { tokens: { input: 4, output: 6, total: 10 } });
+    // Distinct stepID on same message counts
+    end("t1", "m5", { stepID: "s1", tokens: { input: 1, output: 2, total: 3 } });
+    end("t1", "m5", { stepID: "s2", tokens: { input: 2, output: 3, total: 5 } });
+    end("t1", "m5", { stepID: "s1", tokens: { input: 1, output: 2, total: 3 } }); // dup step s1
+    // Separate session t2 reusing m1 counts
+    start("t2", "m1");
+    end("t2", "m1", { tokens: { input: 5, output: 5, total: 10 } });
+    emitEvt({ type: "session.deleted", data: { sessionID: "t2" } });
+    await new Promise((r) => setTimeout(r, 120));
+    const day2 = readTelemetryEventsForDay(c);
+    const q2 = summarizeDailyQuotaUsage(day2.events, { coverageComplete: day2.coverageComplete });
+    assert.equal(q2.totals.estimatedTokens, 46 + 10 + 3 + 5 + 10, `expected 74, got ${q2.totals.estimatedTokens}`);
+    const rawTel = JSON.stringify(readRecentTelemetryEvents(c, { limit: 200 }));
+    assert.ok(!rawTel.includes(promptSentinel), "prompt sentinel MUST NOT leak into telemetry");
+  } finally { await disp(); }
+}
+
+// ===== 46g: Strict RTK launch-failure identity & execution counts =====
+{
+  const rtkDir = path.join(s46Root, "rtk bin");
+  const otherDir = path.join(s46Root, "other bin");
+  fs.mkdirSync(rtkDir, { recursive: true });
+  fs.mkdirSync(otherDir, { recursive: true });
+  const rtkBin = path.join(rtkDir, process.platform === "win32" ? "rtk.cmd" : "rtk");
+  const otherBin = path.join(otherDir, process.platform === "win32" ? "rtk.cmd" : "rtk");
+  fs.writeFileSync(rtkBin, "@echo off\r\nexit /b 0\r\n", "utf8");
+  fs.writeFileSync(otherBin, "@echo off\r\nexit /b 0\r\n", "utf8");
+  if (process.platform !== "win32") fs.chmodSync(rtkBin, 0o755);
+
+  // Reject --output=x and allow paths with spaces
+  assert.equal(rewriteCommandForRtk("git log --output=x", { path: rtkBin, source: "env" }), null);
+  const rw = rewriteCommandForRtk("git status", { path: rtkBin, source: "env" });
+  assert.ok(rw && rw.includes("rtk bin"), "RTK path with spaces must be safely quoted");
+
+  const { c, p } = makeIsoPlugin("46g", baseAllow, {
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    max_fallback_attempts: 3,
+    max_total_fallback_seconds: 30,
+    fallback_models: ["opencode/flint-v1.1-free"],
+  });
+  const mod = await importPlugin(c);
+  const calls = [];
+  let mode = "";
+  const tools = [{
+    id: "shell",
+    name: "shell",
+    execute: async (inp) => {
+      calls.push(String(inp.command || ""));
+      if (mode === "ok_perm") return { output: "commit: Permission denied\n", metadata: { exit: 0 } };
+      if (mode === "ok_cnf") return { output: "command not found\n", metadata: { exit: 0 } };
+      if (mode === "exit_126") return { output: "denied", metadata: { exit: 126 } };
+      if (mode === "exit_127") return { output: "not found", metadata: { exit: 127 } };
+      if (mode === "exit_9009") return { output: "missing", metadata: { exit: 9009 } };
+      if (mode === "git_128") return { output: "fatal: bad revision", metadata: { exit: 128 } };
+      if (mode === "ambig_err") throw new Error("ambiguous runtime crash");
+      if (mode === "bare_enoent") { const e = new Error("ENOENT"); e.code = "ENOENT"; throw e; }
+      if (mode === "bare_eacces") { const e = new Error("EACCES"); e.code = "EACCES"; throw e; }
+      if (mode === "bare_eperm") { const e = new Error("EPERM"); e.code = "EPERM"; throw e; }
+      if (mode === "wrong_abs_same_base") { const e = new Error("spawn ENOENT"); e.code = "ENOENT"; e.syscall = `spawn ${otherBin}`; e.path = otherBin; throw e; }
+      if (mode === "missing_syscall") { const e = new Error("ENOENT"); e.code = "ENOENT"; e.path = rtkBin; throw e; }
+      if (mode === "res_no_syscall") { return { output: "spawn fail", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", executable: rtkBin } }; }
+      if (mode === "res_with_syscall" && calls.length === 1) { return { output: "spawn fail", metadata: { exit: 1, launchFailed: true, errorCode: "ENOENT", syscall: `spawn ${rtkBin}`, executable: rtkBin } }; }
+      if (mode === "confirmed_spawn" && calls.length === 1) { const e = new Error("spawn ENOENT"); e.code = "ENOENT"; e.syscall = `spawn ${rtkBin}`; e.path = rtkBin; throw e; }
+      return { output: "ok", metadata: { exit: 0 } };
+    },
+  }];
+  const disp = await mod.setup({
+    location: { directory: p },
+    session: { hook: async () => ({ dispose() {} }), get: async () => ({ agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } }) },
+    tool: { transform: async (fn) => { fn({ list: () => tools, update: (id, u) => { const t = tools.find((x) => x.id === id); if (t) u(t); } }); return { dispose() {} }; } },
+  });
+  const prevBin = process.env.OPENCODE_RTK_BIN;
+  const prevRw = process.env.OPENCODE_RTK_REWRITE;
+  const prevOff = process.env.OPENCODE_OUTPUT_COMPRESSION;
+  process.env.OPENCODE_RTK_BIN = rtkBin;
+  process.env.OPENCODE_RTK_REWRITE = "true";
+  delete process.env.OPENCODE_OUTPUT_COMPRESSION;
+  try {
+    const sh = tools[0];
+    for (const [m, expectThrow] of [
+      ["ok_perm", false], ["ok_cnf", false], ["exit_126", false], ["exit_127", false], ["exit_9009", false], ["git_128", false],
+      ["res_no_syscall", false],
+      ["ambig_err", true], ["bare_enoent", true], ["bare_eacces", true], ["bare_eperm", true], ["wrong_abs_same_base", true], ["missing_syscall", true],
+    ]) {
+      calls.length = 0;
+      mode = m;
+      if (expectThrow) {
+        await assert.rejects(() => sh.execute({ command: "git status", workdir: p }, { sessionID: "s-rtk" }));
+      } else {
+        await sh.execute({ command: "git status", workdir: p }, { sessionID: "s-rtk" });
+      }
+      assert.equal(calls.length, 1, `mode=${m} MUST execute exactly ONCE, got ${calls.length}`);
+    }
+    calls.length = 0;
+    mode = "confirmed_spawn";
+    const okFb = await sh.execute({ command: "git status", workdir: p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 2, "confirmed structured spawn failure MUST fall back once (2 total executions)");
+    assert.equal(okFb.output, "ok");
+
+    calls.length = 0;
+    mode = "res_with_syscall";
+    const okResFb = await sh.execute({ command: "git status", workdir: p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 2, "confirmed structured result launch failure WITH spawn syscall MUST fall back once (2 total executions)");
+    assert.equal(okResFb.output, "ok");
+
+    // Kill switch disables RTK rewrite
+    process.env.OPENCODE_OUTPUT_COMPRESSION = "off";
+    calls.length = 0;
+    mode = "ok_perm";
+    await sh.execute({ command: "git status", workdir: p }, { sessionID: "s-rtk" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0], "git status");
+
+    // Unit check: Linux case sensitivity
+    assert.equal(isConfirmedRtkLaunchFailure(null, { code: "ENOENT", syscall: "spawn /usr/bin/RTK", path: "/usr/bin/RTK" }, { rtkPath: "/usr/bin/rtk", platform: "linux" }), false);
+  } finally {
+    await disp();
+    if (prevBin === undefined) delete process.env.OPENCODE_RTK_BIN; else process.env.OPENCODE_RTK_BIN = prevBin;
+    if (prevRw === undefined) delete process.env.OPENCODE_RTK_REWRITE; else process.env.OPENCODE_RTK_REWRITE = prevRw;
+    if (prevOff === undefined) delete process.env.OPENCODE_OUTPUT_COMPRESSION; else process.env.OPENCODE_OUTPUT_COMPRESSION = prevOff;
+  }
+}
+
+// ===== 46h: Runtime max_recovery_dispatches_per_session cap (incl. after step completion) & privacy sweep =====
+{
+  const { c, p } = makeIsoPlugin("46h", baseAllow, {
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    cooldown_seconds: 60,
+    timeout_seconds: 30,
+    max_fallback_attempts: 5,
+    max_total_fallback_seconds: 60,
+    retry_on_errors: [429, 503],
+    agents: {
+      Executor: { max_recovery_dispatches_per_session: 1, max_fallback_attempts: 5 },
+    },
+    fallback_models: ["opencode/flint-v1.1-free", "nvidia/moonshotai/kimi-k3.1-pro"],
+  });
+  const mod = await importPlugin(c);
+  const sw = [];
+  const evQ = [];
+  let evPush = null;
+  const emitEv = (ev) => { evQ.push(ev); if (evPush) { const f = evPush; evPush = null; f(); } };
+  const disp = await mod.setup({
+    location: { directory: p },
+    provider: makeProviderTransform([
+      ["opencode", "iceman-free"],
+      ["opencode", "flint-v1.1-free"],
+      ["nvidia", "moonshotai/kimi-k3.1-pro"],
+    ]),
+    session: {
+      hook: async () => ({ dispose() {} }),
+      get: async () => ({ agent: "executor", model: { providerID: "opencode", id: "iceman-free" } }),
+      switchModel: async ({ sessionID, model }) => { sw.push({ sessionID, model }); },
+      prompt: async () => {},
+    },
+    event: {
+      subscribe: async function* () {
+        while (true) {
+          if (evQ.length > 0) yield evQ.shift();
+          else await new Promise((r) => { evPush = r; });
+        }
+      },
+    },
+  });
+  try {
+    emitEv({ type: "session.step.started", data: { sessionID: "cap1", agent: "executor", assistantMessageID: "cm1", model: { providerID: "opencode", id: "iceman-free" } } });
+    // 1st failure -> allowed (dispatch #1)
+    emitEv({ type: "session.execution.failed", data: { sessionID: "cap1", agent: "executor", model: { providerID: "opencode", id: "iceman-free" }, error: { status: 503, message: "service unavailable" } } });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(sw.length, 1, "first recovery dispatch must succeed under cap=1");
+    // Step completes -> resets attemptCount, MUST NOT reset totalRecoveryDispatches
+    emitEv({ type: "session.step.ended", data: { sessionID: "cap1", assistantMessageID: "cm1", tokens: { input: 2, output: 2, total: 4 } } });
+    await new Promise((r) => setTimeout(r, 60));
+    // 2nd failure after step completion -> MUST stop before 2nd dispatch!
+    emitEv({ type: "session.execution.failed", data: { sessionID: "cap1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 503, message: "service unavailable" } } });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(sw.length, 1, "session with cap=1 (global Executor) MUST stop before 2nd dispatch even after step completion");
+    const logTxt = fs.readFileSync(path.join(c, "factory-auto-router.log"), "utf8");
+    assert.ok(logTxt.includes("fallback_recovery_cap_exceeded"), "cap enforcement must log fallback_recovery_cap_exceeded");
+    // Privacy sweep across all Suite 46 subdirs
+    for (const sub of ["46e-c", "46f-c", "46h-c"]) {
+      const subDir = path.join(s46Root, sub);
+      if (!fs.existsSync(subDir)) continue;
+      for (const f of ["factory-auto-router.log", "factory-auto-cooldown.state.json", path.join("telemetry", "events.jsonl")]) {
+        const fp = path.join(subDir, f);
+        if (!fs.existsSync(fp)) continue;
+        const txt = fs.readFileSync(fp, "utf8");
+        assert.ok(!txt.includes("synth-nv-key-") && !txt.includes("PROMPT_SENTINEL_46F_998877"), `sensitive sentinel leaked into ${sub}/${f}`);
+      }
+    }
+  } finally { await disp(); }
+}
+
+console.log("S46_NODE_OK=1");
+'@
+        $s46NodeFile = Join-Path $s46Root 's46-tests.mjs'
+        Write-Utf8NoBom -Path $s46NodeFile -Content $s46NodeScript
+        $s46PrevErrPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $s46NodeOut = (& node $s46NodeFile $SourceRoot $s46Root 2>&1 | Out-String)
+            $s46NodeExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $s46PrevErrPref
+        }
+        Assert-True (($s46NodeExit -eq 0) -and ($s46NodeOut -match 'S46_NODE_OK=1')) "Suite 46a/46c-JS/46d/46e/46f-JS/46g/46h Pass 4 JS behavioral tests passed (exit=$s46NodeExit): $s46NodeOut"
+        Assert-True ($s46NodeExit -eq 0) 'Suite 46h runtime max_recovery_dispatches_per_session cap=1 (global Executor, post-step-end) & privacy sweep passed'
+
+        # 46f-PS parity: factory-status.ps1 -Json reads the FULL untouched plugin-emitted telemetry/events.jsonl (exact 74 tokens: t1 m1=46 + m4=10 + m5/s1=3 + m5/s2=5 + t2 m1=10; delayed dup m1=46 NOT doubled)
+        $s46fTelDir = Join-Path $s46Root '46f-c'
+        $s46fSingle = Join-Path $s46Root '46f-single-ps'
+        New-Item -ItemType Directory -Path (Join-Path $s46fSingle 'workflow'), (Join-Path $s46fSingle 'telemetry'), (Join-Path $s46fSingle 'agents') -Force | Out-Null
+        Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $s46fSingle 'agents') -Force
+        Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination $s46fSingle -Force
+        Copy-Item -Path (Join-Path $SourceRoot 'workflow\allowlist.json') -Destination (Join-Path $s46fSingle 'workflow\allowlist.json') -Force
+        $s46fSrcTel = Join-Path $s46fTelDir 'telemetry\events.jsonl'
+        Copy-Item -Path $s46fSrcTel -Destination (Join-Path $s46fSingle 'telemetry\events.jsonl') -Force
+        $s46fPsOut = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\factory-status.ps1') -ConfigRoot $s46fSingle -ProjectDir $SourceRoot -OfflineCatalogOnly -Json 2>&1 | Out-String)
+        $s46fPsObj = $s46fPsOut | ConvertFrom-Json
+        Assert-True (($s46fPsObj.telemetry.dailyQuota.totals.estimatedTokens -eq 74) -and ($s46fPsOut -notmatch 'PROMPT_SENTINEL_46F_998877')) "Suite 46f-PS factory-status.ps1 matches JS exact total (74 tokens, delayed dup m1 NOT doubled, zero sentinel leak; got $($s46fPsObj.telemetry.dailyQuota.totals.estimatedTokens))"
+
+        # 46c-PS parity: uppercase/exact/mixed canonical alias collision parity
+        $s46AliasAl = [pscustomobject]@{
+            allowed_variants = @('medium', 'high')
+            forbidden_runtime_prefixes = @()
+            excluded_broken_models = [pscustomobject]@{ 'provx/brk-1.2' = 'b1'; 'provx/brk-1.2.3' = 'b2'; 'provx/brk-1.2.3.4' = 'b3' }
+            presets = [pscustomobject]@{ 'strict-free-no-copilot' = [pscustomobject]@{ allowed_cost_classes = @('zero_billing'); required_env = @() } }
+            provider_policies = [pscustomobject]@{
+                provx = [pscustomobject]@{ classification = 'free_daily_quota'; admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false; excluded_paid_models = @('paid-1.2.3', 'org/sub-2.3.4:free', 'mix-1.2-3') }
+                provy = [pscustomobject]@{ classification = 'free_daily_quota'; admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false }
+            }
+            models = [pscustomobject]@{
+                'provx/brk-1-2' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/brk-1-2-3' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/brk-1-2-3-4' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/paid-1-2-3' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/org/sub-2-3-4:free' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/mix-1-2.3' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/amb-1.2.5' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/amb-1-2.5' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provx/ok-3.1.4' = [pscustomobject]@{ cost_class = 'zero_billing' }
+                'provy/brk-1-2' = [pscustomobject]@{ cost_class = 'zero_billing' }
+            }
+        }
+        $s46cBlocked = @('provx/brk-1-2', 'provx/brk-1-2-3', 'provx/brk-1-2-3-4', 'provx/paid-1-2-3', 'provx/org/sub-2-3-4:free', 'provx/mix-1-2.3', 'provx/amb-1.2.5', 'PROVX/AMB-1.2.5', 'provx/amb-1-2.5', 'PROVX/AMB-1-2-5')
+        $s46cBad = @()
+        foreach ($bm in $s46cBlocked) {
+            if ((Test-AllowedModelRef -ModelRef $bm -Allowlist $s46AliasAl -PresetName 'strict-free-no-copilot').Valid) { $s46cBad += $bm }
+        }
+        Assert-True ($s46cBad.Count -eq 0) "Suite 46c-PS blocks all canonical/uppercase/exact collisions ($($s46cBad -join ','))"
+        Assert-True ((Test-AllowedModelRef -ModelRef 'PROVX/OK-3-1-4' -Allowlist $s46AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 46c-PS admits valid unambiguous uppercase alias'
+        Assert-True ((Test-AllowedModelRef -ModelRef 'provy/brk-1-2' -Allowlist $s46AliasAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 46c-PS isolates cross-provider namespaces'
+        # Non-ASCII digit parity (pure ASCII source using [char] codepoints): Arabic-Indic and Fullwidth digits MUST NOT normalize to '.'
+        $ar1 = [char]0x0661; $ar2 = [char]0x0662
+        $fw1 = [char]0xFF11; $fw2 = [char]0xFF12
+        $cArDash = ConvertTo-CanonicalModelAlias -ModelRef ("provx/m-" + $ar1 + "-" + $ar2)
+        $cArDot  = ConvertTo-CanonicalModelAlias -ModelRef ("provx/m-" + $ar1 + "." + $ar2)
+        $cFwDash = ConvertTo-CanonicalModelAlias -ModelRef ("provx/m-" + $fw1 + "-" + $fw2)
+        $cFwDot  = ConvertTo-CanonicalModelAlias -ModelRef ("provx/m-" + $fw1 + "." + $fw2)
+        Assert-True (($cArDash -ne $cArDot) -and ($cFwDash -ne $cFwDot)) 'Suite 46c-PS non-ASCII digits (Arabic-Indic/Fullwidth) match JS canonicalization strictly'
+        $naExcl = [pscustomobject]@{}
+        $naExcl | Add-Member -MemberType NoteProperty -Name ("provx/na-" + $ar1 + "." + $ar2) -Value 'b_ar'
+        $naExcl | Add-Member -MemberType NoteProperty -Name ("provx/fw-" + $fw1 + "." + $fw2) -Value 'b_fw'
+        $naMods = [pscustomobject]@{}
+        $naMods | Add-Member -MemberType NoteProperty -Name ("provx/na-" + $ar1 + "-" + $ar2) -Value ([pscustomobject]@{ cost_class = 'zero_billing' })
+        $naMods | Add-Member -MemberType NoteProperty -Name ("provx/fw-" + $fw1 + "-" + $fw2) -Value ([pscustomobject]@{ cost_class = 'zero_billing' })
+        $s46NaAl = [pscustomobject]@{
+            allowed_variants = @('medium')
+            forbidden_runtime_prefixes = @()
+            excluded_broken_models = $naExcl
+            presets = [pscustomobject]@{ 'strict-free-no-copilot' = [pscustomobject]@{ allowed_cost_classes = @('zero_billing'); required_env = @() } }
+            provider_policies = [pscustomobject]@{ provx = [pscustomobject]@{ classification = 'free_daily_quota'; admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false } }
+            models = $naMods
+        }
+        Assert-True ((Test-AllowedModelRef -ModelRef ("provx/na-" + $ar1 + "-" + $ar2) -Allowlist $s46NaAl -PresetName 'strict-free-no-copilot').Valid -and (Test-AllowedModelRef -ModelRef ("provx/fw-" + $fw1 + "-" + $fw2) -Allowlist $s46NaAl -PresetName 'strict-free-no-copilot').Valid) 'Suite 46c-PS non-ASCII digit admission verdicts match JS identically'
+
+        # 46b: Production sync-providers.ps1 -ProbeLive 25-case matrix (14 original + 5 Pass 3 + 6 Pass 4 cases)
+        $s46SyncScript = Join-Path $SourceRoot 'workflow\sync-providers.ps1'
+        $s46ProbeCases = @(
+            @{ Name = 'valid_zero'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'admitted'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'cost_001'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0.01}}') },
+            @{ Name = 'cost_012'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0.12}}') },
+            @{ Name = 'cost_1'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":1}}') },
+            @{ Name = 'cost_sci'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":1e-5}}') },
+            @{ Name = 'cost_str'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":"0"}}') },
+            @{ Name = 'cost_bool'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":false}}') },
+            @{ Name = 'cost_null'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":null}}') },
+            @{ Name = 'cost_miss'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{}}') },
+            @{ Name = 'bad_json'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('not-valid-json', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'mixed_cost'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}', '{"type":"step_finish","part":{"cost":0.01}}') },
+            @{ Name = 'pong_input'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"input","role":"user","text":"Reply PONG"}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'nonzero_ex'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 1; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'wrong_mod'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","modelID":"other/paid"}}', '{"type":"step_finish","part":{"cost":0,"modelID":"other/paid"}}') },
+            # 5 Pass 3 cases:
+            @{ Name = 'incomp_txt'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","modelID":"synthetic/free-coder"},"cost":0}') },
+            @{ Name = 'debug_evt'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"debug","response":"PONG","cost":0}') },
+            @{ Name = 'cross_sess'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","sessionID":"A","part":{"text":"PONG","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","sessionID":"B","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'miss_ident'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'pending'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'nest_conf'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0,"model":{"providerID":"other","id":"different"}}}') },
+            # 6 Pass 4 adversarial & slash-slug cases:
+            @{ Name = 'unrel_ident'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'pending'; Exit = 0; Lines = @('{"type":"debug","part":{"modelID":"synthetic/free-coder"}}', '{"type":"text","part":{"text":"PONG"}}', '{"type":"step_finish","part":{"cost":0}}') },
+            @{ Name = 'conf_sess_n'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","sessionID":"A","part":{"text":"PONG","sessionID":"B","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","sessionID":"A","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'conf_msg_n'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","messageID":"m1","part":{"text":"PONG","messageID":"m2","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","messageID":"m1","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'conf_mod_n'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","providerID":"synthetic","model":{"providerID":"other","id":"different"}}}', '{"type":"step_finish","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'text_usr'; Cand = 'synthetic/free-coder'; Slug = 'free-coder'; ExpectState = 'excluded'; Exit = 0; Lines = @('{"type":"text","role":"user","part":{"text":"PONG","modelID":"synthetic/free-coder"}}', '{"type":"step_finish","part":{"cost":0,"modelID":"synthetic/free-coder"}}') },
+            @{ Name = 'slash_slug'; Cand = 'synthetic/org/free-coder'; Slug = 'org/free-coder'; ExpectState = 'admitted'; Exit = 0; Lines = @('{"type":"text","part":{"text":"PONG","providerID":"synthetic","modelID":"org/free-coder"}}', '{"type":"step_finish","part":{"cost":0,"providerID":"synthetic","modelID":"org/free-coder"}}') }
+        )
+        $s46bFailures = @()
+        foreach ($tc in $s46ProbeCases) {
+            $tcDir = Join-Path $s46Root ("sp-" + $tc.Name)
+            New-Item -ItemType Directory -Path (Join-Path $tcDir 'workflow'), (Join-Path $tcDir 'agents') -Force | Out-Null
+            Copy-Item -Path (Join-Path $SourceRoot 'agents\*.md') -Destination (Join-Path $tcDir 'agents') -Force
+            Copy-Item -Path (Join-Path $SourceRoot 'opencode.json') -Destination $tcDir -Force
+            Copy-Item -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc') -Destination $tcDir -Force
+            $tcAl = Get-Allowlist -ConfigRoot $SourceRoot
+            $tcAl.provider_policies | Add-Member -MemberType NoteProperty -Name 'synthetic' -Value ([pscustomobject]@{
+                classification = 'free_daily_quota'; admission = 'admitted'; tos_policy = 'allowed'; hard_stop_verified = $true; card_required = $false; billing_required = $false
+            }) -Force
+            Write-Utf8NoBom -Path (Join-Path $tcDir 'workflow\allowlist.json') -Content (($tcAl | ConvertTo-Json -Depth 10) + "`n")
+            $tcModelsTxt = Join-Path $tcDir 'models.txt'
+            Write-Utf8NoBom -Path $tcModelsTxt -Content ((@($tcAl.models.PSObject.Properties | ForEach-Object { $_.Name }) + @($tc.Cand)) -join "`n")
+            $tcRespFile = Join-Path $tcDir 'resp.jsonl'
+            Write-Utf8NoBom -Path $tcRespFile -Content ($tc.Lines -join "`r`n")
+            $tcDb = Join-Path $tcDir 'db.json'
+            $tcDbObj = [pscustomobject]@{ synthetic = [pscustomobject]@{ models = [pscustomobject]@{} } }
+            $tcDbObj.synthetic.models | Add-Member -MemberType NoteProperty -Name $tc.Slug -Value ([pscustomobject]@{
+                tool_call = $true; reasoning = $true; limit = [pscustomobject]@{ context = 128000; output = 32000 }; cost = [pscustomobject]@{ input = 0; output = 0; cache_read = 0; cache_write = 0 }
+            })
+            Write-Utf8NoBom -Path $tcDb -Content ($tcDbObj | ConvertTo-Json -Depth 8)
+            $tcCli = Join-Path $tcDir 'cli.cmd'
+            Write-Utf8NoBom -Path $tcCli -Content ("@echo off`r`nif `"%1`"==`"models`" (`r`n  type `"$tcModelsTxt`"`r`n  exit /b 0`r`n)`r`nif `"%1`"==`"run`" (`r`n  type `"$tcRespFile`"`r`n  exit /b $($tc.Exit)`r`n)`r`nexit /b 1`r`n")
+            & $psExe @psBaseArgs -File $s46SyncScript -ConfigRoot $tcDir -ModelsCachePath $tcDb -CliPath $tcCli -ProbeLive | Out-Null
+            $syncExit = $LASTEXITCODE
+            if ($syncExit -ne 0) { $s46bFailures += "$($tc.Name):sync_exit_$syncExit"; continue }
+            $afterAl = Get-Allowlist -ConfigRoot $tcDir
+            $afterFb = [System.IO.File]::ReadAllText((Join-Path $tcDir 'opencode-fallback.jsonc'), [System.Text.Encoding]::UTF8)
+            $admitted = ($null -ne $afterAl.models.PSObject.Properties[$tc.Cand])
+            $inPending = ($null -ne $afterAl.pending_unverified_candidates.PSObject.Properties[$tc.Cand])
+            $inExcluded = ($null -ne $afterAl.excluded_broken_models.PSObject.Properties[$tc.Cand])
+            $inFallback = ($afterFb -match [regex]::Escape($tc.Cand))
+            if ($tc.ExpectState -eq 'admitted') {
+                if (-not ($admitted -and -not $inPending -and -not $inExcluded -and $inFallback)) {
+                    $s46bFailures += "$($tc.Name):bad_admit(adm=$admitted,pend=$inPending,excl=$inExcluded,fb=$inFallback)"
+                }
+            } elseif ($tc.ExpectState -eq 'pending') {
+                if (-not (-not $admitted -and $inPending -and -not $inExcluded -and -not $inFallback)) {
+                    $s46bFailures += "$($tc.Name):bad_pending(adm=$admitted,pend=$inPending,excl=$inExcluded,fb=$inFallback)"
+                }
+            } else {
+                if (-not (-not $admitted -and -not $inPending -and $inExcluded -and -not $inFallback)) {
+                    $s46bFailures += "$($tc.Name):bad_excluded(adm=$admitted,pend=$inPending,excl=$inExcluded,fb=$inFallback)"
+                }
+            }
+        }
+        Assert-True ($s46bFailures.Count -eq 0) ("Suite 46b real sync-providers.ps1 25-case cost verification matrix passed ($($s46bFailures -join '; '))")
+    } finally {
+        Remove-Item -Path $s46Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '=== Suite 47: v2.5.1 Hotfix Regressions (47a-47d) ===' -ForegroundColor Cyan
+    $s47Root = Join-Path $tempRoot ('s47-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s47Root -Force | Out-Null
+    try {
+        # 47a: auto stickiness after real fallback + 47c: hasEgyCue regex + 47d: selectOptimalRoute cohere check
+        $s47MjsPath = Join-Path $s47Root 'suite47.mjs'
+        $srcRootJson = ($SourceRoot | ConvertTo-Json -Compress)
+        $s47RootJson = ($s47Root | ConvertTo-Json -Compress)
+        $s47PluginUrl = [System.Uri]::new((Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri
+        $s47BenchUrl = [System.Uri]::new((Join-Path $SourceRoot 'workflow\model-benchmark.mjs')).AbsoluteUri
+        $s47Mjs = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const SOURCE_ROOT = __SRC_ROOT__;
+const S47_ROOT = __S47_ROOT__;
+const pluginMod = await import(__PLUGIN_URL__);
+const benchMod = await import(__BENCH_URL__);
+
+// ===== 47a: autoSessions stays sticky after real fallback =====
+{
+  const cfgDir = path.join(S47_ROOT, "47a-cfg");
+  const projDir = path.join(S47_ROOT, "47a-proj");
+  fs.mkdirSync(path.join(cfgDir, "workflow"), { recursive: true });
+  fs.mkdirSync(projDir, { recursive: true });
+  const allow47a = {
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: {
+      "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] },
+    },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+    },
+    models: {
+      "opencode/flint-v1.1-free": {
+        cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high",
+        role_scores: { maestro: 90, executor: 92, auditor: 88 },
+      },
+      "opencode/iceman-free": {
+        cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high",
+        role_scores: { maestro: 82, executor: 84, auditor: 82 },
+      },
+      "opencode/hy4-flash-free": {
+        cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high",
+        role_scores: { maestro: 70, executor: 70, auditor: 70 },
+      },
+    },
+  };
+  fs.writeFileSync(path.join(cfgDir, "workflow", "allowlist.json"), JSON.stringify(allow47a, null, 2), "utf8");
+  fs.writeFileSync(path.join(cfgDir, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true,
+    active_preset: "strict-free-no-copilot",
+    cooldown_seconds: 120,
+    timeout_seconds: 30,
+    max_fallback_attempts: 4,
+    max_total_fallback_seconds: 30,
+    retry_on_errors: [429, 503],
+    fallback_models: ["opencode/iceman-free", "opencode/flint-v1.1-free"],
+  }, null, 2), "utf8");
+
+  const prevCfgEnv = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_CONFIG_DIR = cfgDir;
+  const hooks = {};
+  const switched = [];
+  const sess = {
+    "s-auto": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    "s-manual": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+  };
+  const eventQ = [];
+  let pushFn = null;
+  const emitEvt = (ev) => { eventQ.push(ev); if (pushFn) { const f = pushFn; pushFn = null; f(); } };
+  const pluginPath = path.join(cfgDir, "plugins");
+  fs.mkdirSync(pluginPath, { recursive: true });
+  fs.copyFileSync(path.join(SOURCE_ROOT, "plugins", "factory-auto-router.js"), path.join(pluginPath, "factory-auto-router.js"));
+  fs.cpSync(path.join(SOURCE_ROOT, "lib"), path.join(cfgDir, "lib"), { recursive: true });
+  const isoMod = await import(pathToFileURL(path.join(pluginPath, "factory-auto-router.js")).href + "?t=47a");
+  const disp = await isoMod.default.setup({
+    location: { directory: projDir },
+    session: {
+      hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+      get: async ({ sessionID }) => sess[sessionID] || null,
+      switchModel: async ({ sessionID, model }) => {
+        switched.push({ sessionID, model });
+        if (sess[sessionID]) sess[sessionID].model = model;
+      },
+      prompt: async () => {},
+    },
+    provider: {
+      transform: async (fn) => {
+        const mMap = new Map([
+          ["flint-v1.1-free", { id: "flint-v1.1-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+          ["iceman-free", { id: "iceman-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+          ["hy4-flash-free", { id: "hy4-flash-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+        ]);
+        const editor = {
+          list: () => [{ provider: { id: "opencode" }, models: mMap }],
+          get: () => ({ models: mMap }),
+          models: { set: () => {} },
+        };
+        fn(editor);
+        return { dispose() {} };
+      },
+    },
+    event: {
+      subscribe: async function* () {
+        while (true) {
+          if (eventQ.length > 0) yield eventQ.shift();
+          else await new Promise((r) => { pushFn = r; });
+        }
+      },
+    },
+  });
+  try {
+    // 1. Initial auto prompt routes to flint-v1.1-free
+    await hooks.prompt({ sessionID: "s-auto", prompt: { text: "implement step 1" } });
+    assert.equal(sess["s-auto"].model.id, "flint-v1.1-free", "47a: initial auto route should pick flint-v1.1-free");
+
+    // 2. 429 triggers fallback to iceman-free
+    const swBeforeFb = switched.length;
+    await hooks.retry({
+      sessionID: "s-auto",
+      agent: "executor",
+      model: { providerID: "opencode", id: "flint-v1.1-free" },
+      error: { status: 429, message: "rate limit" },
+    });
+    emitEvt({
+      type: "session.execution.failed",
+      data: { sessionID: "s-auto", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 429, message: "rate limit" } },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(switched.length > swBeforeFb, "47a: fallback should switchModel");
+    assert.equal(sess["s-auto"].model.id, "iceman-free", "47a: fallback should land on iceman-free");
+
+    // 3. Next prompt while on iceman-free MUST remain sticky in auto mode (re-route via auto_route log)
+    const logPath47a = path.join(cfgDir, "telemetry", "events.jsonl");
+    const countAutoRoutes = () => {
+      if (!fs.existsSync(logPath47a)) return 0;
+      return fs.readFileSync(logPath47a, "utf8").split(/\r?\n/).filter((l) => {
+        if (!l.trim()) return false;
+        try { return JSON.parse(l).event === "auto_route"; } catch { return false; }
+      }).length;
+    };
+    const autoRoutesBeforeNext = countAutoRoutes();
+    const swBeforeNext = switched.length;
+    await hooks.prompt({ sessionID: "s-auto", prompt: { text: "continue step 2" } });
+    assert.ok(switched.length > swBeforeNext, "47a: auto session must stay sticky and call switchModel via auto routing after fallback");
+    assert.ok(countAutoRoutes() > autoRoutesBeforeNext, "47a: sticky auto session must emit an auto_route event on the next prompt");
+
+    // 4. Manual switch to unrelated model hy4-flash-free (medium, so adaptive effort is a no-op) exits auto mode
+    sess["s-auto"].model = { providerID: "opencode", id: "hy4-flash-free", variant: "medium" };
+    const autoRoutesBeforeExit = countAutoRoutes();
+    const swBeforeExit = switched.length;
+    await hooks.prompt({ sessionID: "s-auto", prompt: { text: "hi" } });
+    assert.equal(switched.length, swBeforeExit, "47a: manual switch to unrelated model must exit sticky auto mode");
+    assert.equal(sess["s-auto"].model.id, "hy4-flash-free", "47a: manual switch must stay on hy4-flash-free");
+    assert.equal(countAutoRoutes(), autoRoutesBeforeExit, "47a: exited session must not emit auto_route");
+
+    // 5. Non-auto session fallback must NOT enroll into auto mode
+    await hooks.retry({
+      sessionID: "s-manual",
+      agent: "executor",
+      model: { providerID: "opencode", id: "flint-v1.1-free" },
+      error: { status: 429, message: "rate limit" },
+    });
+    emitEvt({
+      type: "session.execution.failed",
+      data: { sessionID: "s-manual", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 429, message: "rate limit" } },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const autoRoutesBeforeManNext = countAutoRoutes();
+    const swBeforeManNext = switched.length;
+    await hooks.prompt({ sessionID: "s-manual", prompt: { text: "hi" } });
+    assert.equal(switched.length, swBeforeManNext, "47a: non-auto session fallback must NOT enroll into sticky auto mode");
+    assert.equal(countAutoRoutes(), autoRoutesBeforeManNext, "47a: non-auto session must not emit auto_route after fallback");
+  } finally {
+    if (disp && typeof disp.dispose === "function") disp.dispose();
+    if (prevCfgEnv === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+    else process.env.OPENCODE_CONFIG_DIR = prevCfgEnv;
+  }
+  console.log("PASS_47A");
+}
+
+// ===== 47c: hasEgyCue Egyptian Arabic alternation regex =====
+{
+  const baseObj = {
+    en_summary: "Measuring p95 latency prevents slow endpoints from blocking tasks while retry_on_errors separates HTTP 401 and HTTP 402 from transient limits.",
+    ar_msa: "\u064a\u062c\u0628 \u0642\u064a\u0627\u0633 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 p95 \u0648\u0641\u0635\u0644 HTTP 401 \u0648 HTTP 402 \u0641\u064a retry_on_errors \u0639\u0646 \u0623\u062e\u0637\u0627\u0621 \u0627\u0644\u0634\u0628\u0643\u0629.",
+  };
+  // Pure MSA text with Arabic letters from the old character class, NO Egyptian cue words -> 35+35+18 = 88
+  const msaOnly = benchMod.scoreWritingResponse(JSON.stringify({
+    ...baseObj,
+    ar_egyptian: "\u0639\u0646\u062f \u062d\u062f\u0648\u062b \u062e\u0637\u0623 429 \u064a\u0642\u0648\u0645 \u0627\u0644\u0646\u0638\u0627\u0645 \u0628\u0627\u0644\u062a\u0628\u062f\u064a\u0644 \u0625\u0644\u0649 \u062e\u0627\u062f\u0645 \u0622\u062e\u0631",
+  }));
+  assert.equal(msaOnly.score, 88, `47c: pure MSA in ar_egyptian must score 88, got ${msaOnly.score}`);
+
+  // Genuine Egyptian Arabic with cue words -> 35+35+30 = 100
+  const egyText = benchMod.scoreWritingResponse(JSON.stringify({
+    ...baseObj,
+    ar_egyptian: "\u0627\u0644\u0633\u064a\u0633\u062a\u0645 \u0628\u064a\u062d\u0648\u0644 \u0628\u0633\u0631\u0639\u0629 \u0644\u0645\u0627 \u064a\u0631\u062c\u0639 429 \u0639\u0644\u0634\u0627\u0646 \u0627\u0644\u0634\u063a\u0644 \u0645\u0627 \u064a\u0642\u0641\u0634",
+  }));
+  assert.equal(egyText.score, 100, `47c: genuine Egyptian Arabic must score 100, got ${egyText.score}`);
+  console.log("PASS_47C");
+}
+
+// ===== 47d: selectOptimalRoute does NOT pick cohere as default primary =====
+{
+  const repoAllow = JSON.parse(fs.readFileSync(path.join(SOURCE_ROOT, "workflow", "allowlist.json"), "utf8"));
+  for (const agent of ["maestro", "executor", "auditor"]) {
+    const r = pluginMod.selectOptimalRoute({
+      agent,
+      promptText: "design and implement module",
+      fileCount: 2,
+      allowlist: repoAllow,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+    });
+    assert.notEqual(r.providerID, "cohere", `47d: primary route for ${agent} must not default to cohere Trial key (got ${r.baseId})`);
+  }
+  console.log("PASS_47D_ROUTE");
+}
+'@
+        $s47Mjs = $s47Mjs.Replace('__SRC_ROOT__', $srcRootJson).Replace('__S47_ROOT__', $s47RootJson).Replace('__PLUGIN_URL__', ($s47PluginUrl | ConvertTo-Json -Compress)).Replace('__BENCH_URL__', ($s47BenchUrl | ConvertTo-Json -Compress))
+        Write-Utf8NoBom -Path $s47MjsPath -Content $s47Mjs
+        $s47NodeOut = & node $s47MjsPath 2>&1
+        $s47NodeExit = $LASTEXITCODE
+        Assert-True ($s47NodeExit -eq 0) ("Suite 47a/47c/47d Node behavioral checks exited 0 ($($s47NodeOut -join ' | '))")
+        Assert-True (($s47NodeOut -join "`n") -match 'PASS_47A') 'Suite 47a auto stickiness after fallback passed'
+        Assert-True (($s47NodeOut -join "`n") -match 'PASS_47C') 'Suite 47c hasEgyCue Egyptian alternation regex passed'
+        Assert-True (($s47NodeOut -join "`n") -match 'PASS_47D_ROUTE') 'Suite 47d selectOptimalRoute excludes cohere from default primary'
+
+        # 47b: Strict 401 auth-error detection extracted from production connect-free-providers.ps1 via AST
+        $s47bDir = Join-Path $s47Root '47b'
+        New-Item -ItemType Directory -Path $s47bDir -Force | Out-Null
+        $wizardPath = Join-Path $SourceRoot 'workflow\connect-free-providers.ps1'
+        $parseErrs = $null
+        $tokens = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($wizardPath, [ref]$tokens, [ref]$parseErrs)
+        Assert-True ($null -eq $parseErrs -or $parseErrs.Count -eq 0) 'Suite 47b connect-free-providers.ps1 parsed cleanly for AST extraction'
+        $fnDefs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and ($n.Name -in @('Test-ProviderAuthFailureOutput', 'Test-StoredProviderKey')) }, $true)
+        Assert-True ($fnDefs.Count -eq 2) "Suite 47b extracted both Test-ProviderAuthFailureOutput and Test-StoredProviderKey (got $($fnDefs.Count))"
+        $ConfigRoot = $s47bDir
+        foreach ($fn in $fnDefs) {
+            Invoke-Expression $fn.Extent.Text
+        }
+        $mockRespFile = Join-Path $s47bDir 'mock-resp.txt'
+        $mockCli = Join-Path $s47bDir 'mock-cli.cmd'
+        Write-Utf8NoBom -Path $mockCli -Content ("@echo off`r`ntype `"$mockRespFile`"`r`nexit /b 0`r`n")
+        $authPositives = @(
+            'HTTP 401 Unauthorized',
+            'HTTP/1.1 401 error',
+            '{"status":401,"message":"nope"}',
+            'statusCode=401',
+            'Unauthorized access',
+            'error: invalid_api_key',
+            'authentication failed for user',
+            'invalid token provided'
+        )
+        $authNegatives = @(
+            'PONG timestamp: 1766740100',
+            'PONG 14:01:401Z',
+            'PONG {"request_id":"401"}',
+            'PONG {"tokens":401}',
+            'PONG latency=401ms',
+            'PONG zip_code=401'
+        )
+        $s47bFailures = @()
+        foreach ($pos in $authPositives) {
+            Write-Utf8NoBom -Path $mockRespFile -Content $pos
+            $resPos = Test-StoredProviderKey -Cli $mockCli -SampleModel 'synthetic/demo'
+            if (-not $resPos.AuthFailed) { $s47bFailures += "POS_MISSED:$pos" }
+        }
+        foreach ($neg in $authNegatives) {
+            Write-Utf8NoBom -Path $mockRespFile -Content $neg
+            $resNeg = Test-StoredProviderKey -Cli $mockCli -SampleModel 'synthetic/demo'
+            if ($resNeg.AuthFailed -or -not $resNeg.ProbeOk) {
+                $s47bFailures += "NEG_FAILED:$neg(auth=$($resNeg.AuthFailed),ok=$($resNeg.ProbeOk))"
+            }
+        }
+        Assert-True ($s47bFailures.Count -eq 0) ("Suite 47b strict 401 detection passed ($($s47bFailures -join '; '))")
+
+        # 47d: Cohere Trial policy, fallback demotion, round-robin & catalog docs
+        $repoAl47d = Get-Allowlist -ConfigRoot $SourceRoot
+        $coherePol = $repoAl47d.provider_policies.PSObject.Properties['cohere'].Value
+        Assert-True ($null -ne $coherePol -and [int]$coherePol.monthly_request_cap -eq 1000 -and $coherePol.non_commercial_trial -eq $true) 'Suite 47d allowlist documents cohere monthly_request_cap=1000 and non_commercial_trial=true'
+        $cohereModels = @($repoAl47d.models.PSObject.Properties | Where-Object { $_.Name -like 'cohere/*' })
+        Assert-True ($cohereModels.Count -ge 2) "Suite 47d found cohere models in allowlist ($($cohereModels.Count))"
+        foreach ($cm in $cohereModels) {
+            Assert-True ([int]$cm.Value.tier -eq 3) "Suite 47d $($cm.Name) tier must be 3 (got $($cm.Value.tier))"
+            Assert-True ([int]$cm.Value.role_scores.maestro -lt 70 -and [int]$cm.Value.role_scores.executor -lt 70 -and [int]$cm.Value.role_scores.auditor -lt 70) "Suite 47d $($cm.Name) role_scores must all be < 70"
+        }
+        $repoFb47d = Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')
+        $globalTop3 = @($repoFb47d.fallback_models | Select-Object -First 3 | Where-Object { $_ -like 'cohere/*' })
+        Assert-True ($globalTop3.Count -eq 0) 'Suite 47d global fallback top 3 must not contain cohere'
+        Assert-True ((Test-RoundRobinProviderOrder -Chain $repoFb47d.fallback_models).Valid) 'Suite 47d global fallback preserves round-robin order'
+        foreach ($ap in $repoFb47d.agents.PSObject.Properties) {
+            $aTop3 = @($ap.Value.fallback_models | Select-Object -First 3 | Where-Object { $_ -like 'cohere/*' })
+            Assert-True ($aTop3.Count -eq 0) "Suite 47d agent '$($ap.Name)' fallback top 3 must not contain cohere"
+            Assert-True ((Test-RoundRobinProviderOrder -Chain $ap.Value.fallback_models).Valid) "Suite 47d agent '$($ap.Name)' preserves round-robin order"
+        }
+        $catalogTxt = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'workflow\PROVIDERS-CATALOG.md'), [System.Text.Encoding]::UTF8)
+        Assert-True ($catalogTxt -match '(?i)cohere' -and $catalogTxt -match '1,000' -and $catalogTxt -match '(?i)non-commercial Trial') 'Suite 47d PROVIDERS-CATALOG.md documents cohere 1,000 req/month non-commercial Trial'
+    } finally {
+        Remove-Item -Path $s47Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 47 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), and v2.5.1 hotfix Suite 47 (47a-47d) assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

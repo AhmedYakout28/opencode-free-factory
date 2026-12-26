@@ -108,7 +108,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://dashboard.cohere.com/api-keys'
         SampleModel = 'cohere/command-a-plus-05-2026'
-        Hint        = 'Sign in -> API Keys -> copy free Trial key (no credit card).'
+        Hint        = 'Sign in -> API Keys -> copy non-commercial Trial key (1,000 req/month cap, no credit card; overflow backup only).'
     },
     [pscustomobject]@{
         Order       = 8
@@ -123,28 +123,6 @@ $providerCatalog = @(
     },
     [pscustomobject]@{
         Order       = 9
-        Id          = 'sambanova'
-        Label       = 'SambaNova'
-        CostClass   = 'dev_free_tier_only'
-        EnvName     = 'SAMBANOVA_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://cloud.sambanova.ai/apis'
-        SampleModel = 'sambanova/GLM-5.3'
-        Hint        = 'Developer Tier requires a credit card ($5 credit for 3 months, then pay-as-you-go capped; press Enter to skip unless billing cap verified).'
-    },
-    [pscustomobject]@{
-        Order       = 10
-        Id          = 'mistral'
-        Label       = 'Mistral'
-        CostClass   = 'dev_free_tier_only'
-        EnvName     = 'MISTRAL_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://console.mistral.ai/api-keys'
-        SampleModel = 'mistral/ministral-14b-latest'
-        Hint        = 'Mistral Free mode is web-only as of 2026 (API returns HTTP 402 without prepaid credits; press Enter to skip unless funded).'
-    },
-    [pscustomobject]@{
-        Order       = 11
         Id          = 'inferx'
         Label       = 'InferX'
         CostClass   = 'zero_billing'
@@ -447,6 +425,14 @@ function Import-ProviderApiKey {
     return $credId
 }
 
+function Test-ProviderAuthFailureOutput {
+    param(
+        [string]$Text
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    return ($Text -match '(?i)(\bHTTP(?:\/[\d.]+)?\s+401\b|\bstatus(?:Code)?["'']?\s*[:=]\s*401\b|\bunauthorized\b|invalid[_\s-]*api[_\s-]*key|authentication\s*failed|invalid\s*token)')
+}
+
 function Test-StoredProviderKey {
     param(
         [string]$Cli,
@@ -467,7 +453,7 @@ function Test-StoredProviderKey {
         }
     }
     $combined = "$($probe.StdOut)`n$($probe.StdErr)"
-    if ($combined -match '(?i)(401|unauthorized|invalid[_\s-]*api[_\s-]*key|authentication\s*failed|invalid\s*token)') {
+    if (Test-ProviderAuthFailureOutput -Text $combined) {
         return [pscustomobject]@{ AuthFailed = $true; ProbeOk = $false; Detail = 'Provider returned an authentication error.' }
     }
     $ok = (-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.StdOut -match 'PONG')
@@ -757,7 +743,7 @@ if ($WhatIf) {
 }
 
 if (-not $NoSync) {
-    $devProviderIds = @('groq', 'sambanova', 'mistral')
+    $devProviderIds = @('groq')
     $hasDevConnected = $false
     foreach ($dp in $devProviderIds) {
         if ($credsByProvider.ContainsKey($dp)) {
@@ -769,7 +755,7 @@ if (-not $NoSync) {
     $devConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED') -eq 'true')
     if ($hasDevConnected -and -not $devConfirmed -and -not $NonInteractiveKeys) {
         Write-Host ''
-        $confirmAns = Read-Host -Prompt 'Confirm your Groq/SambaNova/Mistral accounts are zero-card FREE developer tiers (no paid overage)? [y/N]'
+        $confirmAns = Read-Host -Prompt 'Confirm your Groq account is a zero-card FREE developer tier (no paid overage)? [y/N]'
         if ($confirmAns -match '^(?i)y') {
             $env:OPENCODE_DEV_FREE_TIERS_CONFIRMED = 'true'
             [Environment]::SetEnvironmentVariable('OPENCODE_DEV_FREE_TIERS_CONFIRMED', 'true', 'User')

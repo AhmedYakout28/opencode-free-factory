@@ -16,4 +16,5 @@ Inspect and report the current OpenCode Free Factory status directly inside chat
    - Active workflow stage, verified (`auditor_passed`) vs unaudited (`executor_done_unaudited`) phases, elapsed duration, and blockers (NEVER invent progress percentages or ETAs)
    - Active cooldowns, executor lock state, latest route decision explainability (`auto_route` / `cooldown_preempt` `explanation` fields), watchdog alerts (`watchdog_stall_detected`), and recent errors with actionable next steps
    - Output compression savings (`tool_output_compressed` events: `tokens_saved_estimate`, `compression_ratio`; estimates only)
+   - Daily quota visibility (today's UTC approximate requests and estimated tokens per provider vs documented limits; verify authoritative quotas on provider consoles)
    - Note that the user can also run `.\workflow\factory-status.ps1` outside chat for CLI JSON/doctor diagnostics.
