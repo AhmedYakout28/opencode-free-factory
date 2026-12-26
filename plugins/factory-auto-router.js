@@ -8,6 +8,8 @@ import {
   FALLBACK_CONTINUATION_PROMPT,
   CooldownPersistenceError,
   NoHealthyRouteError,
+  AdmissionBlockedError,
+  canonicalizeModelAlias,
   stripJsoncComments,
   parseModelRef,
   formatModelRef,
@@ -18,12 +20,21 @@ import {
   getEffectiveCooldownExpiry,
   isModelInActiveCooldown,
   recordCooldown,
+  PERMANENTLY_EXCLUDED_PROVIDERS,
+  loadDefaultAllowlist,
+  resolveCanonicalAllowlistModel,
+  evaluateProviderAdmission,
+  validateRuntimeModelAdmission,
+  isKeyScopedFailure,
+  buildProviderRequestHeaders,
+  sendProviderHttpRequest,
   hashKeyId,
   formatProviderKeyCooldownKey,
   formatModelKeyCooldownKey,
   parseKeyPoolFromEnv,
   selectHealthyKeyForProvider,
   isProjectFallbackDisabled,
+  getNormalizedAgentConfig,
   readFallbackConfig,
   planUnifiedFallback,
 } from "../lib/cooldown-fallback.js";
@@ -46,6 +57,7 @@ import {
 import {
   TELEMETRY_SCHEMA_VERSION,
   emitTelemetryEvent,
+  extractNormalizedTokenUsage,
   getTelemetryPath,
   readRecentTelemetryEvents,
   redactTelemetryValue,
@@ -63,7 +75,7 @@ import {
 } from "../lib/adaptive-ranking.js";
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
 import { selectSkillsForTask, scanSkillsDirectory } from "../lib/skill-router.js";
-import { compressToolResult, detectRtkBinary, rewriteCommandForRtk } from "../lib/output-compressor.js";
+import { compressToolResult, detectRtkBinary, rewriteCommandForRtk, isConfirmedRtkLaunchFailure } from "../lib/output-compressor.js";
 import {
   DEFAULT_MAX_READONLY_CONCURRENCY,
   TaskGraphError,
@@ -93,6 +105,8 @@ export {
   DEFAULT_TIMEOUT_SECONDS,
   CooldownPersistenceError,
   NoHealthyRouteError,
+  AdmissionBlockedError,
+  canonicalizeModelAlias,
   stripJsoncComments,
   parseModelRef,
   formatModelRef,
@@ -103,12 +117,21 @@ export {
   getEffectiveCooldownExpiry,
   isModelInActiveCooldown,
   recordCooldown,
+  PERMANENTLY_EXCLUDED_PROVIDERS,
+  loadDefaultAllowlist,
+  resolveCanonicalAllowlistModel,
+  evaluateProviderAdmission,
+  validateRuntimeModelAdmission,
+  isKeyScopedFailure,
+  buildProviderRequestHeaders,
+  sendProviderHttpRequest,
   hashKeyId,
   formatProviderKeyCooldownKey,
   formatModelKeyCooldownKey,
   parseKeyPoolFromEnv,
   selectHealthyKeyForProvider,
   isProjectFallbackDisabled,
+  getNormalizedAgentConfig,
   readFallbackConfig,
   planUnifiedFallback,
   WorkspaceContainmentError,
@@ -400,28 +423,40 @@ export function getModelLatencyP95(meta) {
 
 export function resolveAllowlistModelMeta(allowlist, baseId) {
   if (!allowlist || !allowlist.models || !baseId) return null;
-  if (allowlist.models[baseId]) return allowlist.models[baseId];
   const slashIdx = String(baseId).indexOf("/");
   if (slashIdx < 1) return null;
-  const prov = baseId.slice(0, slashIdx);
-  const id = baseId.slice(slashIdx + 1);
-  const dotVariant = `${prov}/${id.replace(/(\d+)-(\d+)(?!\d)/g, "$1.$2")}`;
-  if (dotVariant !== baseId && allowlist.models[dotVariant]) return allowlist.models[dotVariant];
-  const dashVariant = `${prov}/${id.replace(/(\d+)\.(\d+)(?!\d)/g, "$1-$2")}`;
-  if (dashVariant !== baseId && allowlist.models[dashVariant]) return allowlist.models[dashVariant];
-  return null;
+  const providerID = String(baseId).slice(0, slashIdx);
+  const res = resolveCanonicalAllowlistModel(allowlist, { providerID, baseId: String(baseId) });
+  return res.valid ? res.meta : null;
 }
 
-function resolveMaxSessionRecoveries(fallbackConfig) {
-  const maxAttempts =
-    fallbackConfig && Number.isFinite(Number(fallbackConfig.max_fallback_attempts))
-      ? Math.max(1, Number(fallbackConfig.max_fallback_attempts))
-      : 10;
-  return Math.max(maxAttempts * 3, 15);
+function resolveMaxSessionRecoveries(fallbackConfig, agent = "") {
+  const raw = fallbackConfig && fallbackConfig.max_fallback_attempts;
+  const maxAttempts = typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : 0;
+  if (maxAttempts === 0) return 0;
+  let cap = Math.max(maxAttempts * 3, 15);
+  if (fallbackConfig && Object.prototype.hasOwnProperty.call(fallbackConfig, "max_recovery_dispatches_per_session")) {
+    const gRec = fallbackConfig.max_recovery_dispatches_per_session;
+    if (typeof gRec === "number" && Number.isInteger(gRec) && gRec >= 1) {
+      cap = Math.min(cap, gRec);
+    } else {
+      return 0;
+    }
+  }
+  const agentEntry = getNormalizedAgentConfig(fallbackConfig, agent);
+  if (agentEntry && Object.prototype.hasOwnProperty.call(agentEntry, "max_recovery_dispatches_per_session")) {
+    const aRec = agentEntry.max_recovery_dispatches_per_session;
+    if (typeof aRec === "number" && Number.isInteger(aRec) && aRec >= 1) {
+      cap = Math.min(cap, aRec);
+    } else {
+      return 0;
+    }
+  }
+  return cap;
 }
 
 function isSessionRecoveryCapExceeded(st, fallbackConfig, sessionID, configRoot) {
-  const cap = resolveMaxSessionRecoveries(fallbackConfig);
+  const cap = resolveMaxSessionRecoveries(fallbackConfig, st && st.agent);
   if ((Number(st.totalRecoveryDispatches) || 0) < cap) return false;
   st.pending = null;
   st.awaitingExecution = false;
@@ -467,6 +502,53 @@ function isPresetConfirmed(presetObj, env) {
   return true;
 }
 
+export function applyRequestScopedAuth(event, { allowlist = null, sessionSelectedKeys = null, env = process.env } = {}) {
+  if (!event || typeof event !== "object") return { applied: false, reason: "no_event" };
+  const sessionID = typeof event.sessionID === "string" ? event.sessionID : "";
+  const modelProvider =
+    (event.model && typeof event.model.providerID === "string" && event.model.providerID) ||
+    (typeof event.model === "string" && event.model.includes("/") ? event.model.split("/")[0] : "") ||
+    (typeof event.providerID === "string" && event.providerID) ||
+    "";
+  const picked = sessionID && sessionSelectedKeys instanceof Map ? sessionSelectedKeys.get(sessionID) : null;
+  const providerID = (modelProvider || (picked && picked.providerID) || "").trim().toLowerCase();
+  if (!providerID) return { applied: false, reason: "no_provider" };
+
+  let secret = null;
+  let keyId = null;
+  if (picked && picked.providerID && picked.providerID.toLowerCase() === providerID && picked.keyId) {
+    const secretPool = parseKeyPoolFromEnv(providerID, env, { includeSecrets: true });
+    const match = secretPool.find((k) => k.keyId === picked.keyId);
+    if (match && match.key) {
+      secret = match.key;
+      keyId = match.keyId;
+    } else {
+      // Credential removed mid-session: drop stale binding immediately
+      sessionSelectedKeys.delete(sessionID);
+      return { applied: false, providerID, reason: "credential_removed" };
+    }
+  }
+
+  const targetContainer =
+    event.headers && typeof event.headers === "object"
+      ? event
+      : event.options && event.options.headers && typeof event.options.headers === "object"
+        ? event.options
+        : event.request && event.request.headers && typeof event.request.headers === "object"
+          ? event.request
+          : event;
+  const updated = buildProviderRequestHeaders({
+    providerID,
+    headers: targetContainer.headers || {},
+    allowlist,
+    secret,
+  });
+  targetContainer.headers = updated;
+  const policy = allowlist && allowlist.provider_policies ? allowlist.provider_policies[providerID] : null;
+  const anonymous = Boolean(policy && policy.send_authorization_header === false);
+  return { applied: true, providerID, keyId, anonymous };
+}
+
 export function selectOptimalRoute({
   agent = "build",
   promptText = "",
@@ -480,28 +562,34 @@ export function selectOptimalRoute({
   isPreempt = false,
   excludeFamily = "",
   adaptiveMetrics = null,
+  keyPoolByProvider = null,
+  keyCursorByProvider = null,
 }) {
   if (!allowlist || !allowlist.models || !allowlist.presets) {
     throw new Error("Invalid allowlist object");
   }
 
   let presetName = activePreset;
-  let presetObj = allowlist.presets[presetName];
-  if (!presetObj || !isPresetConfirmed(presetObj, env)) {
+  let presetObj = Object.prototype.hasOwnProperty.call(allowlist.presets, presetName) ? allowlist.presets[presetName] : null;
+  if (!presetObj || typeof presetObj !== "object" || Array.isArray(presetObj)) {
+    throw new AdmissionBlockedError(
+      "PRESET_INVALID",
+      `Preset '${presetName}' is missing or malformed in allowlist.presets`,
+      { phase: "select_optimal_route" }
+    );
+  }
+  if (!isPresetConfirmed(presetObj, env)) {
     presetName = "strict-free-no-copilot";
     presetObj = allowlist.presets[presetName];
   }
-  if (!presetObj) {
-    throw new Error(`Preset '${presetName}' not found in allowlist`);
+  if (!presetObj || typeof presetObj !== "object" || Array.isArray(presetObj)) {
+    throw new AdmissionBlockedError(
+      "PRESET_INVALID",
+      `Preset '${presetName}' not found in allowlist`,
+      { phase: "select_optimal_route" }
+    );
   }
 
-  const allowedClasses = new Set(
-    Array.isArray(presetObj.allowed_cost_classes) ? presetObj.allowed_cost_classes : ["zero_billing"]
-  );
-  const excluded = allowlist.excluded_broken_models || {};
-  const forbiddenPrefixes = Array.isArray(allowlist.forbidden_runtime_prefixes)
-    ? allowlist.forbidden_runtime_prefixes
-    : [];
   const role = mapAgentToRole(agent);
   const complexity = classifyPromptComplexity(promptText, fileCount);
   const adaptiveEnabled = isAdaptiveRankingEnabled(env);
@@ -514,30 +602,35 @@ export function selectOptimalRoute({
     cooldown: 0,
     sameFamily: 0,
     slowExecutorP95: 0,
+    admissionBlocked: 0,
   };
 
   const candidates = [];
   for (const [baseId, meta] of Object.entries(allowlist.models)) {
     if (!meta || baseId === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) continue;
-    if (Object.prototype.hasOwnProperty.call(excluded, baseId)) {
-      excludedCounts.broken++;
-      continue;
-    }
-    if (forbiddenPrefixes.some((p) => baseId.toLowerCase().startsWith(String(p).toLowerCase()))) {
-      excludedCounts.forbiddenPrefix++;
-      continue;
-    }
-    if (baseId.startsWith("openrouter/") && !baseId.endsWith(":free")) {
-      excludedCounts.costClassGate++;
-      continue;
-    }
-    if (!allowedClasses.has(meta.cost_class) || !isCostClassConfirmed(meta.cost_class, env)) {
-      excludedCounts.costClassGate++;
-      continue;
-    }
 
-    if (availableModels && !availableModels.has(baseId)) {
-      excludedCounts.notInLiveCatalog++;
+    const adm = validateRuntimeModelAdmission(baseId, {
+      allowlist,
+      activePreset: presetName,
+      env,
+      isPrimary: true,
+      availableModels,
+    });
+    if (!adm.valid) {
+      if (adm.code === "EXCLUDED_MODEL") excludedCounts.broken++;
+      else if (adm.code === "FORBIDDEN_PREFIX") excludedCounts.forbiddenPrefix++;
+      else if (adm.code === "MODEL_NOT_IN_CATALOG") excludedCounts.notInLiveCatalog++;
+      else if (
+        adm.code === "COST_CLASS_DISALLOWED" ||
+        adm.code === "COST_CLASS_ENV_UNCONFIRMED" ||
+        adm.code === "OPENROUTER_NON_FREE" ||
+        adm.code === "OMNIROUTE_OPT_IN_REQUIRED" ||
+        adm.code === "EXCLUDED_PAID_MODEL"
+      ) {
+        excludedCounts.costClassGate++;
+      } else {
+        excludedCounts.admissionBlocked++;
+      }
       continue;
     }
 
@@ -584,13 +677,50 @@ export function selectOptimalRoute({
   }
 
   let activeCandidates = candidates;
-  if (cooldownMap && cooldownMap.size > 0) {
-    activeCandidates = candidates.filter((c) => !isModelInActiveCooldown(c.baseId, cooldownMap, nowMs));
+  const pickKeyFor = (c) => {
+    const provPool =
+      keyPoolByProvider instanceof Map
+        ? keyPoolByProvider.get(c.providerID)
+        : keyPoolByProvider && typeof keyPoolByProvider === "object"
+          ? keyPoolByProvider[c.providerID]
+          : null;
+    if (!Array.isArray(provPool) || provPool.length === 0) return null;
+    const startIndex =
+      keyCursorByProvider instanceof Map
+        ? Number(keyCursorByProvider.get(c.providerID) || 0)
+        : keyCursorByProvider && typeof keyCursorByProvider === "object"
+          ? Number(keyCursorByProvider[c.providerID] || 0)
+          : 0;
+    return selectHealthyKeyForProvider({
+      providerID: c.providerID,
+      baseId: c.baseId,
+      keyPool: provPool,
+      cooldownMap,
+      nowMs,
+      startIndex,
+    });
+  };
+  if ((cooldownMap && cooldownMap.size > 0) || keyPoolByProvider) {
+    activeCandidates = [];
+    for (const c of candidates) {
+      const kPick = pickKeyFor(c);
+      if (kPick) {
+        if (kPick.selected) {
+          c.selectedKeyId = kPick.keyId;
+          c.selectedKeyIndex = kPick.index;
+          activeCandidates.push(c);
+        } else {
+          c.earliestKeyRetryAtMs = kPick.earliestRetryAtMs || 0;
+        }
+      } else if (!isModelInActiveCooldown(c.baseId, cooldownMap, nowMs)) {
+        activeCandidates.push(c);
+      }
+    }
     excludedCounts.cooldown = candidates.length - activeCandidates.length;
     if (activeCandidates.length === 0) {
       let earliestRetryAtMs = Infinity;
       for (const c of candidates) {
-        const effectiveExp = getEffectiveCooldownExpiry(c.baseId, cooldownMap, nowMs);
+        const effectiveExp = c.earliestKeyRetryAtMs || getEffectiveCooldownExpiry(c.baseId, cooldownMap, nowMs);
         if (effectiveExp > nowMs && effectiveExp < earliestRetryAtMs) {
           earliestRetryAtMs = effectiveExp;
         }
@@ -699,6 +829,7 @@ export function selectOptimalRoute({
     desiredEffort,
     efficiency: chosen.efficiency,
     preset: presetName,
+    ...(chosen.selectedKeyId ? { selectedKeyId: chosen.selectedKeyId, selectedKeyIndex: chosen.selectedKeyIndex } : {}),
     explanation,
   };
 }
@@ -715,15 +846,77 @@ export function explainRouteDecision(routeResult) {
 
 function readFactoryState(configRoot, projectDir = null) {
   const allowlistPath = path.join(configRoot, "workflow", "allowlist.json");
-  const allowlist = JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
+  let allowlist;
+  try {
+    allowlist = JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
+  } catch (err) {
+    throw new AdmissionBlockedError(
+      "ALLOWLIST_INVALID",
+      `Fail-closed: unable to read/parse allowlist '${allowlistPath}': ${err && err.message ? err.message : String(err)}`,
+      { phase: "read_factory_state" }
+    );
+  }
+  if (
+    !allowlist ||
+    typeof allowlist !== "object" ||
+    Array.isArray(allowlist) ||
+    !allowlist.models ||
+    typeof allowlist.models !== "object" ||
+    Array.isArray(allowlist.models) ||
+    !allowlist.presets ||
+    typeof allowlist.presets !== "object" ||
+    Array.isArray(allowlist.presets) ||
+    !allowlist.provider_policies ||
+    typeof allowlist.provider_policies !== "object" ||
+    Array.isArray(allowlist.provider_policies)
+  ) {
+    throw new AdmissionBlockedError(
+      "ADMISSION_POLICY_MISSING",
+      `Fail-closed: allowlist missing valid models/presets/provider_policies objects`,
+      { phase: "read_factory_state" }
+    );
+  }
   const fallbackConfig = readFallbackConfig(configRoot, projectDir);
-  const activePreset = fallbackConfig.active_preset ? String(fallbackConfig.active_preset) : "strict-free-no-copilot";
-  const cooldownSeconds = Number.isFinite(Number(fallbackConfig.cooldown_seconds))
-    ? Number(fallbackConfig.cooldown_seconds)
-    : 180;
-  const timeoutSeconds = Number.isFinite(Number(fallbackConfig.timeout_seconds))
-    ? Number(fallbackConfig.timeout_seconds)
-    : DEFAULT_TIMEOUT_SECONDS;
+  if (fallbackConfig._globalConfigMissing) {
+    throw new AdmissionBlockedError(
+      "FALLBACK_CONFIG_MISSING",
+      "Fail-closed: global fallback config is missing",
+      { phase: "read_factory_state" }
+    );
+  }
+  if (fallbackConfig._globalConfigCorrupt) {
+    throw new AdmissionBlockedError(
+      "FALLBACK_CONFIG_CORRUPT",
+      fallbackConfig._globalConfigError || "Fail-closed: global fallback config is corrupt",
+      { phase: "read_factory_state" }
+    );
+  }
+  if (typeof fallbackConfig.active_preset !== "string" || !fallbackConfig.active_preset.trim()) {
+    throw new AdmissionBlockedError(
+      "PRESET_INVALID",
+      "Fail-closed: global fallback config active_preset must be a non-empty string",
+      { phase: "read_factory_state" }
+    );
+  }
+  const activePreset = fallbackConfig.active_preset.trim();
+  const presetEntry = Object.prototype.hasOwnProperty.call(allowlist.presets, activePreset)
+    ? allowlist.presets[activePreset]
+    : null;
+  if (!presetEntry || typeof presetEntry !== "object" || Array.isArray(presetEntry)) {
+    throw new AdmissionBlockedError(
+      "PRESET_INVALID",
+      `Fail-closed: preset '${activePreset}' is missing or malformed in allowlist.presets`,
+      { phase: "read_factory_state" }
+    );
+  }
+  const cooldownSeconds =
+    typeof fallbackConfig.cooldown_seconds === "number" && Number.isFinite(fallbackConfig.cooldown_seconds) && fallbackConfig.cooldown_seconds > 0
+      ? fallbackConfig.cooldown_seconds
+      : 180;
+  const timeoutSeconds =
+    typeof fallbackConfig.timeout_seconds === "number" && Number.isFinite(fallbackConfig.timeout_seconds) && fallbackConfig.timeout_seconds >= 0
+      ? fallbackConfig.timeout_seconds
+      : DEFAULT_TIMEOUT_SECONDS;
 
   return {
     allowlist,
@@ -836,7 +1029,296 @@ export default {
     const sessionLastExecutorFamily = new Map();
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
+    const sessionSelectedKeys = new Map();
+    const providerKeyCursor = new Map();
+    const sessionGeneration = new Map();
     const loggedWatchdogRecoveries = new Map();
+
+    const getSessionGeneration = (sessionID) => sessionGeneration.get(sessionID) || 0;
+    const bumpSessionGeneration = (sessionID) => {
+      if (!sessionID) return 0;
+      const next = (sessionGeneration.get(sessionID) || 0) + 1;
+      sessionGeneration.set(sessionID, next);
+      return next;
+    };
+
+    const cleanupSessionState = (sessionID) => {
+      if (!sessionID) return;
+      bumpSessionGeneration(sessionID);
+      const st = fallbackSessions.get(sessionID);
+      if (st) {
+        clearSessionTimer(st);
+        st.cancelled = true;
+        st.pending = null;
+        if (st.accountedUsageKeys instanceof Set) st.accountedUsageKeys.clear();
+      }
+      watchdog.clearSession(sessionID);
+      loggedWatchdogRecoveries.delete(sessionID);
+      fallbackSessions.delete(sessionID);
+      autoSessions.delete(sessionID);
+      inheritedAutoChildren.delete(sessionID);
+      childToParentSession.delete(sessionID);
+      sessionLastExecutorFamily.delete(sessionID);
+      sessionBindings.delete(sessionID);
+      sessionSelectedKeys.delete(sessionID);
+      const prefix = `${sessionID}::`;
+      for (const k of [...recentCooldownRecords.keys()]) {
+        if (k.startsWith(prefix)) recentCooldownRecords.delete(k);
+      }
+      for (const k of [...recentDispatches.keys()]) {
+        if (k.startsWith(prefix)) recentDispatches.delete(k);
+      }
+    };
+
+    const safeSwitchModel = async ({
+      sessionID,
+      model,
+      phase = "dispatch",
+      isPrimary = false,
+      activePresetOverride = null,
+      selectedKey = null,
+      signal = undefined,
+      throwOnBlock = false,
+      clearKeyIfUnpooled = true,
+    }) => {
+      if (!model || typeof model !== "object" || !model.providerID || !model.id) {
+        const msg = `Invalid model target for '${phase}'`;
+        if (throwOnBlock) throw new AdmissionBlockedError("INVALID_MODEL_REF", msg, { phase });
+        return { switched: false, blocked: true, code: "INVALID_MODEL_REF", reason: msg };
+      }
+      const baseId = `${model.providerID}/${model.id}`;
+      const effectiveRef = model.variant ? `${baseId}#${model.variant}` : baseId;
+      let freshCfg;
+      try {
+        freshCfg = readFactoryState(configRoot, projectDir);
+      } catch (err) {
+        if (sessionID) sessionSelectedKeys.delete(sessionID);
+        const code = (err && err.code) || "ALLOWLIST_INVALID";
+        const reason = err && err.message ? err.message : String(err);
+        appendAutoLog(configRoot, {
+          event: "route_admission_blocked",
+          phase,
+          sessionID,
+          provider: model.providerID,
+          target: effectiveRef,
+          code,
+          reason,
+        });
+        if (throwOnBlock) {
+          throw err instanceof AdmissionBlockedError ? err : new AdmissionBlockedError(code, reason, { target: effectiveRef, phase, reason });
+        }
+        return { switched: false, blocked: true, code, reason };
+      }
+
+      // Fresh global admission policy is ALWAYS authoritative immediately before switchModel.
+      // Any activePresetOverride may only intersect/tighten restrictions, never weaken the current global preset.
+      const freshPresetObj = freshCfg.allowlist.presets[freshCfg.activePreset];
+      const freshPresetConfirmed =
+        freshPresetObj && typeof freshPresetObj === "object" && !Array.isArray(freshPresetObj)
+          ? isPresetConfirmed(freshPresetObj, process.env)
+          : false;
+      const authoritativeFreshPreset =
+        !freshPresetConfirmed && activePresetOverride === "strict-free-no-copilot"
+          ? "strict-free-no-copilot"
+          : freshCfg.activePreset;
+      const adm = validateRuntimeModelAdmission(effectiveRef, {
+        allowlist: freshCfg.allowlist,
+        activePreset: authoritativeFreshPreset,
+        env: process.env,
+        isPrimary,
+        availableModels: availableModels.size > 0 ? availableModels : null,
+      });
+      if (!adm.valid) {
+        if (sessionID) sessionSelectedKeys.delete(sessionID);
+        appendAutoLog(configRoot, {
+          event: "route_admission_blocked",
+          phase,
+          sessionID,
+          provider: model.providerID,
+          target: effectiveRef,
+          code: adm.code,
+          reason: adm.reason,
+        });
+        if (throwOnBlock) {
+          throw new AdmissionBlockedError(
+            adm.code,
+            `Fail-closed admission blocked '${effectiveRef}': ${adm.reason}`,
+            { target: effectiveRef, phase, reason: adm.reason }
+          );
+        }
+        return { switched: false, blocked: true, code: adm.code, reason: adm.reason };
+      }
+      if (
+        typeof activePresetOverride === "string" &&
+        activePresetOverride.trim() &&
+        activePresetOverride.trim() !== authoritativeFreshPreset
+      ) {
+        const ovAdm = validateRuntimeModelAdmission(effectiveRef, {
+          allowlist: freshCfg.allowlist,
+          activePreset: activePresetOverride.trim(),
+          env: process.env,
+          isPrimary,
+          availableModels: availableModels.size > 0 ? availableModels : null,
+        });
+        if (!ovAdm.valid) {
+          if (sessionID) sessionSelectedKeys.delete(sessionID);
+          appendAutoLog(configRoot, {
+            event: "route_admission_blocked",
+            phase,
+            sessionID,
+            provider: model.providerID,
+            target: effectiveRef,
+            code: ovAdm.code,
+            reason: ovAdm.reason,
+          });
+          if (throwOnBlock) {
+            throw new AdmissionBlockedError(
+              ovAdm.code,
+              `Fail-closed admission blocked '${effectiveRef}': ${ovAdm.reason}`,
+              { target: effectiveRef, phase, reason: ovAdm.reason }
+            );
+          }
+          return { switched: false, blocked: true, code: ovAdm.code, reason: ovAdm.reason };
+        }
+      }
+
+      // Revalidate selected sibling/pooled credential availability and cooldown immediately before dispatch.
+      if (selectedKey && selectedKey.keyId) {
+        const livePool = parseKeyPoolFromEnv(model.providerID, process.env, { includeSecrets: false });
+        const keyStillPresent = livePool.some((entry) => entry && entry.keyId === selectedKey.keyId);
+        const keyCooled = isModelInActiveCooldown(baseId, cooldownMap, Date.now(), { keyId: selectedKey.keyId });
+        if (!keyStillPresent || keyCooled) {
+          if (sessionID) sessionSelectedKeys.delete(sessionID);
+          const kCode = !keyStillPresent ? "KEY_UNAVAILABLE" : "KEY_COOLED";
+          const kReason = !keyStillPresent
+            ? `selected credential '${selectedKey.keyId}' is no longer available for '${model.providerID}'`
+            : `selected credential '${selectedKey.keyId}' is in active cooldown for '${baseId}'`;
+          appendAutoLog(configRoot, {
+            event: "route_admission_blocked",
+            phase,
+            sessionID,
+            provider: model.providerID,
+            target: effectiveRef,
+            code: kCode,
+            reason: kReason,
+          });
+          if (throwOnBlock) {
+            throw new AdmissionBlockedError(kCode, `Fail-closed credential check blocked '${effectiveRef}': ${kReason}`, {
+              target: effectiveRef,
+              phase,
+              reason: kReason,
+            });
+          }
+          return { switched: false, blocked: true, code: kCode, reason: kReason };
+        }
+      }
+
+      const genBefore = sessionID ? getSessionGeneration(sessionID) : 0;
+      if (disposed || (sessionID && getSessionGeneration(sessionID) !== genBefore)) {
+        if (sessionID) sessionSelectedKeys.delete(sessionID);
+        return { switched: false, blocked: true, code: "SESSION_CANCELLED", reason: "Session cancelled or disposed before switchModel" };
+      }
+      if (ctx.session && typeof ctx.session.switchModel === "function") {
+        try {
+          await ctx.session.switchModel(
+            { sessionID, model },
+            signal ? { signal } : undefined
+          );
+        } catch (swErr) {
+          if (sessionID) sessionSelectedKeys.delete(sessionID);
+          if (swErr && typeof swErr === "object") {
+            swErr.switchFailed = true;
+          }
+          throw swErr;
+        }
+      }
+      // Transactional key binding: only commit AFTER switchModel resolves & session was not deleted/disposed.
+      if (!disposed && sessionID && getSessionGeneration(sessionID) === genBefore) {
+        if (selectedKey && selectedKey.keyId) {
+          bindSessionKey(
+            sessionID,
+            model.providerID,
+            baseId,
+            selectedKey.keyId,
+            selectedKey.keyIndex,
+            selectedKey.advanceCursor === false ? 0 : selectedKey.poolLen || 0
+          );
+        } else if (clearKeyIfUnpooled) {
+          const curBind = sessionSelectedKeys.get(sessionID);
+          if (curBind && curBind.providerID && curBind.providerID.toLowerCase() !== String(model.providerID).toLowerCase()) {
+            sessionSelectedKeys.delete(sessionID);
+          } else if (clearKeyIfUnpooled === "always") {
+            sessionSelectedKeys.delete(sessionID);
+          }
+        }
+      }
+      return { switched: true, blocked: false, effectiveRef, stateCfg: freshCfg };
+    };
+
+    const buildSafeKeyPoolMap = (allowlist) => {
+      const pools = new Map();
+      const policies = allowlist && allowlist.provider_policies && typeof allowlist.provider_policies === "object"
+        ? allowlist.provider_policies
+        : {};
+      for (const pid of Object.keys(policies)) {
+        const pool = parseKeyPoolFromEnv(pid, process.env, { includeSecrets: false });
+        if (pool.length > 0) pools.set(pid, pool);
+      }
+      return pools;
+    };
+
+    const bindSessionKey = (sessionID, providerID, baseId, keyId, keyIndex, poolLen = 0) => {
+      if (!sessionID || !providerID || !keyId) return;
+      sessionSelectedKeys.set(sessionID, { providerID, baseId, keyId, index: Number(keyIndex) || 0 });
+      if (poolLen > 1 && Number.isFinite(Number(keyIndex))) {
+        providerKeyCursor.set(providerID, (Number(keyIndex) + 1) % poolLen);
+      }
+    };
+
+    const trySiblingKeyRetry = ({ sessionID, curBase, errorObj, allowlist, nowMs }) => {
+      if (!sessionID || !curBase || !isKeyScopedFailure(errorObj)) return null;
+      let parts;
+      try { parts = parseModelRef(curBase); } catch { return null; }
+      const pools = buildSafeKeyPoolMap(allowlist);
+      const pool = pools.get(parts.providerID);
+      if (!pool || pool.length < 2) return null;
+      const active = sessionSelectedKeys.get(sessionID);
+      const startIndex =
+        active &&
+        active.providerID &&
+        active.providerID.toLowerCase() === parts.providerID.toLowerCase() &&
+        typeof active.index === "number"
+          ? (active.index + 1) % pool.length
+          : 0;
+      const pick = selectHealthyKeyForProvider({
+        providerID: parts.providerID,
+        baseId: parts.baseId,
+        keyPool: pool,
+        cooldownMap,
+        nowMs,
+        startIndex,
+      });
+      if (!pick.selected) return null;
+      // Reserve cursor synchronously WITHOUT binding sessionSelectedKeys prematurely.
+      // Actual session credential binding happens transactionally in safeSwitchModel AFTER switchModel resolves.
+      if (pool.length > 1) {
+        providerKeyCursor.set(parts.providerID, (Number(pick.index) + 1) % pool.length);
+      }
+      return {
+        success: true,
+        newModel: parts.modelName,
+        baseId: parts.baseId,
+        providerID: parts.providerID,
+        id: parts.id,
+        variant: parts.variant,
+        selectedKeyId: pick.keyId,
+        selectedKeyIndex: pick.index,
+        selectedKeyPoolLen: pool.length,
+        advanceCursor: false,
+        sameModelKeyRetry: true,
+        failedModel: curBase,
+      };
+    };
     let cachedAdaptiveMetrics = null;
     let cachedInstalledSkills = null;
     const controller = new AbortController();
@@ -1036,12 +1518,16 @@ export default {
     };
 
     const resolveRoleTimeoutMs = (fallbackConfig, agentName, fallbackTimeoutMs) => {
-      const norm = String(agentName || "build").trim().toLowerCase();
-      const entry = fallbackConfig && fallbackConfig.agents && fallbackConfig.agents[norm];
-      const sec = Number(entry && entry.timeout_seconds);
-      if (Number.isFinite(sec) && sec >= 0) return sec * 1000;
-      const topSec = Number(fallbackConfig && fallbackConfig.timeout_seconds);
-      if (Number.isFinite(topSec) && topSec >= 0) return topSec * 1000;
+      const entry = getNormalizedAgentConfig(fallbackConfig, agentName);
+      const topSec = fallbackConfig && fallbackConfig.timeout_seconds;
+      const validTop = typeof topSec === "number" && Number.isFinite(topSec) && topSec >= 0 ? topSec : null;
+      const agentSec = entry && entry.timeout_seconds;
+      const validAgent = typeof agentSec === "number" && Number.isFinite(agentSec) && agentSec >= 0 ? agentSec : null;
+      if (validAgent !== null && validTop !== null && validTop > 0 && validAgent > 0) {
+        return Math.min(validAgent, validTop) * 1000;
+      }
+      if (validAgent !== null && validAgent > 0) return validAgent * 1000;
+      if (validTop !== null) return validTop * 1000;
       return fallbackTimeoutMs;
     };
 
@@ -1070,6 +1556,7 @@ export default {
           fallbackStartedAtMs: 0,
           stepStartedAtMs: 0,
           watchdogBudget: null,
+          accountedUsageKeys: new Set(),
         };
         fallbackSessions.set(sessionID, st);
       }
@@ -1205,6 +1692,7 @@ export default {
       forceDurationMs = 0,
       nowMs = Date.now(),
       reason = undefined,
+      keyId = null,
     }) => {
       if (!target) return null;
       let parts;
@@ -1225,9 +1713,17 @@ export default {
       }
       if (!preview) return null;
 
-      const dedupeKey = `${sessionID || ""}::${parts.baseId}`;
+      const cleanKeyId = keyId && typeof keyId === "string" ? keyId.trim() : "";
+      const dedupeKey = cleanKeyId
+        ? `${sessionID || ""}::${parts.baseId}::${cleanKeyId}`
+        : `${sessionID || ""}::${parts.baseId}`;
       const prev = recentCooldownRecords.get(dedupeKey);
-      const activeExp = getEffectiveCooldownExpiry(parts.baseId, cooldownMap, nowMs);
+      const activeExp = getEffectiveCooldownExpiry(
+        parts.baseId,
+        cooldownMap,
+        nowMs,
+        cleanKeyId ? { keyId: cleanKeyId } : {}
+      );
       const incomingExp = nowMs + preview.durationMs;
       if (
         prev &&
@@ -1247,6 +1743,7 @@ export default {
         defaultCooldownMs,
         forceDurationMs,
         nowMs,
+        keyId: cleanKeyId || null,
       });
       if (!rec) return null;
 
@@ -1267,10 +1764,15 @@ export default {
       const entry = {
         event: "cooldown_recorded",
         sessionID,
+        provider: parts.providerID,
         target: rec.target,
         durationMs: rec.durationMs,
         providerWide: rec.providerWide,
       };
+      if (cleanKeyId) {
+        entry.keyId = cleanKeyId;
+        entry.keyScoped = Boolean(rec.keyScoped);
+      }
       if (effAgent) {
         entry.agent = effAgent;
         entry.role = mapAgentToRole(effAgent);
@@ -1483,11 +1985,36 @@ export default {
             });
             return;
           }
-          if (isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs)) {
-            const { fallbackConfig } = readFactoryState(configRoot, projectDir);
-            if (isSessionRecoveryCapExceeded(st, fallbackConfig, sessionID, configRoot)) {
-              return;
-            }
+          let dispatchStateCfg;
+          try {
+            dispatchStateCfg = readFactoryState(configRoot, projectDir);
+          } catch (admErr) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.awaitingExecutionUntilMs = 0;
+            st.recoveryFailed = true;
+            sessionSelectedKeys.delete(sessionID);
+            appendAutoLog(configRoot, {
+              event: "route_admission_blocked",
+              phase: "fallback_dispatch",
+              sessionID,
+              agent: st.agent,
+              code: (admErr && admErr.code) || "ALLOWLIST_INVALID",
+              reason: admErr && admErr.message ? admErr.message : String(admErr),
+            });
+            return;
+          }
+          if (isSessionRecoveryCapExceeded(st, dispatchStateCfg.fallbackConfig, sessionID, configRoot)) {
+            return;
+          }
+          let dispatchKeyPools = buildSafeKeyPoolMap(dispatchStateCfg.allowlist);
+          const plannedCooldownOpts = planned.selectedKeyId ? { keyId: planned.selectedKeyId } : {};
+          const plannedPoolForProv = planned.selectedKeyId ? dispatchKeyPools.get(planned.providerID) || [] : [];
+          const plannedKeyRemoved = Boolean(
+            planned.selectedKeyId && !plannedPoolForProv.some((entry) => entry && entry.keyId === planned.selectedKeyId)
+          );
+          if (plannedKeyRemoved || isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs, plannedCooldownOpts)) {
+            const { allowlist, fallbackConfig, activePreset } = dispatchStateCfg;
             if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
             const replan = planUnifiedFallback({
               currentModel: st.currentModel || planned.failedModel,
@@ -1499,6 +2026,11 @@ export default {
               attemptCount: st.attemptCount,
               triedBaseIds: st.triedBaseIds,
               elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
+              allowlist,
+              activePreset,
+              env: process.env,
+              keyPoolByProvider: dispatchKeyPools,
+              keyCursorByProvider: providerKeyCursor,
             });
             if (!replan.success) {
               st.pending = null;
@@ -1527,7 +2059,8 @@ export default {
           const effectiveVariant = chosen.variant || fallbackVariant || undefined;
           const effectiveModel = effectiveVariant ? `${chosen.baseId}#${effectiveVariant}` : chosen.baseId;
           const nextAttempt = st.attemptCount + 1;
-          const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${effectiveModel}`;
+          const keySuffix = chosen.selectedKeyId ? `:key=${chosen.selectedKeyId}` : "";
+          const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${effectiveModel}${keySuffix}`;
           const globalDispatchKey = `${sessionID}::${dispatchKey}`;
           const nowDispatchMs = Date.now();
           const prevGlobalDispatch = recentDispatches.get(globalDispatchKey);
@@ -1549,8 +2082,26 @@ export default {
             ? { providerID: chosen.providerID, id: chosen.id, variant: effectiveVariant }
             : { providerID: chosen.providerID, id: chosen.id };
 
+          const poolLen = (dispatchKeyPools.get(chosen.providerID) || []).length;
+          let switchRes;
           try {
-            await ctx.session.switchModel({ sessionID, model: targetObj }, { signal: controller.signal });
+            switchRes = await safeSwitchModel({
+              sessionID,
+              model: targetObj,
+              phase: "fallback_dispatch",
+              isPrimary: false,
+              selectedKey: chosen.selectedKeyId
+                ? {
+                    keyId: chosen.selectedKeyId,
+                    keyIndex: chosen.selectedKeyIndex,
+                    poolLen: chosen.selectedKeyPoolLen || poolLen,
+                    advanceCursor: chosen.advanceCursor !== false,
+                  }
+                : null,
+              clearKeyIfUnpooled: chosen.selectedKeyId ? false : "always",
+              signal: controller.signal,
+              throwOnBlock: false,
+            });
           } catch (err) {
             recentDispatches.delete(globalDispatchKey);
             st.pending = null;
@@ -1561,10 +2112,19 @@ export default {
               event: "fallback_switch_failed",
               sessionID,
               agent: st.agent,
+              provider: chosen.providerID,
               from: chosen.failedModel,
               model: effectiveModel,
               error: err && err.message ? err.message : String(err),
             });
+            return;
+          }
+          if (!switchRes || !switchRes.switched) {
+            recentDispatches.delete(globalDispatchKey);
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.awaitingExecutionUntilMs = 0;
+            st.recoveryFailed = true;
             return;
           }
           if (disposed || st.cancelled) return;
@@ -1573,17 +2133,19 @@ export default {
           st.attemptCount++;
           st.totalRecoveryDispatches++;
           const failedRef = chosen.failedModel || st.currentModel;
-          if (failedRef) {
+          if (failedRef && !chosen.sameModelKeyRetry) {
             try {
               st.triedBaseIds.add(parseModelRef(failedRef).baseId);
             } catch {}
           }
           st.currentModel = effectiveModel;
+          if (autoSessions.has(sessionID) && chosen.baseId) {
+            autoSessions.set(sessionID, chosen.baseId);
+          }
           st.watchdogBudget = null;
           if (mapAgentToRole(st.agent) === "executor") {
             try {
-              const fbAllow = readFactoryState(configRoot, projectDir).allowlist;
-              const fbMeta = resolveAllowlistModelMeta(fbAllow, chosen.baseId);
+              const fbMeta = resolveAllowlistModelMeta(dispatchStateCfg.allowlist, chosen.baseId);
               if (fbMeta && fbMeta.family) {
                 sessionLastExecutorFamily.set(sessionID, fbMeta.family);
                 const parentSess = childToParentSession.get(sessionID);
@@ -1629,9 +2191,12 @@ export default {
             event: "fallback_dispatched",
             sessionID,
             agent: st.agent,
+            provider: chosen.providerID,
             from: chosen.failedModel,
             model: effectiveModel,
             attempt: st.attemptCount,
+            ...(chosen.selectedKeyId ? { keyId: chosen.selectedKeyId } : {}),
+            ...(chosen.sameModelKeyRetry ? { sameModelKeyRetry: true } : {}),
           });
         } catch (err) {
           st.pending = null;
@@ -1686,6 +2251,18 @@ export default {
           return;
         }
 
+        const activeKeyRaw = sessionSelectedKeys.get(sessionID);
+        let curProvForTimeout = "";
+        try {
+          curProvForTimeout = st.currentModel ? parseModelRef(st.currentModel).providerID : "";
+        } catch {}
+        const activeKey =
+          activeKeyRaw &&
+          activeKeyRaw.providerID &&
+          curProvForTimeout &&
+          activeKeyRaw.providerID.toLowerCase() === curProvForTimeout.toLowerCase()
+            ? activeKeyRaw
+            : null;
         if (st.currentModel) {
           try {
             st.triedBaseIds.add(parseModelRef(st.currentModel).baseId);
@@ -1696,11 +2273,13 @@ export default {
               forceDurationMs: stateCfg.cooldownMs,
               nowMs,
               reason: "first_token_timeout",
+              keyId: activeKey && activeKey.keyId ? activeKey.keyId : null,
             });
           } catch {}
         }
 
         if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
+        const timeoutKeyPools = buildSafeKeyPoolMap(stateCfg.allowlist);
         const plan = planUnifiedFallback({
           currentModel: st.currentModel,
           agent: st.agent,
@@ -1711,6 +2290,11 @@ export default {
           attemptCount: st.attemptCount,
           triedBaseIds: st.triedBaseIds,
           elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
+          allowlist: stateCfg.allowlist,
+          activePreset: stateCfg.activePreset,
+          env: process.env,
+          keyPoolByProvider: timeoutKeyPools,
+          keyCursorByProvider: providerKeyCursor,
         });
 
         if (plan.success) {
@@ -1780,12 +2364,22 @@ export default {
           const nowMs = Date.now();
           syncDiskCooldowns(nowMs);
           const stateCfg = readFactoryState(configRoot, projectDir);
-          const { fallbackConfig, cooldownMs } = stateCfg;
+          const { allowlist, activePreset, fallbackConfig, cooldownMs } = stateCfg;
 
           const curModelStr = input && input.model ? formatModelRef(input.model) : "";
           const curBase = input && input.model && input.model.providerID && input.model.id
             ? `${input.model.providerID}/${input.model.id}`
             : "";
+          const activeKey = input && input.sessionID ? sessionSelectedKeys.get(input.sessionID) : null;
+          const activeKeyId =
+            activeKey &&
+            activeKey.providerID &&
+            input &&
+            input.model &&
+            input.model.providerID &&
+            activeKey.providerID.toLowerCase() === String(input.model.providerID).toLowerCase()
+              ? activeKey.keyId
+              : null;
 
           recordCooldownDeduplicated({
             sessionID: input && input.sessionID,
@@ -1794,6 +2388,7 @@ export default {
             errorObj: input && input.error ? input.error : "",
             defaultCooldownMs: cooldownMs,
             nowMs,
+            keyId: activeKeyId,
           });
 
           if (isProjectFallbackDisabled(projectDir) || fallbackConfig.enabled === false) {
@@ -1808,9 +2403,38 @@ export default {
           if (!retryable || !input || !input.sessionID) return;
 
           const st = getSessionState(input.sessionID, input.agent || "build", curModelStr);
-          if (curBase) st.triedBaseIds.add(curBase);
+          if (isSessionRecoveryCapExceeded(st, fallbackConfig, input.sessionID, configRoot)) {
+            input.decision = { retry: false };
+            return;
+          }
           if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
 
+          // Try healthy sibling key on the SAME model before abandoning it
+          const siblingPlan = trySiblingKeyRetry({
+            sessionID: input.sessionID,
+            curBase,
+            errorObj: input && input.error ? input.error : "",
+            allowlist,
+            nowMs,
+          });
+          if (siblingPlan) {
+            const sibAdm = validateRuntimeModelAdmission(siblingPlan.baseId, {
+              allowlist,
+              activePreset,
+              env: process.env,
+              isPrimary: false,
+              availableModels: availableModels.size > 0 ? availableModels : null,
+            });
+            if (sibAdm.valid) {
+              clearSessionTimer(st);
+              st.pending = siblingPlan;
+              input.decision = { retry: false };
+              return;
+            }
+          }
+
+          if (curBase) st.triedBaseIds.add(curBase);
+          const retryKeyPools = buildSafeKeyPoolMap(allowlist);
           const plan = planUnifiedFallback({
             currentModel: curModelStr || curBase,
             agent: st.agent,
@@ -1821,6 +2445,11 @@ export default {
             attemptCount: st.attemptCount,
             triedBaseIds: st.triedBaseIds,
             elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
+            allowlist,
+            activePreset,
+            env: process.env,
+            keyPoolByProvider: retryKeyPools,
+            keyCursorByProvider: providerKeyCursor,
           });
 
           if (plan.success) {
@@ -1844,12 +2473,12 @@ export default {
             });
           }
         } catch (err) {
-          if (err && err.name === "CooldownPersistenceError") {
+          if (err && (err.name === "CooldownPersistenceError" || err instanceof AdmissionBlockedError)) {
             if (input && typeof input === "object") {
               input.decision = { retry: false };
             }
             appendAutoLog(configRoot, {
-              event: "cooldown_persistence_error",
+              event: err instanceof AdmissionBlockedError ? "route_admission_blocked" : "cooldown_persistence_error",
               phase: "retry",
               sessionID: input && input.sessionID,
               code: err.code,
@@ -1971,59 +2600,48 @@ export default {
 
           if (!isExplicitAuto && !isStickyAuto && !isInheritedAuto && !isCooledPreempt) {
             autoSessions.delete(input.sessionID);
-            try {
-              const { text, fileCount } = extractPromptText(input.prompt);
-              const supportedVariants = curBase ? availableModels.get(curBase) : null;
-              const adaptive = resolveAdaptiveExecutorEffort({
-                agent: (session && session.agent) || "",
-                promptText: text,
-                fileCount,
-                currentModel: curModel,
-                supportedVariants,
-                env: process.env,
+            const { text, fileCount } = extractPromptText(input.prompt);
+            const supportedVariants = curBase ? availableModels.get(curBase) : null;
+            const adaptive = resolveAdaptiveExecutorEffort({
+              agent: (session && session.agent) || "",
+              promptText: text,
+              fileCount,
+              currentModel: curModel,
+              supportedVariants,
+              env: process.env,
+            });
+            if (adaptive.shouldSwitch && curModel && curModel.providerID && curModel.id) {
+              // Fail-closed centralized admission check (blocks forbidden models, missing/corrupt allowlists, disallowed variants)
+              await safeSwitchModel({
+                sessionID: input.sessionID,
+                model: {
+                  providerID: curModel.providerID,
+                  id: curModel.id,
+                  variant: adaptive.desiredVariant,
+                },
+                phase: "adaptive_effort",
+                isPrimary: true,
+                clearKeyIfUnpooled: false,
+                throwOnBlock: true,
               });
-              if (
-                adaptive.shouldSwitch &&
-                curModel &&
-                curModel.providerID &&
-                curModel.id &&
-                ctx.session &&
-                typeof ctx.session.switchModel === "function"
-              ) {
-                await ctx.session.switchModel({
-                  sessionID: input.sessionID,
-                  model: {
-                    providerID: curModel.providerID,
-                    id: curModel.id,
-                    variant: adaptive.desiredVariant,
-                  },
-                });
-                if (st) {
-                  st.currentModel = `${curBase}#${adaptive.desiredVariant}`;
-                }
-                appendAutoLog(configRoot, {
-                  event: "adaptive_effort",
-                  sessionID: input.sessionID,
-                  agent: session.agent,
-                  mode: adaptive.mode,
-                  from: curModel ? formatModelRef(curModel) : curBase,
-                  target: `${curBase}#${adaptive.desiredVariant}`,
-                  reason: adaptive.reason,
-                });
+              if (st) {
+                st.currentModel = `${curBase}#${adaptive.desiredVariant}`;
               }
-            } catch (adaptErr) {
               appendAutoLog(configRoot, {
-                event: "adaptive_effort_error",
-                sessionID: input && input.sessionID,
-                agent: session && session.agent,
-                from: curBase,
-                error: adaptErr && adaptErr.message ? adaptErr.message : String(adaptErr),
+                event: "adaptive_effort",
+                sessionID: input.sessionID,
+                agent: session.agent,
+                mode: adaptive.mode,
+                from: curModel ? formatModelRef(curModel) : curBase,
+                target: `${curBase}#${adaptive.desiredVariant}`,
+                reason: adaptive.reason,
               });
             }
             return;
           }
 
           const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
+          const promptKeyPools = buildSafeKeyPoolMap(allowlist);
           const { text, fileCount } = extractPromptText(input.prompt);
           const activeAgent = (session && session.agent) || (inheritedAuto && inheritedAuto.agent) || "build";
           const parentExecFamily =
@@ -2051,6 +2669,8 @@ export default {
             isPreempt: isCooledPreempt,
             excludeFamily: mapAgentToRole(activeAgent) === "auditor" ? parentExecFamily : "",
             adaptiveMetrics,
+            keyPoolByProvider: promptKeyPools,
+            keyCursorByProvider: providerKeyCursor,
           });
           if (skillPlan && route && route.explanation) {
             route.explanation.recommendedSkills = skillPlan.recommended;
@@ -2059,8 +2679,27 @@ export default {
           const target = route.variant
             ? { providerID: route.providerID, id: route.id, variant: route.variant }
             : { providerID: route.providerID, id: route.id };
-
-          await ctx.session.switchModel({ sessionID: input.sessionID, model: target });
+          const poolLen = (promptKeyPools.get(route.providerID) || []).length;
+          // Reserve round-robin cursor synchronously before awaiting switchModel so concurrent Promise.all calls spread across keys.
+          // Session key binding itself remains strictly transactional inside safeSwitchModel (after switchModel resolves).
+          if (route.selectedKeyId && poolLen > 1 && Number.isFinite(Number(route.selectedKeyIndex))) {
+            providerKeyCursor.set(route.providerID, (Number(route.selectedKeyIndex) + 1) % poolLen);
+          }
+          await safeSwitchModel({
+            sessionID: input.sessionID,
+            model: target,
+            phase: "prompt_route",
+            isPrimary: !isCooledPreempt,
+            activePresetOverride:
+              route.preset === "strict-free-no-copilot" && route.preset !== activePreset
+                ? "strict-free-no-copilot"
+                : null,
+            selectedKey: route.selectedKeyId
+              ? { keyId: route.selectedKeyId, keyIndex: route.selectedKeyIndex, poolLen, advanceCursor: false }
+              : null,
+            clearKeyIfUnpooled: route.selectedKeyId ? false : "always",
+            throwOnBlock: true,
+          });
           if (st) {
             st.currentModel = route.variant ? `${route.baseId}#${route.variant}` : route.baseId;
             st.watchdogBudget = null;
@@ -2078,10 +2717,12 @@ export default {
               sessionID: input.sessionID,
               agent: activeAgent,
               role: route.role,
+              provider: route.providerID,
               from: curBase,
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               reason: "active_cooldown",
               preset: route.preset,
+              ...(route.selectedKeyId ? { keyId: route.selectedKeyId } : {}),
               recommendedSkills: skillPlan ? skillPlan.recommended : [],
               explanation: route.explanation,
             });
@@ -2095,19 +2736,32 @@ export default {
               sessionID: input.sessionID,
               agent: activeAgent,
               role: route.role,
+              provider: route.providerID,
               complexity: route.complexity,
               desiredEffort: route.desiredEffort,
               target: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
               score: route.score,
               preset: route.preset,
+              ...(route.selectedKeyId ? { keyId: route.selectedKeyId } : {}),
               recommendedSkills: skillPlan ? skillPlan.recommended : [],
               explanation: route.explanation,
             });
           }
         } catch (err) {
-          if (err && (err.code === "NO_HEALTHY_ROUTE" || err.name === "CooldownPersistenceError")) {
+          if (
+            err &&
+            (err.code === "NO_HEALTHY_ROUTE" ||
+              err.name === "CooldownPersistenceError" ||
+              err instanceof AdmissionBlockedError ||
+              err.switchFailed === true)
+          ) {
             appendAutoLog(configRoot, {
-              event: err.name === "CooldownPersistenceError" ? "cooldown_persistence_error" : "no_healthy_route",
+              event:
+                err.name === "CooldownPersistenceError"
+                  ? "cooldown_persistence_error"
+                  : err instanceof AdmissionBlockedError
+                    ? "route_admission_blocked"
+                    : "no_healthy_route",
               sessionID: input && input.sessionID,
               from: curBase,
               role: err.role,
@@ -2189,6 +2843,10 @@ export default {
     registrations.push(
       await ctx.session.hook("model.request", (event) => {
         if (disposed || !event || !event.sessionID) return;
+        try {
+          const { allowlist } = readFactoryState(configRoot, projectDir);
+          applyRequestScopedAuth(event, { allowlist, sessionSelectedKeys, env: process.env });
+        } catch {}
         const st = fallbackSessions.get(event.sessionID);
         if (!st) return;
         st.requestKind = event.kind || "primary";
@@ -2218,7 +2876,8 @@ export default {
         if (!curModelStr || !isModelInActiveCooldown(curModelStr, cooldownMap, nowMs)) return;
 
         try {
-          const { fallbackConfig } = readFactoryState(configRoot, projectDir);
+          const { allowlist, activePreset, fallbackConfig } = readFactoryState(configRoot, projectDir);
+          const compKeyPools = buildSafeKeyPoolMap(allowlist);
           const plan = planUnifiedFallback({
             currentModel: curModelStr,
             agent: "compaction",
@@ -2226,17 +2885,36 @@ export default {
             cooldownMap,
             availableModels: availableModels.size > 0 ? availableModels : null,
             nowMs,
+            allowlist,
+            activePreset,
+            env: process.env,
+            keyPoolByProvider: compKeyPools,
+            keyCursorByProvider: providerKeyCursor,
           });
           if (plan.success && ctx.session && typeof ctx.session.switchModel === "function") {
             const target = plan.variant
               ? { providerID: plan.providerID, id: plan.id, variant: plan.variant }
               : { providerID: plan.providerID, id: plan.id };
-            await ctx.session.switchModel({ sessionID: event.sessionID, model: target });
+            const compPoolLen = (compKeyPools.get(plan.providerID) || []).length;
+            const compSwitch = await safeSwitchModel({
+              sessionID: event.sessionID,
+              model: target,
+              phase: "compaction",
+              isPrimary: false,
+              selectedKey: plan.selectedKeyId
+                ? { keyId: plan.selectedKeyId, keyIndex: plan.selectedKeyIndex, poolLen: compPoolLen }
+                : null,
+              clearKeyIfUnpooled: plan.selectedKeyId ? false : "always",
+              throwOnBlock: false,
+            });
+            if (!compSwitch || !compSwitch.switched) return;
             appendAutoLog(configRoot, {
               event: "compaction_preempt",
               sessionID: event.sessionID,
+              provider: plan.providerID,
               from: curModelStr,
               target: plan.newModel,
+              ...(plan.selectedKeyId ? { keyId: plan.selectedKeyId } : {}),
             });
           }
         } catch {
@@ -2301,6 +2979,9 @@ export default {
                       finalizeLease(bgLeaseOnly, [sessionID], "success");
                     }
                   }
+                  if (event.type === "session.deleted") {
+                    cleanupSessionState(sessionID);
+                  }
                   continue;
                 }
               }
@@ -2351,14 +3032,44 @@ export default {
                   st.attemptCount = 0;
                   st.triedBaseIds.clear();
                   const sessBind = sessionBindings.get(sessionID);
+                  let stepProvider = null;
+                  if (st.currentModel && st.currentModel.includes("/")) {
+                    stepProvider = st.currentModel.split("/")[0] || null;
+                  }
+                  const stepMsgId =
+                    (event.data && typeof event.data.assistantMessageID === "string" && event.data.assistantMessageID.trim()) ||
+                    (event.data && typeof event.data.messageID === "string" && event.data.messageID.trim()) ||
+                    (st && typeof st.messageID === "string" && st.messageID.trim()) ||
+                    "";
+                  const rawStepId = event.data && (event.data.stepID ?? event.data.stepId ?? event.data.stepIndex);
+                  const hasStepId = rawStepId !== undefined && rawStepId !== null && String(rawStepId).trim() !== "";
+                  const usageIdentity = stepMsgId
+                    ? hasStepId
+                      ? `${stepMsgId}::step:${String(rawStepId).trim()}`
+                      : stepMsgId
+                    : "";
+                  if (!(st.accountedUsageKeys instanceof Set)) {
+                    st.accountedUsageKeys = new Set();
+                  }
+                  const alreadyAccounted = Boolean(usageIdentity && st.accountedUsageKeys.has(usageIdentity));
+                  const usage = alreadyAccounted ? null : extractNormalizedTokenUsage(event.data);
+                  if (usage !== null && usageIdentity) {
+                    st.accountedUsageKeys.add(usageIdentity);
+                    if (st.accountedUsageKeys.size > 512) {
+                      const oldest = st.accountedUsageKeys.values().next().value;
+                      if (oldest !== undefined) st.accountedUsageKeys.delete(oldest);
+                    }
+                  }
                   emitTelemetryEvent(configRoot, {
                     event: "session_step_completed",
                     sessionID,
                     parentSessionID: childToParentSession.get(sessionID) || null,
                     projectSlug: sessBind && sessBind.workSlug ? sessBind.workSlug : null,
                     agent: st.agent || null,
+                    provider: stepProvider,
                     model: st.currentModel || null,
                     ...(stepDurationMs > 0 ? { latencyMs: stepDurationMs, durationMs: stepDurationMs } : {}),
+                    ...(usage || {}),
                   });
                 }
               } else if (event.type === "session.execution.failed") {
@@ -2387,6 +3098,18 @@ export default {
                 } else if (event.data.error) {
                   const nowMs = Date.now();
                   const stateCfg = readFactoryState(configRoot, projectDir);
+                  const activeKeyRaw = sessionSelectedKeys.get(sessionID);
+                  let curProvForFail = "";
+                  try {
+                    curProvForFail = st.currentModel ? parseModelRef(st.currentModel).providerID : "";
+                  } catch {}
+                  const activeKeyId =
+                    activeKeyRaw &&
+                    activeKeyRaw.providerID &&
+                    curProvForFail &&
+                    activeKeyRaw.providerID.toLowerCase() === curProvForFail.toLowerCase()
+                      ? activeKeyRaw.keyId
+                      : null;
                   try {
                     syncDiskCooldowns(nowMs);
                     recordCooldownDeduplicated({
@@ -2396,6 +3119,7 @@ export default {
                       errorObj: event.data.error,
                       defaultCooldownMs: stateCfg.cooldownMs,
                       nowMs,
+                      keyId: activeKeyId,
                     });
                   } catch (cdErr) {
                     st.recoveryFailed = true;
@@ -2423,21 +3147,54 @@ export default {
                     )
                   ) {
                     if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
-                    const plan = planUnifiedFallback({
-                      currentModel: st.currentModel,
-                      agent: st.agent,
-                      fallbackConfig: stateCfg.fallbackConfig,
-                      cooldownMap,
-                      availableModels: availableModels.size > 0 ? availableModels : null,
+                    let curBaseForRetry = "";
+                    try {
+                      curBaseForRetry = st.currentModel ? parseModelRef(st.currentModel).baseId : "";
+                    } catch {}
+                    const siblingPlan = trySiblingKeyRetry({
+                      sessionID,
+                      curBase: curBaseForRetry,
+                      errorObj: event.data.error,
+                      allowlist: stateCfg.allowlist,
                       nowMs,
-                      attemptCount: st.attemptCount,
-                      triedBaseIds: st.triedBaseIds,
-                      elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
                     });
-                    if (plan.success) {
-                      st.pending = plan;
-                      dispatched = true;
-                      void dispatchPlannedFallback(sessionID, st, false);
+                    if (siblingPlan) {
+                      const sibAdm = validateRuntimeModelAdmission(siblingPlan.baseId, {
+                        allowlist: stateCfg.allowlist,
+                        activePreset: stateCfg.activePreset,
+                        env: process.env,
+                        isPrimary: false,
+                        availableModels: availableModels.size > 0 ? availableModels : null,
+                      });
+                      if (sibAdm.valid) {
+                        st.pending = siblingPlan;
+                        dispatched = true;
+                        void dispatchPlannedFallback(sessionID, st, false);
+                      }
+                    }
+                    if (!dispatched) {
+                      const failKeyPools = buildSafeKeyPoolMap(stateCfg.allowlist);
+                      const plan = planUnifiedFallback({
+                        currentModel: st.currentModel,
+                        agent: st.agent,
+                        fallbackConfig: stateCfg.fallbackConfig,
+                        cooldownMap,
+                        availableModels: availableModels.size > 0 ? availableModels : null,
+                        nowMs,
+                        attemptCount: st.attemptCount,
+                        triedBaseIds: st.triedBaseIds,
+                        elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
+                        allowlist: stateCfg.allowlist,
+                        activePreset: stateCfg.activePreset,
+                        env: process.env,
+                        keyPoolByProvider: failKeyPools,
+                        keyCursorByProvider: providerKeyCursor,
+                      });
+                      if (plan.success) {
+                        st.pending = plan;
+                        dispatched = true;
+                        void dispatchPlannedFallback(sessionID, st, false);
+                      }
                     }
                   }
                 }
@@ -2469,14 +3226,7 @@ export default {
                 releaseReadOnlyByChild(sessionID);
                 void cancelReadOnlyChildrenForParent(sessionID, event.type);
                 if (event.type === "session.deleted") {
-                  watchdog.clearSession(sessionID);
-                  loggedWatchdogRecoveries.delete(sessionID);
-                  fallbackSessions.delete(sessionID);
-                  autoSessions.delete(sessionID);
-                  inheritedAutoChildren.delete(sessionID);
-                  childToParentSession.delete(sessionID);
-                  sessionLastExecutorFamily.delete(sessionID);
-                  sessionBindings.delete(sessionID);
+                  cleanupSessionState(sessionID);
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
                 if (st.dispatch) continue;
@@ -2628,33 +3378,75 @@ export default {
                     throw err;
                   }
 
+                  const compressionOff =
+                    String(process.env.OPENCODE_OUTPUT_COMPRESSION || "").trim().toLowerCase() === "off";
                   let execInput = input;
-                  if (String(process.env.OPENCODE_RTK_REWRITE || "").toLowerCase() === "true" && cmd) {
-                    const rewritten = rewriteCommandForRtk(cmd, detectRtkBinary());
+                  let usedRtk = false;
+                  let rtkBin = null;
+                  if (
+                    !compressionOff &&
+                    String(process.env.OPENCODE_RTK_REWRITE || "").toLowerCase() === "true" &&
+                    cmd
+                  ) {
+                    rtkBin = detectRtkBinary();
+                    const rewritten = rewriteCommandForRtk(cmd, rtkBin);
                     if (rewritten) {
                       const key = ["command", "cmd", "CommandLine"].find((k) => input && typeof input[k] === "string");
-                      if (key) execInput = { ...input, [key]: rewritten };
+                      if (key) {
+                        execInput = { ...input, [key]: rewritten };
+                        usedRtk = true;
+                      }
                     }
                   }
-                  const rawRes = await nativeExecute(execInput, context);
-                  let res = rawRes;
-                  try {
-                    const packed = compressToolResult(rawRes, { command: cmd, env: process.env });
-                    if (packed.stats) {
-                      res = packed.result;
-                      emitTelemetryEvent(configRoot, {
-                        event: "tool_output_compressed",
-                        sessionID: sessId,
-                        tool: toolName,
-                        family: packed.stats.family,
-                        engine: execInput !== input ? "rtk+js" : packed.stats.engine,
-                        charsBefore: packed.stats.charsBefore,
-                        charsAfter: packed.stats.charsAfter,
-                        tokens_saved_estimate: packed.stats.tokens_saved_estimate,
-                        compression_ratio: packed.stats.compression_ratio,
-                      });
+
+                  let rawRes;
+                  let rtkFallbackUsed = false;
+                  if (usedRtk) {
+                    let launchErr = null;
+                    try {
+                      rawRes = await nativeExecute(execInput, context);
+                    } catch (err) {
+                      launchErr = err;
                     }
-                  } catch {}
+                    if (isConfirmedRtkLaunchFailure(rawRes, launchErr, { rtkPath: rtkBin ? rtkBin.path : null })) {
+                      // Confirmed structured RTK launch failure before command execution: retry ONCE with original read-only command.
+                      rtkFallbackUsed = true;
+                      rawRes = await nativeExecute(input, context);
+                    } else if (launchErr) {
+                      // Ambiguous failure: never re-execute to prevent duplicate execution.
+                      throw launchErr;
+                    }
+                  } else {
+                    rawRes = await nativeExecute(input, context);
+                  }
+
+                  let res = rawRes;
+                  if (!compressionOff) {
+                    try {
+                      const packed = compressToolResult(rawRes, { command: cmd, env: process.env });
+                      if (packed.stats) {
+                        res = packed.result;
+                        emitTelemetryEvent(configRoot, {
+                          event: "tool_output_compressed",
+                          sessionID: sessId,
+                          tool: toolName,
+                          family: packed.stats.family,
+                          engine: rtkFallbackUsed ? "js_rtk_fallback" : usedRtk ? "rtk+js" : packed.stats.engine,
+                          charsBefore: packed.stats.charsBefore,
+                          charsAfter: packed.stats.charsAfter,
+                          tokens_saved_estimate: packed.stats.tokens_saved_estimate,
+                          compression_ratio: packed.stats.compression_ratio,
+                        });
+                      } else if (rtkFallbackUsed) {
+                        emitTelemetryEvent(configRoot, {
+                          event: "rtk_launch_fallback",
+                          sessionID: sessId,
+                          tool: toolName,
+                          engine: "js_rtk_fallback",
+                        });
+                      }
+                    } catch {}
+                  }
                   // Security: NEVER scrape PIDs from stdout text or trust bare metadata.pid.
                   // Only register processes with cryptographically/OS-verified ownership metadata.
                   const ownedProc = res && res.metadata ? res.metadata.ownedProcess : null;
@@ -3017,16 +3809,22 @@ export default {
       }
       for (const st of fallbackSessions.values()) {
         clearSessionTimer(st);
+        if (st.accountedUsageKeys instanceof Set) st.accountedUsageKeys.clear();
       }
       fallbackSessions.clear();
       autoSessions.clear();
       inheritedAutoChildren.clear();
+      childToParentSession.clear();
       sessionLastExecutorFamily.clear();
       sessionBindings.clear();
+      sessionSelectedKeys.clear();
+      providerKeyCursor.clear();
+      sessionGeneration.clear();
       activeReadOnlySubagents.clear();
       cooldownMap.clear();
       availableModels.clear();
       recentCooldownRecords.clear();
+      recentDispatches.clear();
       await Promise.all(registrations.map((reg) => reg.dispose()));
     };
     instanceRegistry.set(instanceKey, cleanup);

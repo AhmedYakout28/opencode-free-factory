@@ -24,3 +24,8 @@
 | `omniroute` | OK as optional gateway | MIT, local `http://localhost:20128/v1`, `Free Stack ($0)` combo template |
 
 Permanent exclusion (unchanged): `axforge, aion, siliconflow-cn, mistral, huggingface, ollama-cloud, cerebras, github-models, agy, kiro, t3-web, logfare`.
+
+## Post-Implementation Codex Audits
+| # | Topic | Decision | Status |
+|---|---|---|---|
+| D10 | Codex Audits `#1`–`#3` & Pass 4 Remediation | Track all independent Codex findings, Pass 1–4 fixes, `46 / 46` verification matrices, and caveats in [codex-review.md](./codex-review.md); archive Re-Audit `#4` verbatim before committing, pushing, commenting on PR `#26` (`#22`–`#25`), and requesting human merge approval | IN PROGRESS (awaiting Re-Audit `#4`) |

@@ -236,7 +236,12 @@ if ($allowlist) {
 $allowFailures = [System.Collections.Generic.List[string]]::new()
 if ($allowlist -and $presetValid) {
     foreach ($item in $allConfigured) {
-        $chk = Test-AllowedModelRef -ModelRef $item.Ref -Allowlist $allowlist -PresetName $activePreset
+        $isPrimaryItem = ($item.Source -match '^agents/' -or $item.Source -eq 'opencode.json:model' -or $item.Source -eq 'opencode.json:small_model')
+        if ($isPrimaryItem) {
+            $chk = Test-AllowedModelRef -ModelRef $item.Ref -Allowlist $allowlist -PresetName $activePreset -IsPrimary
+        } else {
+            $chk = Test-AllowedModelRef -ModelRef $item.Ref -Allowlist $allowlist -PresetName $activePreset
+        }
         if (-not $chk.Valid) {
             $allowFailures.Add("$($item.Source) '$($item.Ref)': $($chk.Reason)")
         }
@@ -252,10 +257,21 @@ if ($allowFailures.Count -eq 0 -and $presetValid) {
 # Check 6b: Provider admission registry (v2.5 fail-closed gates)
 $admissionIssues = [System.Collections.Generic.List[string]]::new()
 if ($allowlist -and $allowlist.PSObject.Properties['provider_policies']) {
-    $validAdmission = @('', 'admitted', 'candidate', 'pending', 'rejected', 'excluded')
+    $validAdmission = @('admitted', 'candidate', 'pending', 'rejected', 'excluded')
     foreach ($pp in $allowlist.provider_policies.PSObject.Properties) {
-        $adm = if ($pp.Value.PSObject.Properties['admission']) { ([string]$pp.Value.admission).ToLowerInvariant() } else { '' }
-        if ($validAdmission -notcontains $adm) { $admissionIssues.Add("$($pp.Name): unknown admission '$adm'") }
+        $pv = $pp.Value
+        $admProp = $pv.PSObject.Properties['admission']
+        $adm = if ($admProp -and ($admProp.Value -is [string])) { $admProp.Value.ToLowerInvariant() } else { '' }
+        if ($validAdmission -notcontains $adm) { $admissionIssues.Add("$($pp.Name): missing/unknown admission '$adm'") }
+        foreach ($bf in @('hard_stop_verified', 'card_required', 'billing_required')) {
+            $bfp = $pv.PSObject.Properties[$bf]
+            if (-not $bfp -or -not ($bfp.Value -is [bool])) {
+                $admissionIssues.Add("$($pp.Name): '$bf' must be a strict boolean")
+            }
+        }
+        if ($adm -eq 'admitted' -and $pv.card_required -eq $true) {
+            $admissionIssues.Add("$($pp.Name): admitted provider cannot have card_required=true")
+        }
         $st = Get-ProviderAdmission -Allowlist $allowlist -Provider $pp.Name
         if ($adm -eq 'admitted' -and $st.Status -ne 'Admitted') { $admissionIssues.Add("$($pp.Name): $($st.Reason)") }
     }
@@ -264,7 +280,7 @@ if ($allowlist -and $allowlist.PSObject.Properties['provider_policies']) {
         $st = Get-ProviderAdmission -Allowlist $allowlist -Provider $prov
         if ($st.Status -ne 'Admitted') { $admissionIssues.Add("model '$($mp.Name)': $($st.Reason)") }
     }
-    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare')) {
+    foreach ($perm in @('axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface', 'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro', 't3-web', 'logfare', 'sambanova')) {
         if ((Get-ProviderAdmission -Allowlist $allowlist -Provider $perm).Status -ne 'Blocked') { $admissionIssues.Add("$perm must stay permanently excluded") }
     }
 }

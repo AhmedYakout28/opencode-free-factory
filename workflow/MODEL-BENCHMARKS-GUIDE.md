@@ -76,7 +76,12 @@ OpenCode auto-discovers `plugins/factory-auto-router.js`, exposing **`Auto (Free
 
 ---
 
-## 5. Sources Referenced
+## 5. Intentional Negative Benchmark Fixture Exception (PS 5.1)
+- Exact path: `workflow/model-benchmark-tasks/executor-ps51/check-env.ps1`
+- This file **intentionally** contains bash-style `&&` and `2>/dev/null` syntax for the `executor_refactor_ps51` benchmark task so coding agents can be graded on fixing it for Windows PowerShell 5.1.
+- All **production** `.ps1` scripts across the repository must parse cleanly on both Windows PowerShell 5.1 and PowerShell 7 (enforced repo-wide in `workflow/test-deploy.ps1` Suite 44 with this single exact-path exception only).
+
+## 6. Sources Referenced
 - [`MODEL-BENCHMARK-RESULTS.md`](./MODEL-BENCHMARK-RESULTS.md) & [`model-benchmark-results.json`](./model-benchmark-results.json) (direct reproducible host runs on `2026-12-13`)
 - [SWE-bench Leaderboards](https://www.swebench.com/) (external vendor cards only)
 - [OpenCode Official Models Docs](https://opencode.ai/docs/console/models/) & local OpenCode `v2.4.5` catalog.

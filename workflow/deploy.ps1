@@ -240,18 +240,27 @@ if ($IncludeGeminiSkills) {
     $curatedBridge = @(
         'karpathy-skills', 'ponytail', 'archify', 'graphify', 'understand-anything',
         'playwright-skill', 'awesome-design-md', 'diagram-design', 'humanizer', 'rtk',
-        'cloudflare-security-audit', 'caveman'
+        'cloudflare-security-audit', 'caveman', 'design-hillclimb', 'anthropic-hillclimb'
     )
     if (Test-Path $geminiSkillsRoot) {
         $mirrored = 0
         foreach ($gName in $curatedBridge) {
-            $srcSkillMd = Join-Path $geminiSkillsRoot "$gName\SKILL.md"
+            $srcSkillDir = Join-Path $geminiSkillsRoot $gName
+            $srcSkillMd = Join-Path $srcSkillDir 'SKILL.md'
             $dstDir = Join-Path $targetSkillsDir $gName
             $dstSkillMd = Join-Path $dstDir 'SKILL.md'
             if ((Test-Path $srcSkillMd) -and -not (Test-Path $dstSkillMd)) {
                 $gMeta = Get-SkillFrontmatterMetadata -SkillFilePath $srcSkillMd
                 if ($gMeta.Valid -and -not (Test-DormantLocalSkill -SkillName $gMeta.Name -FolderName $gName)) {
                     Copy-FileEnsuringDir -Src $srcSkillMd -Dst $dstSkillMd
+                    foreach ($companion in @('scripts', 'references', 'assets')) {
+                        $cSrc = Join-Path $srcSkillDir $companion
+                        if (Test-Path $cSrc) {
+                            $cDst = Join-Path $dstDir $companion
+                            New-Item -ItemType Directory -Path $cDst -Force | Out-Null
+                            Copy-Item -Path (Join-Path $cSrc '*') -Destination $cDst -Recurse -Force
+                        }
+                    }
                     $mirrored++
                 }
             }

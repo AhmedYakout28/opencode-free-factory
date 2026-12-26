@@ -46,7 +46,6 @@
                             "amd-tokenlab/DeepSeek-V4-Flash",
                             "tokenharbor/deepseek-v4.1-flash:free",
                             "opencode/hy4-flash-free",
-                            "cohere/north-mini-code-1.0",
                             "inferx/gemma-4-31B-it-fp8",
                             "kilo/kilo-auto/free",
                             "openrouter/nvidia/nemotron-3.5-super-vl:free",
@@ -56,8 +55,9 @@
                             "amd-tokenlab/Gemma-4-31B-IT",
                             "tokenharbor/deepseek-v4-flash:free",
                             "opencode/nemotron-3.5-super-vl-free",
-                            "cohere/command-a-plus-05-2026",
                             "inferx/Qwen3-Coder-Next-FP8",
+                            "kilo/nvidia/nemotron-3.5-super-vl:free",
+                            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                             "opencode/subq-savant-1.4-free",
                             "opencode/iceman-free",
                             "opencode/flint-v1.1-free"
@@ -68,7 +68,6 @@
                                    "max_total_fallback_seconds":  240,
                                    "fallback_models":  [
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
-                                                           "cohere/north-mini-code-1.0",
                                                            "tokenharbor/deepseek-v4.1-flash:free",
                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                            "opencode/iceman-free",
@@ -78,9 +77,10 @@
                                                            "zai/glm-4.5-flash",
                                                            "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                                                            "amd-tokenlab/DeepSeek-V4.1-Flash",
-                                                           "cohere/command-a-plus-05-2026",
                                                            "tokenharbor/deepseek-v4-flash:free",
+                                                           "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
                                                            "opencode/hy4-flash-free",
+                                                           "inferx/gemma-4-31B-it-fp8",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "opencode/subq-savant-1.4-free"
                                                        ]
@@ -92,7 +92,6 @@
                                                             "opencode/mimo-v2.6-flash-free",
                                                             "amd-tokenlab/DeepSeek-V4-Flash",
                                                             "tokenharbor/deepseek-v4.1-flash:free",
-                                                            "cohere/north-mini-code-1.0",
                                                             "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                                                             "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
                                                             "inferx/gemma-4-31B-it-fp8",
@@ -102,7 +101,8 @@
                                                             "opencode/iceman-free",
                                                             "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                             "tokenharbor/mimo-v2.5:free",
-                                                            "cohere/command-a-plus-05-2026",
+                                                            "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b",
+                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                             "opencode/deepseek-v4.1-flash-free",
                                                             "opencode/hy4-flash-free"
                                                         ]
@@ -115,7 +115,6 @@
                                                            "tokenharbor/deepseek-v4.1-flash:free",
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
                                                            "opencode/hy4-flash-free",
-                                                           "cohere/north-mini-code-1.0",
                                                            "inferx/gemma-4-31B-it-fp8",
                                                            "kilo/kilo-auto/free",
                                                            "openrouter/nvidia/nemotron-3.5-super-vl:free",
@@ -125,6 +124,7 @@
                                                            "tokenharbor/mimo-v2.5:free",
                                                            "amd-tokenlab/Gemma-4-31B-IT",
                                                            "opencode/nemotron-3.5-super-vl-free",
+                                                           "inferx/Qwen3-Coder-Next-FP8",
                                                            "opencode/subq-savant-1.4-free",
                                                            "opencode/flint-v1.1-free"
                                                        ]
@@ -136,7 +136,6 @@
                                                          "opencode/flint-v1.1-free",
                                                          "amd-tokenlab/DeepSeek-V4-Flash",
                                                          "tokenharbor/deepseek-v4.1-flash:free",
-                                                         "cohere/north-mini-code-1.0",
                                                          "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                                                          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
                                                          "inferx/gemma-4-31B-it-fp8",
@@ -146,7 +145,8 @@
                                                          "opencode/mimo-v2.6-flash-free",
                                                          "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                          "tokenharbor/mimo-v2.5:free",
-                                                         "cohere/command-a-plus-05-2026",
+                                                         "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b",
+                                                         "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                          "opencode/iceman-free",
                                                          "opencode/hy4-flash-free"
                                                      ]
@@ -156,7 +156,6 @@
                                 "max_total_fallback_seconds":  240,
                                 "fallback_models":  [
                                                         "amd-tokenlab/DeepSeek-V4-Flash",
-                                                        "cohere/north-mini-code-1.0",
                                                         "tokenharbor/deepseek-v4.1-flash:free",
                                                         "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                         "opencode/iceman-free",
@@ -166,9 +165,10 @@
                                                         "zai/glm-4.5-flash",
                                                         "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                                                         "amd-tokenlab/DeepSeek-V4.1-Flash",
-                                                        "cohere/command-a-plus-05-2026",
                                                         "tokenharbor/deepseek-v4-flash:free",
+                                                        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
                                                         "opencode/hy4-flash-free",
+                                                        "inferx/gemma-4-31B-it-fp8",
                                                         "opencode/nemotron-3.5-super-vl-free",
                                                         "opencode/subq-savant-1.4-free"
                                                     ]

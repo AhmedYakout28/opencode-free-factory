@@ -325,7 +325,7 @@ export function scoreWritingResponse(text) {
 
   const hasArabicEgy = /[\u0600-\u06FF]{6,}/.test(egy);
   const keeps429 = /429/.test(egy);
-  const hasEgyCue = /[\u0628\u064a\u062d\u0648\u0644|\u0628\u064a\u0628\u062f\u0644|\u0628\u0633\u0631\u0639\u0629|\u0644\u0645\u0627|\u0639\u0634\u0627\u0646|\u0639\u0644\u0634\u0627\u0646|\u0627\u0644\u0633\u064a\u0633\u062a\u0645|\u0627\u0644\u0645\u0632\u0648\u062f]/.test(egy);
+  const hasEgyCue = /(?:\u0628\u064a\u062d\u0648\u0644|\u0628\u064a\u0628\u062f\u0644|\u0628\u0633\u0631\u0639\u0629|\u0644\u0645\u0627|\u0639\u0634\u0627\u0646|\u0639\u0644\u0634\u0627\u0646|\u0627\u0644\u0633\u064a\u0633\u062a\u0645|\u0627\u0644\u0645\u0632\u0648\u062f)/.test(egy);
   if (hasArabicEgy && keeps429 && hasEgyCue) score += 30;
   else if (hasArabicEgy && keeps429) score += 18;
 
