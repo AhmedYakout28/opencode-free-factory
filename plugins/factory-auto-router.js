@@ -57,6 +57,7 @@ import {
 } from "../lib/adaptive-ranking.js";
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
 import { selectSkillsForTask, scanSkillsDirectory } from "../lib/skill-router.js";
+import { compressToolResult, detectRtkBinary, rewriteCommandForRtk } from "../lib/output-compressor.js";
 import {
   DEFAULT_MAX_READONLY_CONCURRENCY,
   TaskGraphError,
@@ -2612,7 +2613,33 @@ export default {
                     throw err;
                   }
 
-                  const res = await nativeExecute(input, context);
+                  let execInput = input;
+                  if (String(process.env.OPENCODE_RTK_REWRITE || "").toLowerCase() === "true" && cmd) {
+                    const rewritten = rewriteCommandForRtk(cmd, detectRtkBinary());
+                    if (rewritten) {
+                      const key = ["command", "cmd", "CommandLine"].find((k) => input && typeof input[k] === "string");
+                      if (key) execInput = { ...input, [key]: rewritten };
+                    }
+                  }
+                  const rawRes = await nativeExecute(execInput, context);
+                  let res = rawRes;
+                  try {
+                    const packed = compressToolResult(rawRes, { command: cmd, env: process.env });
+                    if (packed.stats) {
+                      res = packed.result;
+                      emitTelemetryEvent(configRoot, {
+                        event: "tool_output_compressed",
+                        sessionID: sessId,
+                        tool: toolName,
+                        family: packed.stats.family,
+                        engine: execInput !== input ? "rtk+js" : packed.stats.engine,
+                        charsBefore: packed.stats.charsBefore,
+                        charsAfter: packed.stats.charsAfter,
+                        tokens_saved_estimate: packed.stats.tokens_saved_estimate,
+                        compression_ratio: packed.stats.compression_ratio,
+                      });
+                    }
+                  } catch {}
                   // Security: NEVER scrape PIDs from stdout text or trust bare metadata.pid.
                   // Only register processes with cryptographically/OS-verified ownership metadata.
                   const ownedProc = res && res.metadata ? res.metadata.ownedProcess : null;

@@ -11,3 +11,5 @@ telemetry/
 !.env.example
 .opencode/work/
 .opencode/opencode-fallback.json*
+
+graphify-out/

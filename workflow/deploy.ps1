@@ -38,6 +38,7 @@ $managedFiles = @(
     'lib\skill-router.js',
     'lib\task-graph.js',
     'lib\adaptive-ranking.js',
+    'lib\output-compressor.js',
     'plugins\factory-auto-router.js',
     'agents\maestro.md',
     'agents\executor.md',
@@ -70,7 +71,8 @@ $managedFiles = @(
     'skills\concise-output\SKILL.md',
     'skills\systematic-debugging\SKILL.md',
     'skills\strict-verification\SKILL.md',
-    'skills\arabic-web-design-media\SKILL.md'
+    'skills\arabic-web-design-media\SKILL.md',
+    'skills\caveman-mode\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(
