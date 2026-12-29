@@ -1322,6 +1322,8 @@ function Build-ChainForPool {
     $scoreByBase = @{}
     $latByBase = @{}
     $fastByBase = @{}
+    $isAutoByBase = @{}
+    $quotaWaveByProv = @{}
 
     foreach ($prop in $Allowlist.models.PSObject.Properties) {
         $baseId = $prop.Name
@@ -1332,6 +1334,14 @@ function Build-ChainForPool {
         $provPolForScore = if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies -and $Allowlist.provider_policies.PSObject.Properties[$provForScore]) {
             $Allowlist.provider_policies.PSObject.Properties[$provForScore].Value
         } else { $null }
+        if (-not $quotaWaveByProv.ContainsKey($provForScore)) {
+            $qTier = if ($provPolForScore -and $provPolForScore.PSObject.Properties['quota_tier'] -and $provPolForScore.quota_tier) {
+                [string]$provPolForScore.quota_tier
+            } else { '' }
+            $isTrial = ($provPolForScore -and $provPolForScore.PSObject.Properties['non_commercial_trial'] -and ($provPolForScore.non_commercial_trial -eq $true))
+            $quotaWaveByProv[$provForScore] = if ($qTier -in @('scarce', 'trial') -or $isTrial) { 1 } else { 0 }
+        }
+        $isAutoByBase[$baseId] = if ($meta.PSObject.Properties['is_auto_router'] -and ($meta.is_auto_router -eq $true)) { 1 } else { 0 }
         $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role -ProviderPolicy $provPolForScore
         $latByBase[$baseId] = Get-ModelLatencyP95 -ModelMeta $meta
         $fastByBase[$baseId] = if ($Role -eq 'executor' -and (-not [double]::IsPositiveInfinity($latByBase[$baseId])) -and $latByBase[$baseId] -le 45000 -and $scoreByBase[$baseId] -ge 70) { 1 } else { 0 }
@@ -1340,7 +1350,7 @@ function Build-ChainForPool {
         $byTier[$t] += $baseId
     }
 
-    # Pre-interleave within each tier: strongest score first, then lowest p95 latency per provider
+    # Pre-interleave within each tier: Wave 0 high-headroom providers first, concrete models before auto-routers
     foreach ($tierKey in @($byTier.Keys)) {
         $tierList = @($byTier[$tierKey])
         if ($tierList.Count -le 1) { continue }
@@ -1355,21 +1365,29 @@ function Build-ChainForPool {
         $tProvStats = [System.Collections.Generic.List[object]]::new()
         $tBuckets = @{}
         foreach ($prov in $tBucketsRaw.Keys) {
-            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
             $topFast = [int]$fastByBase[$sortedProvCands[0]]
             $topScore = [int]$scoreByBase[$sortedProvCands[0]]
             $topLat = [double]$latByBase[$sortedProvCands[0]]
-            $tProvStats.Add([pscustomobject]@{ Prov = $prov; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
+            $qWave = if ($quotaWaveByProv.ContainsKey($prov)) { [int]$quotaWaveByProv[$prov] } else { 0 }
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
             $q = [System.Collections.Generic.Queue[string]]::new()
             foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
             $tBuckets[$prov] = $q
         }
-        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
         $tierMixed = [System.Collections.Generic.List[string]]::new()
-        while ($tierMixed.Count -lt $tierList.Count) {
-            foreach ($prov in $tProvOrder) {
-                if ($tBuckets[$prov].Count -gt 0) {
-                    $tierMixed.Add($tBuckets[$prov].Dequeue())
+        foreach ($wave in @(0, 1)) {
+            $waveProvs = @($tProvOrder | Where-Object { ([int]$quotaWaveByProv[$_]) -eq $wave })
+            if ($waveProvs.Count -eq 0) { continue }
+            $added = $true
+            while ($added) {
+                $added = $false
+                foreach ($prov in $waveProvs) {
+                    if ($tBuckets[$prov].Count -gt 0) {
+                        $tierMixed.Add($tBuckets[$prov].Dequeue())
+                        $added = $true
+                    }
                 }
             }
         }
@@ -1402,7 +1420,7 @@ function Build-ChainForPool {
         }
     }
 
-    # Round-robin interleave by provider, sorting each provider's selected models by Role score desc and provider order by top Role score desc
+    # Round-robin interleave by provider: Wave 0 high-headroom providers first, Wave 1 scarce/trial reserve last
     $bucketsRaw = @{}
     foreach ($item in $selected) {
         $prov = (Split-ModelRef -ModelRef $item).Provider
@@ -1414,22 +1432,30 @@ function Build-ChainForPool {
     $provStats = [System.Collections.Generic.List[object]]::new()
     $buckets = @{}
     foreach ($prov in $bucketsRaw.Keys) {
-        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
         $topFast = [int]$fastByBase[$sortedItems[0]]
         $topScore = [int]$scoreByBase[$sortedItems[0]]
         $topLat = [double]$latByBase[$sortedItems[0]]
-        $provStats.Add([pscustomobject]@{ Prov = $prov; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
+        $qWave = if ($quotaWaveByProv.ContainsKey($prov)) { [int]$quotaWaveByProv[$prov] } else { 0 }
+        $provStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
         $q = [System.Collections.Generic.Queue[string]]::new()
         foreach ($si in $sortedItems) { $q.Enqueue($si) }
         $buckets[$prov] = $q
     }
-    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
 
     $interleaved = [System.Collections.Generic.List[string]]::new()
-    while ($interleaved.Count -lt $selected.Count) {
-        foreach ($prov in $providerOrder) {
-            if ($buckets[$prov].Count -gt 0) {
-                $interleaved.Add($buckets[$prov].Dequeue())
+    foreach ($wave in @(0, 1)) {
+        $waveProvs = @($providerOrder | Where-Object { ([int]$quotaWaveByProv[$_]) -eq $wave })
+        if ($waveProvs.Count -eq 0) { continue }
+        $added = $true
+        while ($added) {
+            $added = $false
+            foreach ($prov in $waveProvs) {
+                if ($buckets[$prov].Count -gt 0) {
+                    $interleaved.Add($buckets[$prov].Dequeue())
+                    $added = $true
+                }
             }
         }
     }

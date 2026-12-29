@@ -385,6 +385,13 @@ export function resolveAdaptiveExecutorEffort({
   };
 }
 
+function isScarceQuotaProvider(allowlist, providerID) {
+  const pol = allowlist && allowlist.provider_policies ? allowlist.provider_policies[providerID] : null;
+  if (!pol || typeof pol !== "object") return false;
+  const qt = typeof pol.quota_tier === "string" ? pol.quota_tier.trim().toLowerCase() : "";
+  return qt === "scarce" || qt === "trial" || pol.non_commercial_trial === true;
+}
+
 export function getModelRoleScore(meta, role, providerPolicy = null) {
   let score = 70;
   let resolved = false;
@@ -625,6 +632,7 @@ export function selectOptimalRoute({
     cooldown: 0,
     sameFamily: 0,
     slowExecutorP95: 0,
+    scarceQuota: 0,
     admissionBlocked: 0,
   };
 
@@ -789,6 +797,13 @@ export function selectOptimalRoute({
         break;
       }
     }
+  }
+
+  // Protect scarce-quota & trial providers (e.g., openrouter 50 RPD, inferall 25-50 RPD, cohere 1K/mo) BEFORE speed-filtering
+  const highHeadroom = pool.filter((c) => !isScarceQuotaProvider(allowlist, c.providerID));
+  if (highHeadroom.length > 0 && highHeadroom.length < pool.length) {
+    excludedCounts.scarceQuota = pool.length - highHeadroom.length;
+    pool = highHeadroom;
   }
 
   if (role === "executor") {
