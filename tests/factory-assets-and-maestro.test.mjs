@@ -155,16 +155,29 @@ test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implie
   assert.match(badRun.stdout, /Valid IDs:.*unorouter.*tokenrouter/);
 });
 
-test("v2.7.5 wizard excludes modelscope and includes tokenrouter, kenari, zenmux, bothub, requesty", () => {
+test("v2.7.6 wizard excludes modelscope/bothub, admits requesty/kenari, and keeps tokenrouter/zenmux candidate", () => {
   const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
   assert.doesNotMatch(raw, /Id\s*=\s*'modelscope'/);
-  for (const id of ["tokenrouter", "kenari", "zenmux", "bothub", "requesty"]) {
-    assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected candidate '${id}' in connect-free-providers.ps1`);
+  assert.doesNotMatch(raw, /Id\s*=\s*'bothub'/);
+  for (const id of ["tokenrouter", "kenari", "zenmux", "requesty"]) {
+    assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected '${id}' in connect-free-providers.ps1`);
   }
   const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
   assert.equal(al.provider_policies.modelscope.admission, "excluded");
-  for (const id of ["tokenrouter", "kenari", "zenmux", "bothub", "requesty"]) {
-    assert.equal(al.provider_policies[id].admission, "candidate");
-    assert.equal(al.provider_policies[id].card_required, false);
+  assert.equal(al.provider_policies.bothub.admission, "excluded");
+  assert.equal(al.provider_policies.requesty.admission, "admitted");
+  assert.equal(al.provider_policies.kenari.admission, "admitted");
+  assert.equal(al.provider_policies.kenari.quota_tier, "scarce");
+  assert.equal(al.provider_policies.tokenrouter.admission, "candidate");
+  assert.equal(al.provider_policies.zenmux.admission, "candidate");
+  for (const id of [
+    "requesty/gemma-4-31b-it",
+    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "kenari/glm-4-7-flash:free",
+    "kenari/solar-mini-4-5:free",
+    "kenari/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  ]) {
+    assert.ok(al.models[id], `Expected verified model '${id}' in allowlist.json`);
+    assert.equal(al.models[id].cost_class, "zero_billing");
   }
 });

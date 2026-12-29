@@ -5945,8 +5945,11 @@ console.log("V241_POSTAUDIT_SUITE38_JS_OK");
     foreach ($cand in @('vaaya', 'ovhcloud')) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $cand).Status -eq 'Pending') "provider '$cand' stays Pending until probe + hard stop verified"
     }
-    foreach ($pend in @('requesty', 'kenari', 'empiriolabs', 'amd', 'hetzner', 'zenmux', 'opencode-go', 'cloudflare-ai', 'gonka-broker')) {
+    foreach ($pend in @('empiriolabs', 'amd', 'hetzner', 'zenmux', 'opencode-go', 'cloudflare-ai', 'gonka-broker', 'tokenrouter')) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $pend).Status -ne 'Admitted') "provider '$pend' is not admitted without verification"
+    }
+    foreach ($verProv in @('requesty', 'kenari')) {
+        Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $verProv).Status -eq 'Admitted') "live-verified provider '$verProv' is admitted in normal mode"
     }
     Assert-True ($v25Al.provider_policies.ovhcloud.send_authorization_header -eq $false) 'ovhcloud policy sends NO Authorization header'
     Assert-True ($v25Al.provider_policies.ovhcloud.role -eq 'emergency_tail_only') 'ovhcloud is emergency-tail only'
