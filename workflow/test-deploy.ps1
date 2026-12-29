@@ -8606,15 +8606,27 @@ console.log("S46_NODE_OK=1");
     New-Item -ItemType Directory -Path $s51Root -Force | Out-Null
     try {
         $repoAl51 = Get-Allowlist -ConfigRoot $SourceRoot
-        foreach ($cand51 in @('llm7', 'agnes')) {
-            $pol51 = $repoAl51.provider_policies.PSObject.Properties[$cand51].Value
-            Assert-True ($null -ne $pol51) "Suite 51 allowlist defines optional candidate '$cand51'"
-            Assert-True ($pol51.admission -eq 'candidate') "Suite 51 '$cand51' stays candidate (not auto-admitted)"
-            Assert-True ($pol51.card_required -eq $false -and $pol51.hard_stop_verified -eq $false) "Suite 51 '$cand51' has card_required=false and hard_stop_verified=false"
-            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider $cand51 -CheckEnv).Status -eq 'Pending') "Suite 51 '$cand51' stays Pending until -ProbeLive verifies it"
-        }
-        Assert-True ($repoAl51.provider_policies.agnes.trains_on_data -eq $true) 'Suite 51 agnes marked trains_on_data=true'
+        $llm7Pol51 = $repoAl51.provider_policies.PSObject.Properties['llm7'].Value
+        Assert-True ($null -ne $llm7Pol51) "Suite 51 allowlist defines optional candidate 'llm7'"
+        Assert-True ($llm7Pol51.admission -eq 'candidate') "Suite 51 'llm7' stays candidate (not auto-admitted)"
+        Assert-True ($llm7Pol51.card_required -eq $false -and $llm7Pol51.hard_stop_verified -eq $false) "Suite 51 'llm7' has card_required=false and hard_stop_verified=false"
+        Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider 'llm7' -CheckEnv).Status -eq 'Pending') "Suite 51 'llm7' stays Pending until -ProbeLive verifies it"
         Assert-True ($repoAl51.provider_policies.llm7.trains_on_data -eq 'unknown') 'Suite 51 llm7 marked trains_on_data=unknown'
+
+        $agnesPol51 = $repoAl51.provider_policies.PSObject.Properties['agnes'].Value
+        Assert-True ($null -ne $agnesPol51) "Suite 51 allowlist defines live-verified provider 'agnes'"
+        Assert-True ($agnesPol51.admission -eq 'admitted') "Suite 51 'agnes' is admitted after v2.7.1 live --standalone cost=0 probe"
+        Assert-True ($agnesPol51.card_required -eq $false -and $agnesPol51.hard_stop_verified -eq $true) "Suite 51 'agnes' has card_required=false and hard_stop_verified=true"
+        Assert-True ($repoAl51.provider_policies.agnes.trains_on_data -eq $true) 'Suite 51 agnes marked trains_on_data=true'
+        $prevPriv51 = [Environment]::GetEnvironmentVariable('OPENCODE_PRIVACY_MODE')
+        try {
+            Remove-Item Env:OPENCODE_PRIVACY_MODE -ErrorAction SilentlyContinue
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider 'agnes' -CheckEnv).Status -eq 'Admitted') "Suite 51 'agnes' is Admitted in normal mode"
+            $env:OPENCODE_PRIVACY_MODE = 'true'
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider 'agnes' -CheckEnv).Status -eq 'Blocked') "Suite 51 'agnes' is Blocked under OPENCODE_PRIVACY_MODE=true"
+        } finally {
+            if ($null -eq $prevPriv51) { Remove-Item Env:OPENCODE_PRIVACY_MODE -ErrorAction SilentlyContinue } else { $env:OPENCODE_PRIVACY_MODE = $prevPriv51 }
+        }
 
         # Verify README identity, v2.6 notes, and deferred v3.0 roadmap
         $readme51 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'README.md'), [System.Text.Encoding]::UTF8)

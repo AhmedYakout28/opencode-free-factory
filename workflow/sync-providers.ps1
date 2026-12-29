@@ -264,7 +264,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
                 Write-Utf8NoBom -Path (Join-Path $probeCfgDir 'opencode.json') -Content '{"plugins":[]}'
                 $env:OPENCODE_CONFIG_DIR = $probeCfgDir
                 $probe = Invoke-OpenCodeCaptured -CliPath $cli `
-                    -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
+                    -Arguments @('run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
                     -WorkingDirectory $probeDir -TimeoutSeconds 25
             } finally {
                 if ($null -eq $prevProbeCfgEnv) {

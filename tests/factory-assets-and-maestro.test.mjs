@@ -120,3 +120,10 @@ test("v2.7.1 allowlist.json keeps agnes marked trains_on_data=true and admits 5 
     assert.equal(Boolean(al.excluded_broken_models[id]), false, `Expected '${id}' removed from excluded_broken_models`);
   }
 });
+
+test("v2.7.2 isolated probes pass --standalone immediately after run", () => {
+  for (const rel of ["workflow/sync-providers.ps1", "workflow/connect-free-providers.ps1"]) {
+    const raw = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.match(raw, /@\('run',\s*'--standalone',\s*'--auto',\s*'--archived'/, `Expected 'run', '--standalone' in ${rel}`);
+  }
+});
