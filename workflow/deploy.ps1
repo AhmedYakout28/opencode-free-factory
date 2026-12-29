@@ -84,7 +84,13 @@ $managedFiles = @(
     'skills\clean-code-guard\SKILL.md',
     'skills\test-guard\SKILL.md',
     'skills\docs-guard\SKILL.md',
-    'skills\ponytail\SKILL.md'
+    'skills\ponytail\SKILL.md',
+    'skills\anthropic-hillclimb\SKILL.md',
+    'skills\design-hillclimb\SKILL.md',
+    'skills\rtk\SKILL.md',
+    'skills\caveman\SKILL.md',
+    'skills\graphify\SKILL.md',
+    'skills\superpowers\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(
@@ -259,19 +265,24 @@ if ($IncludeGeminiSkills) {
             $srcSkillMd = Join-Path $srcSkillDir 'SKILL.md'
             $dstDir = Join-Path $targetSkillsDir $gName
             $dstSkillMd = Join-Path $dstDir 'SKILL.md'
-            if ((Test-Path $srcSkillMd) -and -not (Test-Path $dstSkillMd)) {
+            if (Test-Path $srcSkillMd) {
                 $gMeta = Get-SkillFrontmatterMetadata -SkillFilePath $srcSkillMd
                 if ($gMeta.Valid -and -not (Test-DormantLocalSkill -SkillName $gMeta.Name -FolderName $gName)) {
-                    Copy-FileEnsuringDir -Src $srcSkillMd -Dst $dstSkillMd
+                    $didCopy = $false
+                    if (-not (Test-Path $dstSkillMd)) {
+                        Copy-FileEnsuringDir -Src $srcSkillMd -Dst $dstSkillMd
+                        $didCopy = $true
+                    }
                     foreach ($companion in @('scripts', 'references', 'assets')) {
                         $cSrc = Join-Path $srcSkillDir $companion
-                        if (Test-Path $cSrc) {
-                            $cDst = Join-Path $dstDir $companion
+                        $cDst = Join-Path $dstDir $companion
+                        if ((Test-Path $cSrc) -and -not (Test-Path $cDst)) {
                             New-Item -ItemType Directory -Path $cDst -Force | Out-Null
                             Copy-Item -Path (Join-Path $cSrc '*') -Destination $cDst -Recurse -Force
+                            $didCopy = $true
                         }
                     }
-                    $mirrored++
+                    if ($didCopy) { $mirrored++ }
                 }
             }
         }
@@ -290,7 +301,7 @@ if (-not $SkillScanRoots) {
             (Join-Path $effectiveHomeBridge '.claude\skills')
         )
         $bundledBridgeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($bn in @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode', 'private-mode', 'grilling', 'clean-code-guard', 'test-guard', 'docs-guard', 'ponytail')) {
+        foreach ($bn in @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode', 'private-mode', 'grilling', 'clean-code-guard', 'test-guard', 'docs-guard', 'ponytail', 'anthropic-hillclimb', 'design-hillclimb', 'rtk', 'caveman', 'graphify', 'superpowers')) {
             [void]$bundledBridgeSet.Add($bn)
         }
         $curatedBridgeIds = @(

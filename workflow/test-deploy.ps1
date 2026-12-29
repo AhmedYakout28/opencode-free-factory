@@ -869,8 +869,8 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $discHome = Join-Path $tempRoot 'disc-home'
     $discTarget = Join-Path $discHome '.config\opencode'
     $discBk = Join-Path $tempRoot 'disc-bk'
-    $cavemanContent = "---`nname: caveman`ndescription: >`n  Terse caveman voice: answer first, fluff gone.`n  Keeps technical facts | zero filler.`n---`n# caveman`n"
-    Write-Utf8NoBom -Path (Join-Path $discTarget 'skills\caveman\SKILL.md') -Content $cavemanContent
+    $terseSampleContent = "---`nname: terse-sample`ndescription: >`n  Terse sample voice: answer first, fluff gone.`n  Keeps technical facts | zero filler.`n---`n# terse-sample`n"
+    Write-Utf8NoBom -Path (Join-Path $discTarget 'skills\terse-sample\SKILL.md') -Content $terseSampleContent
     Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\split-to-prs\SKILL.md') -Content "---`nname: split-to-prs`ndescription:`n  Split current work into`n  small reviewable PRs.`n---`n# split-to-prs`n"
     Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\bdk-deploy\SKILL.md') -Content "---`nname: bdk-deploy`ndescription: Dormant BDK skill`n---`n"
     Write-Utf8NoBom -Path (Join-Path $discHome '.agents\skills\origin\SKILL.md') -Content "---`nname: origin`ndescription: Dormant origin skill`n---`n"
@@ -890,11 +890,11 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
 
     $autoBlock = [regex]::Match($deployedAgentsRaw, '<!-- AUTO-DISCOVERED LOCAL SKILLS -->([\s\S]*?)<!-- END AUTO-DISCOVERED LOCAL SKILLS -->').Groups[1].Value
     $splitMatches = ([regex]::Matches($autoBlock, '\|\s*`split-to-prs`\s*\|')).Count
-    Assert-True (($autoBlock -match '\|\s*`caveman`\s*\|\s*`opencode`\s*\|.*Terse caveman voice') -and ($autoBlock -notmatch 'Terse caveman voice.*\|.*zero filler')) 'Folded YAML description parsed cleanly with pipe escaped'
+    Assert-True (($autoBlock -match '\|\s*`terse-sample`\s*\|\s*`opencode`\s*\|.*Terse sample voice') -and ($autoBlock -notmatch 'Terse sample voice.*\|.*zero filler')) 'Folded YAML description parsed cleanly with pipe escaped'
     Assert-True (($splitMatches -eq 1) -and ($autoBlock -match '\|\s*`split-to-prs`\s*\|\s*`agents`\s*\|\s*Split current work into small reviewable PRs\.')) 'Multiline plain YAML parsed and deduplicated across .agents and .claude'
     Assert-True ($autoBlock -match '\|\s*`browser-automation`\s*\|\s*`claude`\s*\|\s*Inspect live web UI console and network errors headless\.') 'Quoted YAML description discovered from .claude root'
     Assert-True (($autoBlock -notmatch '\|\s*`bdk-deploy`\s*\|') -and ($autoBlock -notmatch '\|\s*`origin`\s*\|') -and ($autoBlock -notmatch '\|\s*`update-cursor-settings`\s*\|') -and ($autoBlock -notmatch '\|\s*`concise-output`\s*\|')) 'Dormant IDE skills and bundled Tier-S skills excluded from auto-discovered table'
-    Assert-True (([System.IO.File]::ReadAllText((Join-Path $discTarget 'skills\caveman\SKILL.md'), [System.Text.Encoding]::UTF8)) -eq $cavemanContent) 'Pre-existing community skill survived deploy intact'
+    Assert-True (([System.IO.File]::ReadAllText((Join-Path $discTarget 'skills\terse-sample\SKILL.md'), [System.Text.Encoding]::UTF8)) -eq $terseSampleContent) 'Pre-existing community skill survived deploy intact'
 
     $repoAgentsAfter = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'AGENTS.md'), [System.Text.Encoding]::UTF8)
     Assert-True ($repoAgentsAfter -notmatch '<!-- AUTO-DISCOVERED LOCAL SKILLS -->') 'Repo AGENTS.md remained untouched by deploy auto-discovery'
@@ -8288,7 +8288,7 @@ console.log(JSON.stringify({ ok: true, jsQuota }));
     Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\scripts\council.mjs'))) 'deploy.ps1 -IncludeGeminiSkills preserves design-hillclimb SKILL.md and scripts/council.mjs'
     Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\references\eval-hillclimb.md'))) 'deploy.ps1 -IncludeGeminiSkills preserves anthropic-hillclimb SKILL.md and references/eval-hillclimb.md'
     $r8AgentsMd = [System.IO.File]::ReadAllText((Join-Path $r8HcTarget 'AGENTS.md'), [System.Text.Encoding]::UTF8)
-    Assert-True (($r8AgentsMd -match 'design-hillclimb') -and ($r8AgentsMd -match 'anthropic-hillclimb')) 'deployed AGENTS.md discovers both hillclimb skills'
+    Assert-True (($r8AgentsMd -match 'bundles all 17 core skills') -and ($r8AgentsMd -notmatch '\|\s*`design-hillclimb`\s*\|') -and ($r8AgentsMd -notmatch '\|\s*`anthropic-hillclimb`\s*\|')) 'deployed AGENTS.md documents 17 bundled skills and does not duplicate hillclimb skills in auto-discovery'
     $r8SrUri = ([System.Uri]::new((Join-Path $r8Cfg 'lib\skill-router.js'))).AbsoluteUri
     $r8SrMjs = Join-Path $r8Root 'test-sr.mjs'
     $r8SrBody = @"
@@ -11241,12 +11241,13 @@ const srMod = await import(__SR_URL__);
   console.log("PASS_53A");
 }
 
-// ===== 53b: 11 bundled skills, private-mode opt-in, grilling for maestro, guards auditor-only =====
+// ===== 53b: 17 bundled skills, private-mode opt-in, grilling for maestro, guards auditor-only =====
 {
   const skillsDir = path.join(SRC, "skills");
   const expectedBundled = [
     "concise-output", "systematic-debugging", "strict-verification", "arabic-web-design-media",
     "caveman-mode", "private-mode", "grilling", "clean-code-guard", "test-guard", "docs-guard", "ponytail",
+    "anthropic-hillclimb", "design-hillclimb", "rtk", "caveman", "graphify", "superpowers",
   ];
   for (const name of expectedBundled) {
     const p = path.join(skillsDir, name, "SKILL.md");
@@ -11255,6 +11256,7 @@ const srMod = await import(__SR_URL__);
     const fm = srMod.parseFrontmatter(raw);
     assert.equal(fm.name, name, `frontmatter name mismatch for ${name}`);
     assert.ok(fm.description.length >= 15, `missing description for ${name}`);
+    assert.ok(!/C:\\Users\\|D:\\Projects\\/i.test(raw), `hardcoded personal path found in bundled skill: ${name}`);
   }
   assert.ok(fs.existsSync(path.join(SRC, "commands", "private.md")), "commands/private.md must exist");
 
@@ -11289,11 +11291,125 @@ const srMod = await import(__SR_URL__);
   }
   console.log("PASS_53D");
 }
+
+// ===== 53e: OpenCode v2.7.0 opencode/auto schema (modelID + non-empty zero cost) & session.idle badge restore =====
+{
+  const cfg = path.join(S53, "53e-cfg");
+  const proj = path.join(S53, "53e-proj");
+  fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+  fs.mkdirSync(proj, { recursive: true });
+  fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+  fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+  const al = {
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+    },
+    models: {
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 88, auditor: 80 } },
+      "opencode/iceman-free": { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 80, executor: 70, auditor: 84 } },
+    },
+  };
+  fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+  fs.writeFileSync(path.join(cfg, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30,
+    max_fallback_attempts: 4, max_total_fallback_seconds: 30, retry_on_errors: [429],
+    fallback_models: ["opencode/iceman-free"],
+  }), "utf8");
+
+  const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_CONFIG_DIR = cfg;
+  const hooks = {};
+  let emittedAuto = null;
+  const sess = { "auto-keep": { agent: "executor", model: { providerID: "opencode", id: "auto" } } };
+  const q = [];
+  let wake = null;
+  const push = (ev) => { q.push(ev); if (wake) { const f = wake; wake = null; f(); } };
+  try {
+    const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=53e");
+    const disp = await iso.default.setup({
+      location: { directory: proj },
+      provider: {
+        transform: async (fn) => {
+          const sample = {
+            id: "deepseek-v4.1-flash-free",
+            modelID: "deepseek-v4.1-flash-free",
+            providerID: "opencode",
+            cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+            variants: [{ id: "low" }, { id: "high" }],
+          };
+          const flint = { id: "flint-v1.1-free", modelID: "flint-v1.1-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] };
+          const iceman = { id: "iceman-free", modelID: "iceman-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] };
+          const mMap = new Map([["deepseek-v4.1-flash-free", sample], ["flint-v1.1-free", flint], ["iceman-free", iceman]]);
+          fn({
+            list: () => [{ provider: { id: "opencode" }, models: mMap }],
+            get: () => ({ models: mMap }),
+            models: { set: (_pid, arr) => { emittedAuto = arr.find((x) => x.id === "auto") || null; } },
+          });
+          return { dispose() {} };
+        },
+      },
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sess[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => { sess[sessionID].model = model; },
+        prompt: async () => {},
+      },
+      event: {
+        subscribe: async function* () {
+          while (true) {
+            if (q.length > 0) yield q.shift();
+            else await new Promise((r) => { wake = r; });
+          }
+        },
+      },
+    });
+    try {
+      assert.ok(emittedAuto, "provider.transform must emit opencode/auto");
+      assert.equal(emittedAuto.id, "auto");
+      assert.equal(emittedAuto.modelID, "auto", "v2.7.0 requires modelID='auto'");
+      assert.equal(emittedAuto.providerID, "opencode");
+      assert.ok(Array.isArray(emittedAuto.cost) && emittedAuto.cost.length > 0, "v2.7.0 requires non-empty zero-cost array");
+      assert.equal(Number(emittedAuto.cost[0].input), 0);
+      assert.equal(Number(emittedAuto.cost[0].output), 0);
+
+      // 1. Prompt routes from opencode/auto -> concrete model
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module" } });
+      assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+
+      // 2. session.idle restores opencode/auto badge in picker
+      push({ type: "session.idle", data: { sessionID: "auto-keep" } });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-keep"].model.providerID, "opencode");
+      assert.equal(sess["auto-keep"].model.id, "auto", "session.idle must restore opencode/auto badge");
+
+      // 3. Next prompt still auto-routes seamlessly
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement second module" } });
+      assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+
+      // 4. Manual switch to iceman-free exits auto mode (even after session.idle)
+      sess["auto-keep"].model = { providerID: "opencode", id: "iceman-free", variant: "medium" };
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "hi" } });
+      push({ type: "session.idle", data: { sessionID: "auto-keep" } });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch must stay exited from auto mode after session.idle");
+    } finally {
+      if (disp && disp.dispose) disp.dispose();
+    }
+  } finally {
+    if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+  }
+  console.log("PASS_53E");
+}
 '@
         $s53Mjs = $s53Mjs.Replace('__SRC__', ($SourceRoot | ConvertTo-Json -Compress)).Replace('__S53__', ($s53Root | ConvertTo-Json -Compress)).Replace('__CF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\cooldown-fallback.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SR_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\skill-router.js')).AbsoluteUri | ConvertTo-Json -Compress))
         Write-Utf8NoBom -Path $s53MjsPath -Content $s53Mjs
         $s53Out = & node $s53MjsPath 2>&1
-        Assert-True ($LASTEXITCODE -eq 0 -and (($s53Out -join "`n") -match 'PASS_53A') -and (($s53Out -join "`n") -match 'PASS_53B') -and (($s53Out -join "`n") -match 'PASS_53D')) ("Suite 53a/53b/53d JS/runtime checks passed ($($s53Out -join ' | '))")
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s53Out -join "`n") -match 'PASS_53A') -and (($s53Out -join "`n") -match 'PASS_53B') -and (($s53Out -join "`n") -match 'PASS_53D') -and (($s53Out -join "`n") -match 'PASS_53E')) ("Suite 53a/53b/53d/53e JS/runtime checks passed ($($s53Out -join ' | '))")
 
         # 53c: install-community-skills.ps1 reuses existing local skill with ZERO network download
         $exRoot53 = Join-Path $s53Root 'existing-agents'

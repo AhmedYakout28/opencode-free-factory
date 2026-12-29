@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.6.2
+# OpenCode Free Factory v2.6.3
 
 > **Free models, with proof — not promises.**
 > Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
@@ -33,7 +33,7 @@
   - **`executor`** (*Coder*): Defaults to `opencode/flint-v1.1-free` (with adaptive `#medium`/`#high` effort and fast `p95`-aware fallback under `opencode/auto`), implements one phase cleanly under `Single-Writer` locking, executes Contract-First `Acceptance Checks` (including `workflow/browser-qa.mjs`), and calls `prune` proactively.
   - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`opencode/iceman-free`, `edit: deny` outside `.opencode/work/**`, capped at max `1` concurrent auditor) conducting 1-pass plan critique, independent re-execution of `Acceptance Checks`, semantic `git diff` auditing, and rejection of fake/literal-only assertions.
 - **Unified Router, Round-Robin Failover & Runtime Guards (`plugins/factory-auto-router.js` + `lib/*`)**:
-  - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`; `"medium"` avoids silent `#low` downgrade), plus adaptive executor effort (`OPENCODE_EXECUTOR_EFFORT=medium|high|auto`, default `auto`).
+  - **`opencode/auto` Smart Role & Effort Picker**: Picks the highest-ranked healthy `$0/0` model per role and prompt complexity with variant-safe thinking effort (`low` / `medium` / `high`; `"medium"` avoids silent `#low` downgrade), supports OpenCode v2.7.0 (`modelID: "auto"` + explicit zero-cost metadata), restores `opencode/auto` in the session picker on `session.idle` so `Auto` stays visible after every reply, and applies adaptive executor effort (`OPENCODE_EXECUTOR_EFFORT=medium|high|auto`, default `auto`).
   - **Unified Multi-Provider Failover (`lib/cooldown-fallback.js`)**: Single active failover engine across provider-interleaved `opencode-fallback.jsonc` chains on `401/402/408/429/500/502/503/504/529` and quota/tenant patterns (`provider.free-limit`, `free-models-per-day`, `tenant quota exceeded`), persisting `retryAfterMs` lockouts (`3m`–`12h`) in `factory-auto-cooldown.state.json` *(replaces `opencode-runtime-fallback`, removed in v2.3)*.
   - **Workspace Guard & Executor Guard (`lib/workspace-guard.js`, `lib/executor-guard.js`)**: Application-layer containment for OpenCode file/search/shell tools, plus single-writer executor locking and session-owned temp artifact cleanup.
 - **Deterministic Browser QA Harness (`workflow/browser-qa.mjs`)**:
@@ -42,8 +42,8 @@
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
 - **18-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
   - Safely imports API keys without printing secrets (including **Google AI Studio** opt-in behind explicit free-tier & billing-disabled confirmation), probes candidate models live before admission (`pending_unverified_candidates` isolation), classifies policies accurately (`free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.), and ranks chains per role.
-- **Role-Mapped Selective Skill Router + 11 Bundled Core Skills + Zero-Duplicate Community Bridge (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
-  - Bundles **11** lean core skills directly inside `skills/` (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`, `private-mode`, `grilling`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`), automatically links already-installed local skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate re-downloads), selects `1–4` role-appropriate skills at runtime, and supports `/private` for opt-in per-session privacy (`trains_on_data: false` providers only; normal sessions use all admitted `$0` free providers).
+- **Role-Mapped Selective Skill Router + 17 Bundled Core Skills + Zero-Duplicate Community Bridge (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
+  - Bundles **17** lean core skills directly inside `skills/` (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`, `private-mode`, `grilling`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`, `anthropic-hillclimb`, `design-hillclimb`, `rtk`, `caveman`, `graphify`, `superpowers`), automatically links already-installed local skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate re-downloads), selects `1–4` role-appropriate skills at runtime, and supports `/private` for opt-in per-session privacy (`trains_on_data: false` providers only; normal sessions use all admitted `$0` free providers).
 
 ---
 

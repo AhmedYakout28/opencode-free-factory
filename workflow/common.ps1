@@ -71,11 +71,22 @@ function Resolve-OpenCodeCli {
         }
     }
 
-    $desktopRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
-    if (Test-Path $desktopRoot) {
-        $found = Get-ChildItem -Path $desktopRoot -Filter 'opencode-cli.exe' -Recurse -File -ErrorAction SilentlyContinue |
+    $cliSearchRoots = @(
+        (Join-Path $env:APPDATA 'rune-opencode.stable\cli'),
+        (Join-Path $env:APPDATA 'ai.opencode.desktop\cli')
+    )
+    $foundDesktopClis = [System.Collections.Generic.List[object]]::new()
+    foreach ($dRoot in $cliSearchRoots) {
+        if (Test-Path $dRoot) {
+            foreach ($f in @(Get-ChildItem -Path $dRoot -Filter 'opencode-cli.exe' -Recurse -File -ErrorAction SilentlyContinue)) {
+                $foundDesktopClis.Add($f)
+            }
+        }
+    }
+    if ($foundDesktopClis.Count -gt 0) {
+        $sortedClis = $foundDesktopClis |
             Sort-Object -Property @{ Expression = { Get-CliVersionKey -FullPath $_.FullName }; Descending = $true }, @{ Expression = { $_.FullName }; Descending = $true }
-        foreach ($f in $found) {
+        foreach ($f in $sortedClis) {
             $candidates.Add($f.FullName)
         }
     }
@@ -91,7 +102,7 @@ function Resolve-OpenCodeCli {
         }
     }
 
-    throw "OpenCode CLI not found. Checked PATH, '$desktopRoot', and '$localBin'."
+    throw "OpenCode CLI not found. Checked PATH, '$($cliSearchRoots -join "', '")', and '$localBin'."
 }
 
 function Read-SharedTempText {
@@ -1851,7 +1862,7 @@ function Get-DiscoveredLocalSkills {
     param(
         [Parameter(Mandatory = $true)][string]$TargetRoot,
         [string[]]$SkillScanRoots,
-        [string[]]$BundledSkillNames = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode', 'private-mode', 'grilling', 'clean-code-guard', 'test-guard', 'docs-guard', 'ponytail')
+        [string[]]$BundledSkillNames = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode', 'private-mode', 'grilling', 'clean-code-guard', 'test-guard', 'docs-guard', 'ponytail', 'anthropic-hillclimb', 'design-hillclimb', 'rtk', 'caveman', 'graphify', 'superpowers')
     )
 
     $rootsWithTags = [System.Collections.Generic.List[object]]::new()
