@@ -1,0 +1,122 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  WorkspaceContainmentError,
+  evaluateShellWorkspaceAccess,
+} from "../lib/workspace-guard.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("v2.7.1 factory runtime helpers are read-only allowed via $HOME/.config/opencode while other paths stay blocked", () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "ocf-v271-assets-"));
+  const activeRoot = path.join(tmpBase, "project");
+  const cfgRoot = path.join(os.homedir(), ".config", "opencode");
+  fs.mkdirSync(activeRoot, { recursive: true });
+  try {
+    const allowedCmds = [
+      'node "$HOME/.config/opencode/lib/workspace-snapshot.js" create --repo-dir . --work-dir .opencode/work/demo --phase phase-1',
+      'node "$HOME/.config/opencode/lib/verification-receipt.js" --work-dir .opencode/work/demo --repo-dir . --input-json receipt.json',
+      'node "$HOME/.config/opencode/lib/status-footer.js" --work-dir .opencode/work/demo --config-root "$HOME/.config/opencode" --model opencode/auto --skills 2',
+      'node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir dist --expect-rtl',
+    ];
+    for (const command of allowedCmds) {
+      assert.doesNotThrow(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        `Expected allowed helper command: ${command}`
+      );
+    }
+
+    assert.throws(
+      () =>
+        evaluateShellWorkspaceAccess({
+          command: 'echo x > "$HOME/.config/opencode/lib/workspace-snapshot.js"',
+          launchDir: activeRoot,
+          activeRoot,
+          configRoot: cfgRoot,
+        }),
+      (err) => err instanceof WorkspaceContainmentError && err.reason === "factory_asset_readonly"
+    );
+
+    assert.throws(
+      () =>
+        evaluateShellWorkspaceAccess({
+          command: 'ls "$HOME/.config/opencode"',
+          launchDir: activeRoot,
+          activeRoot,
+          configRoot: cfgRoot,
+        }),
+      (err) => err instanceof WorkspaceContainmentError && err.reason === "shell_home_traversal"
+    );
+
+    assert.throws(
+      () =>
+        evaluateShellWorkspaceAccess({
+          command: 'cat "$HOME/.config/opencode/opencode.json"',
+          launchDir: activeRoot,
+          activeRoot,
+          configRoot: cfgRoot,
+        }),
+      (err) => err instanceof WorkspaceContainmentError && err.reason === "shell_home_traversal"
+    );
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test("v2.7.1 agents/maestro.md stays strictly read-only with edit/shell denied outside work artifacts and read-only helpers", () => {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, "agents", "maestro.md"), "utf8");
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  assert.ok(fmMatch, "maestro.md must contain YAML frontmatter");
+  const fm = fmMatch[1];
+
+  assert.match(fm, /action:\s*edit\s+resource:\s*"\*"\s+effect:\s*deny/);
+  assert.match(fm, /action:\s*edit\s+resource:\s*"\.opencode\/work\/\*\*"\s+effect:\s*allow/);
+  assert.match(fm, /action:\s*shell\s+resource:\s*"\*"\s+effect:\s*deny/);
+  for (const pat of [
+    "workspace-snapshot.js",
+    "verification-receipt.js",
+    "status-footer.js",
+    "git status*",
+    "git diff*",
+    "git log*",
+  ]) {
+    assert.ok(fm.includes(pat), `maestro.md permissions must allow read-only/helper '${pat}'`);
+  }
+  assert.match(raw, /STRICTLY READ-ONLY/);
+  assert.match(raw, /delegate EVERY code\/file modification or implementation task to `executor`/);
+});
+
+test("v2.7.1 connect-free-providers.ps1 includes vaaya, ovhcloud, cloudflare-ai, pendra, llm7, and agnes", () => {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
+  for (const id of ["pendra", "llm7", "agnes", "vaaya", "ovhcloud", "cloudflare-ai"]) {
+    assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected provider '${id}' in connect-free-providers.ps1`);
+  }
+});
+
+test("v2.7.1 allowlist.json keeps agnes marked trains_on_data=true and admits 5 verified coding-glm/agnes models", () => {
+  const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
+  assert.equal(al.provider_policies.agnes.admission, "admitted");
+  assert.equal(al.provider_policies.agnes.hard_stop_verified, true);
+  assert.equal(al.provider_policies.agnes.trains_on_data, true);
+  for (const id of [
+    "aihubmix/coding-glm-5.3-free",
+    "aihubmix/coding-glm-5.3-flash-free",
+    "aihubmix/coding-glm-5.2-free",
+    "agnes/agnes-3.0-flash",
+    "agnes/agnes-2.5-flash",
+  ]) {
+    assert.ok(al.models[id], `Expected admitted model '${id}' in allowlist.json`);
+    assert.equal(al.models[id].cost_class, "zero_billing");
+    assert.equal(Boolean(al.excluded_broken_models[id]), false, `Expected '${id}' removed from excluded_broken_models`);
+  }
+});
