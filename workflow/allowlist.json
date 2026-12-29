@@ -71,7 +71,6 @@
     "sambanova/gpt-oss-120b": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "unorouter/nemotron-3-ultra-550b-a55b:free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "unorouter/gemma-4-31b-it:free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
-    "unorouter/glm-4.5-flash:free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "inferx/Ornith-1.0-35B-FP8": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "inferx/Qwen3.6-27B-FP8": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "inferx/Qwen3-Coder-Next-FP8-no-thinking": "Failed live probe during sync-providers (exit=1, timedOut=False)",
@@ -1783,6 +1782,24 @@
         "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
       },
       "notes": "512K-ctx Agnes 2.5 Flash free model (22.4s PONG, cost=0; trains_on_data=true -> excluded under /private)."
+    },
+    "unorouter/glm-4.5-flash:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "glm",
+      "efficiency": "high",
+      "quota_tier": "high",
+      "role_scores": {
+        "maestro": 80,
+        "executor": 82,
+        "auditor": 80
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.4 --standalone PONG verified 2026-12-29 (6724ms, cost=0, exit=0, 131K ctx / 98K out, tool_call=true, reasoning=true)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "131K-ctx GLM-4.5-Flash free tier via UnoRouter (6.7s PONG, cost=0; excluded under /private)."
     }
   },
   "provider_policies": {
@@ -1943,7 +1960,7 @@
     },
     "unorouter": {
       "classification": "free_daily_quota",
-      "notes": "Zero-card free rotating gateway (:free $0/0 models only; excluded under /private).",
+      "notes": "Zero-card free rotating gateway (:free $0/0 models only; glm-4.5-flash:free live-verified 2026-12-29 via --standalone PONG cost=0; excluded under /private).",
       "card_required": false,
       "billing_required": false,
       "admission": "admitted",
