@@ -287,15 +287,15 @@ test("50b: skill-router maxSkills=4, opt-in caveman-mode & auditor-only guard-sk
   assert.ok(audPick.recommended.some((r) => r.name === "docs-guard"));
 });
 
-test("50d: output-compressor enforces >150 lines threshold", () => {
-  assert.equal(MIN_COMPRESS_LINES, 150);
-  const medOut = Array.from({ length: 60 }, (_, i) => `    \u2713 test case number ${i} completed with padding string 123456`).join("\n");
-  assert.ok(medOut.length > 1500 && medOut.length < 8000);
+test("50d: output-compressor enforces >80 lines / 4000 chars threshold", () => {
+  assert.equal(MIN_COMPRESS_LINES, 80);
+  const medOut = Array.from({ length: 60 }, (_, i) => `    \u2713 test case number ${i} completed with padding`).join("\n");
+  assert.ok(medOut.length > 1500 && medOut.length < 4000);
   const medRes = compressOutput(medOut, { command: "npm test", exitCode: 0 });
   assert.equal(medRes.compressed, false);
   assert.equal(medRes.reason, "below_min_lines");
-  const largeOut = Array.from({ length: 220 }, (_, i) => `    \u2713 case ${i} (1 ms)`).join("\n") + "\nTests: 220 passed";
+  const largeOut = Array.from({ length: 100 }, (_, i) => `    \u2713 case ${i} (1 ms)`).join("\n") + "\nTests: 100 passed";
   const largeRes = compressOutput(largeOut, { command: "npm test", exitCode: 0 });
   assert.equal(largeRes.compressed, true);
-  assert.ok(largeRes.text.includes("Tests: 220 passed"));
+  assert.ok(largeRes.text.includes("Tests: 100 passed"));
 });

@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.8
+# OpenCode Free Factory v2.9
 
 > **Free models, with proof — not promises.**
 > Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
@@ -7,9 +7,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%20Node%20Tests-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2061%20Node%20Tests-informational.svg)](#documentation--regression-suite)
 
-[Problems It Solves](#problems-it-solves) · [What's New in v2.8](#whats-new-in-v28) · [What's New in v2.7](#whats-new-in-v27) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
+[Problems It Solves](#problems-it-solves) · [What's New in v2.9](#whats-new-in-v29) · [What's New in v2.8](#whats-new-in-v28) · [What's New in v2.7](#whats-new-in-v27) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
 ---
 
@@ -125,7 +125,7 @@ flowchart TD
 | **Evaluated provider policies** | **49** | `20` admitted · `7` pending · `6` candidate · `15` excluded · `1` rejected (`16` blocked for billing/KYC/ToS safety) |
 | **Wizard entries (`connect-free-providers.ps1`)** | **26** | Interactive zero-cost onboarding & `-Providers <id>` targeted key re-entry |
 | **Active providers with allowlisted models** | **18** | `16` strict `$0` (`zero_billing`) + `2` gated optional (`github-copilot`, `google`) |
-| **Pinned upstream catalog snapshot** | **1,407** | SHA `569bc0fc7af5` across connected providers (`1,908` seen on latest live `health-check.ps1`) |
+| **Pinned upstream catalog snapshot** | **1,941** | SHA `ed0cf93f845f` (`cli_version: 2.7.0`) — `health-check.ps1`: **`PASS=14 WARN=0 FAIL=0`** |
 | **Allowlisted models (`allowlist.models`)** | **70** | `63` `zero_billing` + `7` gated (`3` `copilot_entitlement` + `4` `google_free_tier_only`) — admitted only after stability + `cost=0` verification |
 
 ### Top Measured Routes (`workflow/MODEL-BENCHMARK-RESULTS.md` — 152 runs / 24 routes)
@@ -282,6 +282,15 @@ opencode-free-factory/
 - **PR-2 — Verification Receipt & Safe File Snapshot Rollback (`lib/verification-receipt.js`, `lib/workspace-snapshot.js`)**: Generates copy-paste PR Markdown (`git diff --stat`, command exit codes, optional Browser QA, Auditor verdict, and `$0.00` billing proof). Safe Windows-friendly phase rollback uses blob backups + baseline untracked lists (no `git worktree`, no `git clean -fd`), preserving `node_modules/`, `.opencode/work/`, pre-existing untracked files, and NTFS junctions/symlinks.
 - **PR-3 — Privacy Mode & Skill Pack Tuning (`workflow/allowlist.json`, `lib/cooldown-fallback.js`, `lib/skill-router.js`, `lib/output-compressor.js`, `workflow/install-community-skills.ps1`)**: Adds `trains_on_data` (`true` | `false` | `"unknown"`) across all `42` provider policies; `OPENCODE_PRIVACY_MODE=true` fails closed in both JS and PS (`excludedCounts.privacyMode`). Raises `skill-router.js` cap to **`4` skills max**, makes `caveman-mode` opt-in (`OPENCODE_CAVEMAN_MODE=true` or explicit mention), registers `amElnagdy/guard-skills` (`clean-code-guard`, `test-guard`, `docs-guard`) On-Demand for `auditor` only, and raises automatic compression threshold to **`> 150` lines** (or `>= 8000` chars).
 - **PR-4 — Optional Candidates (`llm7`, `agnes`), Docs & Benchmarks**: Adds `llm7` (`trains_on_data: "unknown"`) and `agnes` (`trains_on_data: true`) as optional `candidate` entries behind `-ProbeLive` + `hard_stop_verified`. Fresh benchmark (`node .\workflow\compression-benchmark.mjs --json`): **94.3%** shell reduction / **77.2%** `caveman-mode` reduction, `allProtectedLinesKept=true`.
+
+## What's New in v2.9
+
+- **Persisted `/private` Session State (`lib/cooldown-fallback.js`, `plugins/factory-auto-router.js`)**: Saves per-session privacy mode atomically to `factory-privacy.state.json` (7-day TTL, auto-pruning, corrupt-file recovery) so tabs never lose `/private` across daemon reloads or restarts.
+- **Adaptive Ranking Default-ON (`plugins/factory-auto-router.js`)**: Switches rolling telemetry quality scoring (`ADAPTIVE_MIN_SAMPLES = 10`, hysteresis `4`) to ON by default across ALL routing paths (`prompt`, `context`, `model.request`, `compaction`, `admission_preempt`), with explicit opt-out via `OPENCODE_ADAPTIVE_RANKING=false|0|off`.
+- **`tool_call_reliable` Guard (`workflow/allowlist.json`, `plugins/factory-auto-router.js`, `workflow/common.ps1`)**: Tags measured `0%` tool-rate models (`google/gemma-4-26b-a4b-it`, `nvidia/moonshotai/kimi-k3.1-pro`, `inferx/Qwen3.6-35B-A3B-FP8`) as `tool_call_reliable: false` and measured `100%` models as `true`; routers filter out unreliable callers for `executor`/`auditor`/`maestro` when reliable routes remain, and chain rebuilds apply a deterministic score penalty.
+- **Proactive `90%` Daily Quota Pre-Emption (`plugins/factory-auto-router.js`)**: Automatically routes away from providers reaching `>= 90%` of documented `rpd`/`tpd` (configurable via `OPENCODE_QUOTA_PREEMPT_PCT`) before hitting HTTP `429`, emitting rate-limited `quota_preempt_warning` telemetry.
+- **Live Output Compression Threshold & Shell Coverage (`lib/output-compressor.js`, `plugins/factory-auto-router.js`)**: Lowers automatic compression threshold from `150` → **`80` lines** (`8000` → **`4000` chars**) while keeping `100%` ordered protected-line verification, adds `python -m pytest` / `npx vitest` / `npx tsc` / `factory-status` classification, expands `guardedShellTools`, and adds a `WeakSet` double-compression guard.
+- **Catalog Snapshot Refresh (`workflow/allowlist.json`)**: Updated pinned catalog snapshot to **`1,941` models** (`sha256: ed0cf93f845f...`, `cli_version: 2.7.0`), bringing `health-check.ps1` to **`PASS=14 WARN=0 FAIL=0`**.
 
 ## What's New in v2.8
 

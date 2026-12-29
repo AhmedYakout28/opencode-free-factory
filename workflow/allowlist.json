@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "catalog_snapshot": {
-    "cli_version": "2.4.5",
-    "captured_at_utc": "2026-12-29T09:35:35Z",
-    "model_count": 1407,
-    "sha256": "569bc0fc7af51d6a0e70d98aceb0c0dec6f200c93b6750b2b94f1d44c21feec6"
+    "cli_version": "2.7.0",
+    "captured_at_utc": "2026-12-29T19:52:08Z",
+    "model_count": 1941,
+    "sha256": "ed0cf93f845f2ab75bb94928facf99e39eac4fe89a62daace0617b624141c857"
   },
   "allowed_variants": [
     "low",
@@ -186,7 +186,8 @@
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING",
         "notes": "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
-      }
+      },
+      "tool_call_reliable": true
     },
     "opencode/nemotron-3.5-super-vl-free": {
       "cost_class": "zero_billing",
@@ -247,7 +248,8 @@
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING",
         "notes": "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
-      }
+      },
+      "tool_call_reliable": true
     },
     "opencode/iceman-free": {
       "cost_class": "zero_billing",
@@ -290,7 +292,8 @@
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING",
         "notes": "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
-      }
+      },
+      "tool_call_reliable": true
     },
     "opencode/hy4-flash-free": {
       "cost_class": "zero_billing",
@@ -369,7 +372,8 @@
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING",
         "notes": "Stage 1 measured cleanly; Stage 2 burst hit provider quota/402 limit (excluded from active measured_scores precedence)."
-      }
+      },
+      "tool_call_reliable": true
     },
     "openrouter/nvidia/nemotron-3.5-super-vl:free": {
       "cost_class": "zero_billing",
@@ -555,7 +559,8 @@
         "reliability_rate": 0.75,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "google/gemini-3.8-flash": {
       "cost_class": "google_free_tier_only",
@@ -615,7 +620,8 @@
         "reliability_rate": 0.33,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": false
     },
     "google/gemma-4-31b-it": {
       "cost_class": "google_free_tier_only",
@@ -697,7 +703,8 @@
         "multi_turn_burst_limited": true,
         "notes": "Stress Test #4 observed 7/7 multi-turn Executor burst failures within 23-90s on Cohere Trial key; capped executor_score to 78 as fast backup behind sustained zero-error routes."
       },
-      "max_role_score": 69
+      "max_role_score": 69,
+      "tool_call_reliable": true
     },
     "kilo/nvidia/nemotron-3-ultra-550b-a55b:free": {
       "cost_class": "zero_billing",
@@ -799,7 +806,8 @@
         "reliability_rate": 1,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "openrouter/nvidia/nemotron-3.5-lightning:free": {
       "cost_class": "zero_billing",
@@ -994,7 +1002,8 @@
         "reliability_rate": 0.38,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "nvidia/moonshotai/kimi-k3.1-pro": {
       "cost_class": "zero_billing",
@@ -1036,7 +1045,8 @@
         "reliability_rate": 0.33,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": false
     },
     "nvidia/stepfun-ai/step-5-preview": {
       "cost_class": "zero_billing",
@@ -1226,7 +1236,8 @@
         "reliability_rate": 0,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": false
     },
     "inferx/gemma-4-31B-it-fp8": {
       "cost_class": "zero_billing",
@@ -1304,7 +1315,8 @@
         "reliability_rate": 1,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "tokenharbor/deepseek-v4-flash:free": {
       "cost_class": "zero_billing",
@@ -1346,7 +1358,8 @@
         "reliability_rate": 1,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "tokenharbor/mimo-v2.5:free": {
       "cost_class": "zero_billing",
@@ -1461,7 +1474,8 @@
         "reliability_rate": 1,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "amd-tokenlab/DeepSeek-V4-Flash": {
       "cost_class": "zero_billing",
@@ -1504,7 +1518,8 @@
         "reliability_rate": 1,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "amd-tokenlab/Qwen3.8-27B": {
       "cost_class": "zero_billing",
@@ -1547,7 +1562,8 @@
         "reliability_rate": 0.63,
         "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
+      },
+      "tool_call_reliable": true
     },
     "amd-tokenlab/Gemma-4-31B-IT": {
       "cost_class": "zero_billing",
