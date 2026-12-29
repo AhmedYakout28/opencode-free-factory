@@ -270,6 +270,17 @@ opencode-free-factory/
 Verify your local checkout anytime under Windows PowerShell 5.1 or PowerShell 7:
 
 ```powershell
+# Fast parallel JS unit/runtime tests (~6-8s, zero browser required)
+npm test   # or: node --test tests/*.test.mjs
+
+# Fast PowerShell suites without re-running JS/Chromium/heavy CLI matrices (~3m/edition)
+.\workflow\test-deploy.ps1 -Fast
+
+# Targeted suite(s) only (add -IncludeBrowser to include Playwright QA)
+.\workflow\test-deploy.ps1 -Suites 53
+.\workflow\test-deploy.ps1 -Fast -IncludeBrowser
+
+# Full release/CI verification (all 53 suites + Chromium QA)
 .\workflow\health-check.ps1
 .\workflow\test-deploy.ps1
 ```
