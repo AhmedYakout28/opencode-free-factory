@@ -69,12 +69,18 @@
 
     <!-- Upper & side cluster edges -->
     <g stroke-width="0.95" opacity="0.65">
-      <!-- Coral cluster (top-left/top) -->
-      <line x1="118" y1="114" x2="102" y2="56" stroke="#FB7185"/>
-      <line x1="102" y1="56" x2="82" y2="42" stroke="#FB7185"/>
-      <line x1="102" y1="56" x2="114" y2="34" stroke="#FB7185"/>
-      <line x1="102" y1="56" x2="128" y2="46" stroke="#FB7185"/>
-      <line x1="82" y1="42" x2="114" y2="34" stroke="#FB7185"/>
+      <!-- Coral/red cluster (LEFT side) -->
+      <line x1="118" y1="114" x2="60" y2="88" stroke="#FB7185"/>
+      <line x1="60" y1="88" x2="40" y2="74" stroke="#FB7185"/>
+      <line x1="60" y1="88" x2="38" y2="100" stroke="#FB7185"/>
+      <line x1="60" y1="88" x2="54" y2="118" stroke="#FB7185"/>
+      <line x1="40" y1="74" x2="38" y2="100" stroke="#FB7185"/>
+      <!-- Sky cluster (top-center) -->
+      <line x1="118" y1="114" x2="102" y2="56" stroke="#38BDF8"/>
+      <line x1="102" y1="56" x2="82" y2="42" stroke="#38BDF8"/>
+      <line x1="102" y1="56" x2="114" y2="34" stroke="#38BDF8"/>
+      <line x1="102" y1="56" x2="128" y2="46" stroke="#38BDF8"/>
+      <line x1="82" y1="42" x2="114" y2="34" stroke="#38BDF8"/>
       <!-- Amber cluster (top-right / mid) -->
       <line x1="118" y1="114" x2="166" y2="72" stroke="#FBBF24"/>
       <line x1="166" y1="72" x2="188" y2="56" stroke="#FBBF24"/>
@@ -86,14 +92,8 @@
       <line x1="178" y1="116" x2="198" y2="106" stroke="#A78BFA"/>
       <line x1="178" y1="116" x2="202" y2="126" stroke="#A78BFA"/>
       <line x1="178" y1="116" x2="188" y2="138" stroke="#A78BFA"/>
-      <!-- Sky cluster (left) -->
-      <line x1="118" y1="114" x2="62" y2="98" stroke="#38BDF8"/>
-      <line x1="62" y1="98" x2="44" y2="86" stroke="#38BDF8"/>
-      <line x1="62" y1="98" x2="44" y2="112" stroke="#38BDF8"/>
-      <line x1="62" y1="98" x2="58" y2="126" stroke="#38BDF8"/>
-      <line x1="44" y1="86" x2="44" y2="112" stroke="#38BDF8"/>
       <!-- Cross-cluster Obsidian-style bridges -->
-      <line x1="102" y1="56" x2="62" y2="98" stroke="#94A3B8" opacity="0.45"/>
+      <line x1="102" y1="56" x2="60" y2="88" stroke="#94A3B8" opacity="0.45"/>
       <line x1="128" y1="46" x2="166" y2="72" stroke="#94A3B8" opacity="0.45"/>
       <line x1="180" y1="92" x2="178" y2="116" stroke="#94A3B8" opacity="0.45"/>
     </g>
@@ -120,11 +120,16 @@
 
     <!-- Outer colored cluster nodes -->
     <g>
-      <!-- Coral -->
-      <circle cx="102" cy="56" r="3.6" fill="#FB7185"/>
-      <circle cx="82" cy="42" r="2.1" fill="#FDA4AF"/>
-      <circle cx="114" cy="34" r="2.2" fill="#FDA4AF"/>
-      <circle cx="128" cy="46" r="2.0" fill="#FB7185"/>
+      <!-- Coral/red (LEFT side) -->
+      <circle cx="60" cy="88" r="3.9" fill="#FB7185"/>
+      <circle cx="40" cy="74" r="2.2" fill="#FDA4AF"/>
+      <circle cx="38" cy="100" r="2.3" fill="#FDA4AF"/>
+      <circle cx="54" cy="118" r="2.0" fill="#FB7185"/>
+      <!-- Sky (top-center) -->
+      <circle cx="102" cy="56" r="3.4" fill="#38BDF8"/>
+      <circle cx="82" cy="42" r="2.0" fill="#7DD3FC"/>
+      <circle cx="114" cy="34" r="2.1" fill="#BAE6FD"/>
+      <circle cx="128" cy="46" r="1.9" fill="#38BDF8"/>
       <!-- Amber -->
       <circle cx="166" cy="72" r="3.6" fill="#FBBF24"/>
       <circle cx="188" cy="56" r="2.2" fill="#FDE68A"/>
@@ -135,11 +140,6 @@
       <circle cx="198" cy="106" r="2.0" fill="#C4B5FD"/>
       <circle cx="202" cy="126" r="2.1" fill="#DDD6FE"/>
       <circle cx="188" cy="138" r="1.9" fill="#A78BFA"/>
-      <!-- Sky -->
-      <circle cx="62" cy="98" r="3.4" fill="#38BDF8"/>
-      <circle cx="44" cy="86" r="2.0" fill="#7DD3FC"/>
-      <circle cx="44" cy="112" r="2.1" fill="#BAE6FD"/>
-      <circle cx="58" cy="126" r="1.9" fill="#38BDF8"/>
     </g>
 
     <!-- Central glowing router hub -->
@@ -155,22 +155,22 @@
     </text>
     <rect x="244" y="109" width="210" height="3" rx="1.5" fill="url(#accentBar)"/>
     <text x="244" y="138" font-size="16" font-weight="500" fill="#94A3B8" letter-spacing="0.1">
-      Free models, with proof &#8212; not promises.
+      Infinite work looping for free
     </text>
 
     <!-- Compact pill badges -->
     <g transform="translate(244, 158)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700">
-      <rect x="0" y="0" width="142" height="26" rx="13" fill="#0F2922" stroke="#10B981" stroke-width="1"/>
-      <text x="71" y="17" text-anchor="middle" fill="#6EE7B7">$0.00 FAIL-CLOSED</text>
+      <rect x="0" y="0" width="76" height="26" rx="13" fill="#0F2922" stroke="#10B981" stroke-width="1"/>
+      <text x="38" y="17" text-anchor="middle" fill="#6EE7B7">FREE</text>
 
-      <rect x="154" y="0" width="114" height="26" rx="13" fill="#172033" stroke="#38BDF8" stroke-width="1"/>
-      <text x="211" y="17" text-anchor="middle" fill="#7DD3FC">3-ROLE CREW</text>
+      <rect x="88" y="0" width="128" height="26" rx="13" fill="#172033" stroke="#38BDF8" stroke-width="1"/>
+      <text x="152" y="17" text-anchor="middle" fill="#7DD3FC">3 ROLE AGENTS</text>
 
-      <rect x="280" y="0" width="148" height="26" rx="13" fill="#231D35" stroke="#A78BFA" stroke-width="1"/>
-      <text x="354" y="17" text-anchor="middle" fill="#DDD6FE">1,004-NODE GRAPH</text>
+      <rect x="228" y="0" width="122" height="26" rx="13" fill="#231D35" stroke="#A78BFA" stroke-width="1"/>
+      <text x="289" y="17" text-anchor="middle" fill="#DDD6FE">1000+ NODES</text>
 
-      <rect x="440" y="0" width="90" height="26" rx="13" fill="#2B2111" stroke="#FBBF24" stroke-width="1"/>
-      <text x="485" y="17" text-anchor="middle" fill="#FDE68A">v2.9 LIVE</text>
+      <rect x="362" y="0" width="124" height="26" rx="13" fill="#2B2111" stroke="#FBBF24" stroke-width="1"/>
+      <text x="424" y="17" text-anchor="middle" fill="#FDE68A">2000 MODELS</text>
     </g>
   </g>
 </svg>
