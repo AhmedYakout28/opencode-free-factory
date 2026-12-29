@@ -737,7 +737,8 @@ test("37: adaptive model quality ranking & controlled DCP A/B gates", () =>
         "google/gemini-paid": { cost_class: "google_free_tier_only", family: "gemini", role_scores: { executor: 99 } },
       },
     };
-    assert.equal(routerMod.selectOptimalRoute({ agent: "executor", allowlist: p4Allow, env: {}, adaptiveMetrics: metrics }).baseId, "provC/flaky-c");
+    assert.equal(routerMod.selectOptimalRoute({ agent: "executor", allowlist: p4Allow, env: { OPENCODE_ADAPTIVE_RANKING: "false" }, adaptiveMetrics: metrics }).baseId, "provC/flaky-c");
+    assert.equal(routerMod.selectOptimalRoute({ agent: "executor", allowlist: p4Allow, env: {}, adaptiveMetrics: metrics }).baseId, "provB/stable-b");
     assert.equal(routerMod.selectOptimalRoute({ agent: "executor", allowlist: p4Allow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, adaptiveMetrics: metrics }).baseId, "provB/stable-b");
     assert.notEqual(routerMod.selectOptimalRoute({ agent: "auditor", allowlist: p4Allow, env: { OPENCODE_ADAPTIVE_RANKING: "true" }, excludeFamily: "famB", adaptiveMetrics: metrics }).family, "famB");
 

@@ -1272,6 +1272,17 @@ function Get-ModelRoleScore {
         }
         if ($isTrial -and $score -gt 69) { $score = 69 }
     }
+    # Demote models flagged tool_call_reliable=false so tool-heavy chains prefer reliable callers
+    $toolRel = $null
+    if ($ModelMeta -is [System.Collections.IDictionary]) {
+        if ($ModelMeta.Contains('tool_call_reliable')) { $toolRel = $ModelMeta['tool_call_reliable'] }
+    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['tool_call_reliable']) {
+        $toolRel = $ModelMeta.tool_call_reliable
+    }
+    if ($toolRel -eq $false) {
+        if ($Role -in @('executor', 'auditor')) { $score = [Math]::Max(1, $score - 25) }
+        elseif ($Role -eq 'maestro') { $score = [Math]::Max(1, $score - 15) }
+    }
     return $score
 }
 

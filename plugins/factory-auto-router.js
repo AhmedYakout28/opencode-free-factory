@@ -17,6 +17,9 @@ import {
   isRetryableFallbackError,
   loadCooldownState,
   saveCooldownState,
+  DEFAULT_PRIVACY_TTL_MS,
+  loadPrivacyState,
+  savePrivacyState,
   getEffectiveCooldownExpiry,
   isModelInActiveCooldown,
   recordCooldown,
@@ -59,9 +62,12 @@ import {
   TELEMETRY_SCHEMA_VERSION,
   emitTelemetryEvent,
   extractNormalizedTokenUsage,
+  extractProviderLimitsFromAllowlist,
   getTelemetryPath,
   readRecentTelemetryEvents,
+  readTelemetryEventsForDay,
   redactTelemetryValue,
+  summarizeDailyQuotaUsage,
 } from "../lib/telemetry.js";
 import {
   ADAPTIVE_MIN_SAMPLES,
@@ -115,6 +121,9 @@ export {
   isRetryableFallbackError,
   loadCooldownState,
   saveCooldownState,
+  DEFAULT_PRIVACY_TTL_MS,
+  loadPrivacyState,
+  savePrivacyState,
   getEffectiveCooldownExpiry,
   isModelInActiveCooldown,
   recordCooldown,
@@ -187,7 +196,56 @@ export {
 };
 
 function isAdaptiveRankingEnabled(env) {
-  return Boolean(env && env.OPENCODE_ADAPTIVE_RANKING === "true");
+  const raw = String((env && env.OPENCODE_ADAPTIVE_RANKING) ?? "").trim().toLowerCase();
+  return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
+export const DEFAULT_QUOTA_PREEMPT_RATIO = 0.9;
+
+export function resolveQuotaPreemptRatio(env = process.env) {
+  const raw = env && env.OPENCODE_QUOTA_PREEMPT_PCT !== undefined ? String(env.OPENCODE_QUOTA_PREEMPT_PCT).trim() : "";
+  if (!raw) return DEFAULT_QUOTA_PREEMPT_RATIO;
+  const pct = Number(raw);
+  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return DEFAULT_QUOTA_PREEMPT_RATIO;
+  return pct / 100;
+}
+
+/** Check whether a provider has reached >= ratio of its documented daily rpd/tpd quota. */
+export function isProviderNearDailyQuota(providerID, allowlist, dailyQuotaUsage, ratio = DEFAULT_QUOTA_PREEMPT_RATIO) {
+  const prov = String(providerID || "").trim().toLowerCase();
+  if (!prov || !dailyQuotaUsage || !dailyQuotaUsage.byProvider) return { nearLimit: false };
+  const byProv = dailyQuotaUsage.byProvider;
+  let usage = byProv[prov];
+  if (!usage) {
+    const matchKey = Object.keys(byProv).find((k) => k.trim().toLowerCase() === prov);
+    if (matchKey) usage = byProv[matchKey];
+  }
+  if (!usage || typeof usage !== "object") return { nearLimit: false };
+  const limitsMap = extractProviderLimitsFromAllowlist(allowlist);
+  const lim = limitsMap[prov];
+  if (!lim || typeof lim !== "object") return { nearLimit: false };
+  const threshold = Number.isFinite(ratio) && ratio > 0 && ratio <= 1 ? ratio : DEFAULT_QUOTA_PREEMPT_RATIO;
+  const reqs = Number(usage.requests) || 0;
+  const toks = Number(usage.estimatedTokens) || 0;
+  if (Number(lim.rpd) > 0 && reqs / Number(lim.rpd) >= threshold) {
+    return {
+      nearLimit: true,
+      metric: "rpd",
+      used: reqs,
+      limit: Number(lim.rpd),
+      pct: Number(((reqs / Number(lim.rpd)) * 100).toFixed(1)),
+    };
+  }
+  if (Number(lim.tpd) > 0 && toks / Number(lim.tpd) >= threshold) {
+    return {
+      nearLimit: true,
+      metric: "tpd",
+      used: toks,
+      limit: Number(lim.tpd),
+      pct: Number(((toks / Number(lim.tpd)) * 100).toFixed(1)),
+    };
+  }
+  return { nearLimit: false };
 }
 
 const PLUGIN_ID = "factory-auto-router";
@@ -591,6 +649,8 @@ export function selectOptimalRoute({
   excludeFamilies = [],
   excludeFamily = "",
   adaptiveMetrics = null,
+  dailyQuotaUsage = null,
+  quotaPreemptRatio = null,
   keyPoolByProvider = null,
   keyCursorByProvider = null,
 }) {
@@ -633,6 +693,8 @@ export function selectOptimalRoute({
     sameFamily: 0,
     slowExecutorP95: 0,
     scarceQuota: 0,
+    unreliableTools: 0,
+    quotaNearLimit: 0,
     admissionBlocked: 0,
   };
 
@@ -704,6 +766,7 @@ export function selectOptimalRoute({
       efficiency: meta.efficiency || "medium",
       tier: Number.isFinite(Number(meta.tier)) ? Number(meta.tier) : 99,
       isAutoRouter: meta.is_auto_router === true,
+      toolCallReliable: meta.tool_call_reliable !== false,
     });
   }
 
@@ -799,6 +862,39 @@ export function selectOptimalRoute({
     }
   }
 
+  // Filter out models flagged tool_call_reliable=false on tool-heavy roles when reliable routes remain
+  if (role === "executor" || role === "auditor" || role === "maestro") {
+    const reliablePool = pool.filter((c) => c.toolCallReliable !== false);
+    if (reliablePool.length > 0 && reliablePool.length < pool.length) {
+      excludedCounts.unreliableTools = pool.length - reliablePool.length;
+      pool = reliablePool;
+    }
+  }
+
+  // Proactively steer away from providers at >= quotaPreemptRatio (default 90%) of documented daily quota
+  const effQuotaRatio =
+    quotaPreemptRatio !== null && Number.isFinite(Number(quotaPreemptRatio))
+      ? Number(quotaPreemptRatio)
+      : resolveQuotaPreemptRatio(env);
+  const quotaPreemptedProviders = [];
+  if (dailyQuotaUsage && typeof dailyQuotaUsage === "object") {
+    const seenQuotaProv = new Map();
+    const belowQuota = pool.filter((c) => {
+      if (!seenQuotaProv.has(c.providerID)) {
+        const chk = isProviderNearDailyQuota(c.providerID, allowlist, dailyQuotaUsage, effQuotaRatio);
+        seenQuotaProv.set(c.providerID, chk);
+        if (chk.nearLimit) quotaPreemptedProviders.push({ provider: c.providerID, ...chk });
+      }
+      return !seenQuotaProv.get(c.providerID).nearLimit;
+    });
+    if (belowQuota.length > 0 && belowQuota.length < pool.length) {
+      excludedCounts.quotaNearLimit = pool.length - belowQuota.length;
+      pool = belowQuota;
+    } else {
+      quotaPreemptedProviders.length = 0;
+    }
+  }
+
   // Protect scarce-quota & trial providers (e.g., openrouter 50 RPD, inferall 25-50 RPD, cohere 1K/mo) BEFORE speed-filtering
   const highHeadroom = pool.filter((c) => !isScarceQuotaProvider(allowlist, c.providerID));
   if (highHeadroom.length > 0 && highHeadroom.length < pool.length) {
@@ -858,6 +954,7 @@ export function selectOptimalRoute({
     eligibleCount: candidates.length,
     activeNonCooledCount: activeCandidates.length,
     excludedCounts,
+    ...(quotaPreemptedProviders.length > 0 ? { quotaPreemptedProviders } : {}),
     adaptiveRanking: chosen.adaptiveInfo || {
       enabled: adaptiveEnabled,
       applied: false,
@@ -1069,6 +1166,7 @@ export default {
         recentAutoRestores: new Map(),
         activeBackgroundChildren: new Map(),
         privateSessions: new Set(),
+        privateSessionExpiry: new Map(),
         childToParentSession: new Map(),
         sessionRoleFamilies: new Map(),
       };
@@ -1079,6 +1177,7 @@ export default {
       if (!sharedDedup.recentAutoRestores) sharedDedup.recentAutoRestores = new Map();
       if (!sharedDedup.activeBackgroundChildren) sharedDedup.activeBackgroundChildren = new Map();
       if (!sharedDedup.privateSessions) sharedDedup.privateSessions = new Set();
+      if (!sharedDedup.privateSessionExpiry) sharedDedup.privateSessionExpiry = new Map();
       if (!sharedDedup.childToParentSession) sharedDedup.childToParentSession = new Map();
       if (!sharedDedup.sessionRoleFamilies) sharedDedup.sessionRoleFamilies = new Map();
     }
@@ -1089,8 +1188,33 @@ export default {
     const recentAutoRestores = sharedDedup.recentAutoRestores;
     const activeBackgroundChildren = sharedDedup.activeBackgroundChildren;
     const privateSessions = sharedDedup.privateSessions;
+    const privateSessionExpiry = sharedDedup.privateSessionExpiry;
     const childToParentSession = sharedDedup.childToParentSession;
     const sessionRoleFamilies = sharedDedup.sessionRoleFamilies;
+    const privacyStatePath = path.join(configRoot, "factory-privacy.state.json");
+    try {
+      const bootPriv = loadPrivacyState(privacyStatePath, Date.now());
+      for (const [sid, exp] of bootPriv.entries()) {
+        privateSessions.add(sid);
+        privateSessionExpiry.set(sid, exp);
+      }
+    } catch {}
+    const persistPrivacyState = (nowMs = Date.now()) => {
+      try {
+        savePrivacyState(privacyStatePath, privateSessionExpiry, nowMs);
+      } catch {}
+    };
+    const setSessionPrivacy = (sid, enabled, nowMs = Date.now()) => {
+      if (!sid) return;
+      if (enabled) {
+        privateSessions.add(sid);
+        privateSessionExpiry.set(sid, nowMs + DEFAULT_PRIVACY_TTL_MS);
+      } else {
+        privateSessions.delete(sid);
+        privateSessionExpiry.delete(sid);
+      }
+      persistPrivacyState(nowMs);
+    };
     const pruneSharedSwitchMap = (map, nowMs) => {
       if (map.size > 256) {
         for (const [k, v] of map.entries()) {
@@ -1120,13 +1244,23 @@ export default {
     const autoPendingRestoreFrom = new Map();
     const lastAutoSelectedAt = new Map();
     const inheritedAutoChildren = new Map();
-    const isSessionPrivate = (sessionID) => {
+    const isSessionPrivate = (sessionID, nowMs = Date.now()) => {
       if (!sessionID) return false;
-      if (privateSessions.has(sessionID)) return true;
+      const checkOne = (sid) => {
+        if (!privateSessions.has(sid)) return false;
+        const exp = privateSessionExpiry.get(sid);
+        if (exp && exp <= nowMs) {
+          privateSessions.delete(sid);
+          privateSessionExpiry.delete(sid);
+          return false;
+        }
+        return true;
+      };
+      if (checkOne(sessionID)) return true;
       const inherited = inheritedAutoChildren.get(sessionID);
       const parentId =
         childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || "";
-      return Boolean(parentId && privateSessions.has(parentId));
+      return Boolean(parentId && checkOne(parentId));
     };
     const getSessionEnv = (sessionID) =>
       isSessionPrivate(sessionID)
@@ -1209,7 +1343,9 @@ export default {
       recentAgentSwitches.delete(sessionID);
       autoPendingRestoreFrom.delete(sessionID);
       lastAutoSelectedAt.delete(sessionID);
-      privateSessions.delete(sessionID);
+      if (privateSessions.has(sessionID) || privateSessionExpiry.has(sessionID)) {
+        setSessionPrivacy(sessionID, false);
+      }
       inheritedAutoChildren.delete(sessionID);
       childToParentSession.delete(sessionID);
       sessionRoleFamilies.delete(sessionID);
@@ -1808,6 +1944,62 @@ export default {
       const metrics = summarizeTelemetryRouteMetrics(readRecentTelemetryEvents(configRoot, { limit: 2000 }), { nowMs });
       cachedAdaptiveMetrics = { mtimeMs, size, computedAtMs: nowMs, metrics };
       return metrics;
+    };
+
+    let cachedDailyQuota = null;
+    const recentQuotaWarnings = new Map();
+    const getCachedDailyQuota = (allowlist, nowMs = Date.now()) => {
+      const telemetryPath = getTelemetryPath(configRoot);
+      const dayUtc = new Date(nowMs).toISOString().slice(0, 10);
+      let mtimeMs = 0;
+      let size = 0;
+      try {
+        const st = fs.statSync(telemetryPath);
+        mtimeMs = Number(st.mtimeMs) || 0;
+        size = Number(st.size) || 0;
+      } catch {
+        return cachedDailyQuota && cachedDailyQuota.dayUtc === dayUtc ? cachedDailyQuota.summary : null;
+      }
+      if (
+        cachedDailyQuota &&
+        cachedDailyQuota.dayUtc === dayUtc &&
+        cachedDailyQuota.mtimeMs === mtimeMs &&
+        cachedDailyQuota.size === size &&
+        nowMs - cachedDailyQuota.computedAtMs < 15000
+      ) {
+        return cachedDailyQuota.summary;
+      }
+      try {
+        const dayData = readTelemetryEventsForDay(configRoot, dayUtc);
+        const summary = summarizeDailyQuotaUsage(dayData.events, {
+          dayUtc,
+          providerLimits: extractProviderLimitsFromAllowlist(allowlist),
+          coverageComplete: dayData.coverageComplete,
+        });
+        cachedDailyQuota = { dayUtc, mtimeMs, size, computedAtMs: nowMs, summary };
+        return summary;
+      } catch {
+        return null;
+      }
+    };
+    const emitQuotaPreemptWarnings = (route, nowMs = Date.now()) => {
+      const list = route && route.explanation && route.explanation.quotaPreemptedProviders;
+      if (!Array.isArray(list) || list.length === 0) return;
+      for (const item of list) {
+        const key = `${item.provider}:${item.metric}`;
+        const last = recentQuotaWarnings.get(key) || 0;
+        if (nowMs - last < 10 * 60 * 1000) continue;
+        recentQuotaWarnings.set(key, nowMs);
+        emitTelemetryEvent(configRoot, {
+          event: "quota_preempt_warning",
+          provider: item.provider,
+          metric: item.metric,
+          used: item.used,
+          limit: item.limit,
+          pct: item.pct,
+          selectedModel: route.baseId,
+        });
+      }
     };
 
     const getCachedInstalledSkills = (nowMs = Date.now()) => {
@@ -2960,7 +3152,7 @@ export default {
               const reqMatch = trimmedCmd.match(/Mode request:\s*`?([^\r\n`]*)`?/i);
               const reqArg = reqMatch ? String(reqMatch[1] || "").trim() : "";
               if (/^off(?:\s|$)/i.test(reqArg)) {
-                privateSessions.delete(input.sessionID);
+                setSessionPrivacy(input.sessionID, false);
                 appendAutoLog(configRoot, {
                   event: "privacy_mode_toggled",
                   sessionID: input.sessionID,
@@ -2970,7 +3162,7 @@ export default {
               } else if (/^status(?:\s|$)/i.test(reqArg)) {
                 // Status query leaves current session privacy state unchanged
               } else {
-                privateSessions.add(input.sessionID);
+                setSessionPrivacy(input.sessionID, true);
                 appendAutoLog(configRoot, {
                   event: "privacy_mode_toggled",
                   sessionID: input.sessionID,
@@ -2979,7 +3171,7 @@ export default {
                 });
               }
             } else if (/^\/private\s+off(?:\s|$)/i.test(trimmedCmd)) {
-              privateSessions.delete(input.sessionID);
+              setSessionPrivacy(input.sessionID, false);
               appendAutoLog(configRoot, {
                 event: "privacy_mode_toggled",
                 sessionID: input.sessionID,
@@ -2989,7 +3181,7 @@ export default {
             } else if (/^\/private\s+status(?:\s|$)/i.test(trimmedCmd)) {
               // Status query leaves current session privacy state unchanged
             } else if (/^\/private(?:\s+on)?(?:\s|$)/i.test(trimmedCmd)) {
-              privateSessions.add(input.sessionID);
+              setSessionPrivacy(input.sessionID, true);
               appendAutoLog(configRoot, {
                 event: "privacy_mode_toggled",
                 sessionID: input.sessionID,
@@ -3095,9 +3287,12 @@ export default {
                     nowMs,
                     isPreempt: true,
                     excludeFamilies: getExcludedFamiliesForSession(input.sessionID, activeAgentAdm),
+                    adaptiveMetrics: getCachedAdaptiveMetrics(nowMs),
+                    dailyQuotaUsage: getCachedDailyQuota(admState.allowlist, nowMs),
                     keyPoolByProvider: admKeyPools,
                     keyCursorByProvider: providerKeyCursor,
                   });
+                  emitQuotaPreemptWarnings(replacement, nowMs);
                 } catch {
                   appendAutoLog(configRoot, {
                     event: "route_admission_blocked",
@@ -3195,6 +3390,7 @@ export default {
           const { text, fileCount } = extractPromptText(input.prompt);
           const activeAgent = (session && session.agent) || (inheritedAuto && inheritedAuto.agent) || "build";
           const adaptiveMetrics = getCachedAdaptiveMetrics(nowMs);
+          const dailyQuotaUsage = getCachedDailyQuota(allowlist, nowMs);
           const skillPlan = recommendSkillsForDispatch({
             agentName: activeAgent,
             taskText: text,
@@ -3215,9 +3411,11 @@ export default {
             isPreempt: isCooledPreempt,
             excludeFamilies: getExcludedFamiliesForSession(input.sessionID, activeAgent),
             adaptiveMetrics,
+            dailyQuotaUsage,
             keyPoolByProvider: promptKeyPools,
             keyCursorByProvider: providerKeyCursor,
           });
+          emitQuotaPreemptWarnings(route, nowMs);
           if (skillPlan && route && route.explanation) {
             route.explanation.recommendedSkills = skillPlan.recommended;
           }
@@ -3399,9 +3597,12 @@ export default {
             cooldownMap,
             nowMs: ctxNowMs,
             excludeFamilies: getExcludedFamiliesForSession(event.sessionID, ctxAgent),
+            adaptiveMetrics: getCachedAdaptiveMetrics(ctxNowMs),
+            dailyQuotaUsage: getCachedDailyQuota(ctxStateCfg.allowlist, ctxNowMs),
             keyPoolByProvider: ctxKeyPools,
             keyCursorByProvider: providerKeyCursor,
           });
+          emitQuotaPreemptWarnings(ctxRoute, ctxNowMs);
           const ctxTarget = ctxRoute.variant
             ? { providerID: ctxRoute.providerID, id: ctxRoute.id, variant: ctxRoute.variant }
             : { providerID: ctxRoute.providerID, id: ctxRoute.id };
@@ -3559,9 +3760,12 @@ export default {
               cooldownMap,
               nowMs: Date.now(),
               excludeFamilies: getExcludedFamiliesForSession(event.sessionID, reqAgent),
+              adaptiveMetrics: getCachedAdaptiveMetrics(Date.now()),
+              dailyQuotaUsage: getCachedDailyQuota(allowlist, Date.now()),
               keyPoolByProvider: reqKeyPools,
               keyCursorByProvider: providerKeyCursor,
             });
+            emitQuotaPreemptWarnings(resolvedRoute, Date.now());
           } catch (err) {
             resolveErr = err;
           }
@@ -3817,9 +4021,12 @@ export default {
                 cooldownMap,
                 nowMs,
                 isPreempt: true,
+                adaptiveMetrics: getCachedAdaptiveMetrics(nowMs),
+                dailyQuotaUsage: getCachedDailyQuota(allowlist, nowMs),
                 keyPoolByProvider: compKeyPools,
                 keyCursorByProvider: providerKeyCursor,
               });
+              emitQuotaPreemptWarnings(route, nowMs);
               plan = {
                 success: true,
                 providerID: route.providerID,
@@ -4339,7 +4546,18 @@ export default {
         "multiedit",
         "multi_edit",
       ]);
-      const guardedShellTools = new Set(["shell", "bash", "execute", "run_command"]);
+      const guardedShellTools = new Set([
+        "shell",
+        "bash",
+        "execute",
+        "run_command",
+        "terminal",
+        "powershell",
+        "command",
+        "local_shell",
+        "run_shell_command",
+      ]);
+      const compressedToolResults = new WeakSet();
       registrations.push(
         await ctx.tool.transform((editor) => {
           for (const tool of editor.list()) {
@@ -4477,11 +4695,12 @@ export default {
                   }
 
                   let res = rawRes;
-                  if (!compressionOff) {
+                  if (!compressionOff && !(rawRes && typeof rawRes === "object" && compressedToolResults.has(rawRes))) {
                     try {
                       const packed = compressToolResult(rawRes, { command: cmd, env: process.env });
                       if (packed.stats) {
                         res = packed.result;
+                        if (res && typeof res === "object") compressedToolResults.add(res);
                         emitTelemetryEvent(configRoot, {
                           event: "tool_output_compressed",
                           sessionID: sessId,
@@ -4660,7 +4879,7 @@ export default {
                     if (sessId) {
                       childToParentSession.set(childSessionID, sessId);
                       if (isSessionPrivate(sessId)) {
-                        privateSessions.add(childSessionID);
+                        setSessionPrivacy(childSessionID, true);
                       }
                     }
                     const parentIsAuto = Boolean(
