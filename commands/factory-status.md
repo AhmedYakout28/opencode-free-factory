@@ -17,4 +17,6 @@ Inspect and report the current OpenCode Free Factory status directly inside chat
    - Active cooldowns, executor lock state, latest route decision explainability (`auto_route` / `cooldown_preempt` `explanation` fields), watchdog alerts (`watchdog_stall_detected`), and recent errors with actionable next steps
    - Output compression savings (`tool_output_compressed` events: `tokens_saved_estimate`, `compression_ratio`; estimates only)
    - Daily quota visibility (today's UTC approximate requests and estimated tokens per provider vs documented limits; verify authoritative quotas on provider consoles)
-   - Note that the user can also run `.\workflow\factory-status.ps1` outside chat for CLI JSON/doctor diagnostics.
+   - **Session Token Breakdown & Paid-Equivalent USD Estimate**: current/latest root session + transitive child subagents rolled up (`maestro`, `executor`, `auditor`, `other`, grand total), plus estimated paid-API USD equivalent saved (`frontier_sonnet_reference`, explicitly labeled as an estimate alongside `$0.00` actual DB cost; report `n/a` when zero numeric token events exist)
+   - **Active Model & Provider Remaining Quota**: active model, active provider, remaining daily requests/tokens against documented limits (explicitly labeled client-side UTC estimate vs provider console), and active cooldown remaining time if any
+   - Note that the user can also run `.\workflow\factory-status.ps1 -Json` (or `-SessionId <id>` / `-Model <provider/model>`) outside chat for deterministic code-computed CLI/JSON diagnostics.

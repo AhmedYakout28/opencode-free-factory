@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.7.2
+# OpenCode Free Factory v2.8
 
 > **Free models, with proof — not promises.**
 > Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
@@ -7,9 +7,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2047%20Node%20Tests-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%20Node%20Tests-informational.svg)](#documentation--regression-suite)
 
-[Problems It Solves](#problems-it-solves) · [What's New in v2.7](#whats-new-in-v27) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
+[Problems It Solves](#problems-it-solves) · [What's New in v2.8](#whats-new-in-v28) · [What's New in v2.7](#whats-new-in-v27) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
 ---
 
@@ -114,6 +114,32 @@ flowchart TD
 | **Real-Workload Model Benchmarks (`v2.3.5` baseline)** | **`152` live runs** captured during `v2.3.5` across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
 | **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan](./ai-collab/rounds/007/plan.md) · [Decisions](./ai-collab/rounds/007/decision.md) |
 | **Production Stress Tests (#1 – #4)** | **4 full-stack / bilingual web apps** built end-to-end at `$0.0000` DB cost (`24/24` Vitest + `22/22` Playwright on `noor-dental`; `36/36` automated checks + `0` budget exhaustions on external local run `safa-care-portal`) | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) · [Test Suites 32–33](./workflow/test-deploy.ps1#L4477-L5053) |
+| **Token Compression (`compression-benchmark.mjs`)** | **94.3%** shell reduction (`82,941` → `4,726` chars, `~19,554` tokens saved est.) and **77.2%** `caveman-mode` report reduction (`1,848` → `422` chars) with **`allProtectedLinesKept=true` (100% errors/diff/exit lines preserved)** | [`workflow/compression-benchmark.mjs`](./workflow/compression-benchmark.mjs) |
+
+### Verified Provider & Model Inventory (Extracted from `workflow/allowlist.json` & `connect-free-providers.ps1`)
+
+> Headline snapshot: **`~50` audited provider policies (`49` exact) · `26` wizard entries · `1,400+` pinned catalog models (`1,407` exact snapshot, `70` allowlisted)**
+
+| Metric | Exact Count | Breakdown |
+|---|---:|---|
+| **Evaluated provider policies** | **49** | `20` admitted · `7` pending · `6` candidate · `15` excluded · `1` rejected (`16` blocked for billing/KYC/ToS safety) |
+| **Wizard entries (`connect-free-providers.ps1`)** | **26** | Interactive zero-cost onboarding & `-Providers <id>` targeted key re-entry |
+| **Active providers with allowlisted models** | **18** | `16` strict `$0` (`zero_billing`) + `2` gated optional (`github-copilot`, `google`) |
+| **Pinned upstream catalog snapshot** | **1,407** | SHA `569bc0fc7af5` across connected providers (`1,908` seen on latest live `health-check.ps1`) |
+| **Allowlisted models (`allowlist.models`)** | **70** | `63` `zero_billing` + `7` gated (`3` `copilot_entitlement` + `4` `google_free_tier_only`) — admitted only after stability + `cost=0` verification |
+
+### Top Measured Routes (`workflow/MODEL-BENCHMARK-RESULTS.md` — 152 runs / 24 routes)
+
+| Route (`provider/model`) | Pass Rate | Tool Rate | p50 (ms) | p95 (ms) | Out TPS | Maestro | Executor | Auditor |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `cohere/north-mini-code-1.0` *(Trial 1K/mo)* | 88% | 100% | 7,529 | 36,790 | 35.19 | **91** | **89** | **81** |
+| `nvidia/nvidia/nemotron-3-ultra-550b-a55b` | 100% | 100% | 21,114 | 55,591 | 17.24 | **89** | **87** | **93** |
+| `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | 88% | 100% | 25,024 | 52,335 | 26.73 | **89** | **82** | **86** |
+| `tokenharbor/deepseek-v4.1-flash:free` | 75% | 100% | 13,603 | 39,919 | 64.13 | **90** | **81** | **88** |
+| `amd-tokenlab/DeepSeek-V4-Flash` | 75% | 100% | 18,586 | 28,627 | 39.26 | **92** | **81** | **86** |
+| `tokenharbor/deepseek-v4-flash:free` | 75% | 100% | 17,364 | 55,694 | 50.01 | **86** | **77** | **79** |
+| `google/gemini-3.5-flash-lite` *(gated)* | 75% | 100% | 14,986 | 60,803 | 20.50 | 22 | **76** | **92** |
+| `amd-tokenlab/DeepSeek-V4.1-Flash` | 75% | 100% | 19,850 | 44,566 | 30.06 | **86** | **75** | **77** |
 
 ## Production Stress-Test Results
 
@@ -257,11 +283,16 @@ opencode-free-factory/
 - **PR-3 — Privacy Mode & Skill Pack Tuning (`workflow/allowlist.json`, `lib/cooldown-fallback.js`, `lib/skill-router.js`, `lib/output-compressor.js`, `workflow/install-community-skills.ps1`)**: Adds `trains_on_data` (`true` | `false` | `"unknown"`) across all `42` provider policies; `OPENCODE_PRIVACY_MODE=true` fails closed in both JS and PS (`excludedCounts.privacyMode`). Raises `skill-router.js` cap to **`4` skills max**, makes `caveman-mode` opt-in (`OPENCODE_CAVEMAN_MODE=true` or explicit mention), registers `amElnagdy/guard-skills` (`clean-code-guard`, `test-guard`, `docs-guard`) On-Demand for `auditor` only, and raises automatic compression threshold to **`> 150` lines** (or `>= 8000` chars).
 - **PR-4 — Optional Candidates (`llm7`, `agnes`), Docs & Benchmarks**: Adds `llm7` (`trains_on_data: "unknown"`) and `agnes` (`trains_on_data: true`) as optional `candidate` entries behind `-ProbeLive` + `hard_stop_verified`. Fresh benchmark (`node .\workflow\compression-benchmark.mjs --json`): **94.3%** shell reduction / **77.2%** `caveman-mode` reduction, `allProtectedLinesKept=true`.
 
+## What's New in v2.8
+
+- **Enhanced `/factory-status` Session Cost & Quota Visibility (`lib/telemetry.js`, `workflow/factory-status.ps1`, `commands/factory-status.md`)**: Rolls up current/latest root session + transitive child subagent tokens by role (`maestro` / `executor` / `auditor` / `other`), computes an honest paid-API USD equivalent estimate (`frontier_sonnet_reference`, `n/a` when zero numeric token events exist) right next to `$0.00` actual DB cost, and reports active model/provider remaining daily quota (client-side UTC estimate vs documented `rpd`/`tpd`/`monthly_request_cap` limits + active cooldown).
+- **Standalone Arabic RTL `browser-qa.mjs` CLI (`package.json`, `workflow/browser-qa.mjs`)**: Exposed as `arabic-rtl-qa` / `factory-browser-qa` bin entrypoints with `--arabic-rtl` (alias for `--expect-rtl`), `--help`/`-h`, and `--version`/`-v` while staying 100% backward-compatible with `node "$HOME/.config/opencode/workflow/browser-qa.mjs"`.
+- **On-Demand Capability Pack (`-Pack Capability` in `workflow/install-community-skills.ps1`, `lib/skill-router.js`)**: Adds `agent-reach`, `playwright-skill`, `defuddle`, `context7-mcp`, and `context-mode` with zero-duplicate local NTFS Junction reuse (checks OpenCode, `.agents`, `.claude`, and `.gemini` plugin/skill roots) and keyword-gated On-Demand routing keeping the **`1–4` skills max** cap.
+
 ## `v3.0` Roadmap (Deferred — Not Yet Built)
 
-- Cross-platform Node.js CLI (`npx ... init | doctor | status | qa`) targeting **OpenCode + Claude Code** (CLI-first before MCP).
-- Standalone Arabic RTL `browser-qa.mjs` tool.
-- **`v3.0` Capability Pack (On-Demand)**: `agent-reach`, `browser-use` / `playwright-skill`, `defuddle`/`firecrawl`, `context7`, and `context-mode`.
+- Cross-platform Node.js CLI (`npx ... init | doctor | status | qa`) targeting **Windows + macOS + Linux**.
+- **Claude Code & other coding agents** integration (CLI-first before MCP).
 
 ---
 
