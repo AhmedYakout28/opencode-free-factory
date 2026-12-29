@@ -48,7 +48,7 @@ APPROVE if there are zero blocking issues. Never invent nitpicks.
 
 ## Mode 2 — `PHASE_AUDIT` (`phase-N-audit.md`, cap <= 100 lines)
 Run independent verification AND code review in **one pass**:
-1. **Hard Shell Rule**: Run `git status --short` before AND after running tests. NEVER execute shell commands that format, edit, or delete repository files.
+1. **Hard Shell Rule**: Run `git status --short` before AND after running tests. NEVER execute shell commands that format, edit, or delete repository files. Read workflow artifacts directly with the `read` tool using full paths like `.opencode/work/<slug>/...`; never run `shell` commands against bare `.opencode` or multi-repo parent folders.
 2. **Independent Execution**: Executor's self-checks in `phase-N-report.md` NEVER replace independent Auditor verification. Independently execute EVERY command in the phase's **`Acceptance Checks`** block (including `node "$HOME/.config/opencode/workflow/browser-qa.mjs"` for web UI phases) and record exact exit codes + verbatim output lines (a skipped test is not a pass).
 3. **Diff Review**: Read `git diff` and changed files against acceptance criteria. Check for logic bugs, swallowed errors, scope creep, hardcoded paths/keys, dead code, uncompiled Tailwind utility classes (JSX classes missing from `package.json`/CSS), UTF-8 mojibake, and reject (`FIX`) fake, tautological, or literal-only assertions.
 

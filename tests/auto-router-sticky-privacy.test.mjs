@@ -1345,17 +1345,17 @@ test("55c: 3-way cross-family separation across Maestro, Executor, Auditor routi
         await hooks.prompt({ sessionID: "ses_m_55c", prompt: { text: "architect" } });
         assert.equal(`${sess["ses_m_55c"].model.providerID}/${sess["ses_m_55c"].model.id}`, "amd-tokenlab/DeepSeek-V4-Flash");
 
-        // 2. Executor child -> avoids Maestro's deepseek -> picks mimo
+        // 2. Executor child may share Maestro's family to pick the strongest coding model (deepseek)
         await subExec({ agent: "executor", background: true, prompt: "code" }, { sessionID: "ses_m_55c" });
         await hooks.prompt({ sessionID: "ses_e_55c", prompt: { text: "implement" } });
-        assert.equal(`${sess["ses_e_55c"].model.providerID}/${sess["ses_e_55c"].model.id}`, "opencode/mimo-v2.6-flash-free");
+        assert.equal(`${sess["ses_e_55c"].model.providerID}/${sess["ses_e_55c"].model.id}`, "amd-tokenlab/DeepSeek-V4-Flash");
 
-        // 3. Auditor child -> avoids mimo AND deepseek -> picks nemotron
+        // 3. Auditor child avoids Maestro & Executor (deepseek) -> picks nemotron
         await subExec({ agent: "auditor", background: true, prompt: "audit" }, { sessionID: "ses_m_55c" });
         await hooks.prompt({ sessionID: "ses_a_55c", prompt: { text: "audit plan" } });
         assert.equal(`${sess["ses_a_55c"].model.providerID}/${sess["ses_a_55c"].model.id}`, "nvidia/nvidia/nemotron-3-ultra-550b-a55b");
 
-        // 4. Auditor's nemotron hits HTTP 404 -> fallback skips deepseek AND mimo -> lands on hy
+        // 4. Auditor's nemotron hits HTTP 404 -> fallback skips deepseek (Maestro/Executor family) -> lands on mimo
         bus.broadcast({
           type: "session.execution.failed",
           data: {
@@ -1372,8 +1372,8 @@ test("55c: 3-way cross-family separation across Maestro, Executor, Auditor routi
         await new Promise((r) => setTimeout(r, 180));
         assert.equal(
           `${sess["ses_a_55c"].model.providerID}/${sess["ses_a_55c"].model.id}`,
-          "opencode/hy4-flash-free",
-          "55c: auditor fallback must skip both deepseek (maestro) and mimo (executor) and land on hy"
+          "opencode/mimo-v2.6-flash-free",
+          "55c: auditor fallback must skip deepseek (maestro/executor family) and land on mimo"
         );
       } finally {
         await disposePlugin(disp);
@@ -1484,8 +1484,8 @@ test("55d: /private propagates to child subagent sessions while normal sibling p
         assert.equal(sess["ses_norm_parent_55d"].model.providerID, "opencode");
         await subExec({ agent: "executor", background: true, prompt: "code" }, { sessionID: "ses_norm_parent_55d" });
         await hooks.prompt({ sessionID: "ses_norm_child_55d", prompt: { text: "implement" } });
-        // Normal child avoids Maestro's family ('hy' -> picks 'nv'), AND opencode/* remains permitted (no PRIVACY_MODE_BLOCKED).
-        assert.equal(sess["ses_norm_child_55d"].model.providerID, "nvidia", "55d: normal child avoids normal Maestro family ('hy')");
+        // Normal child executor may share Maestro's family ('hy') and stays on opencode without PRIVACY_MODE_BLOCKED
+        assert.equal(sess["ses_norm_child_55d"].model.providerID, "opencode", "55d: normal sibling child stays on opencode");
         assert.doesNotThrow(
           () => hooks["model.request"]({ sessionID: "ses_norm_child_55d", providerID: "opencode", model: { providerID: "opencode", id: "hy4-flash-free" }, headers: {} }),
           "55d: normal sibling child must NOT be privacy-blocked on opencode/*"
@@ -1498,5 +1498,396 @@ test("55d: /private propagates to child subagent sessions while normal sibling p
       else process.env.OPENCODE_CONFIG_DIR = prevCfg;
       if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE;
       else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    }
+  }));
+
+test("56a: retry hook skips cooldown on non-retryable errors and records redacted reason on retryable errors", () =>
+  withTempDir("ocf-56a-", async (tmp) => {
+    const cfg = path.join(tmp, "56a-cfg");
+    const proj = path.join(tmp, "56a-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify({
+        schema_version: 1,
+        forbidden_runtime_prefixes: [],
+        excluded_broken_models: {},
+        presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+        provider_policies: {
+          opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+        },
+        models: {
+          "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 80, executor: 85, auditor: 80 } },
+          "opencode/iceman-free": { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 80, executor: 82, auditor: 82 } },
+        },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 180,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429, 503],
+        fallback_models: ["opencode/flint-v1.1-free", "opencode/iceman-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=56a");
+      const disp = await mod.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async () => ({ agent: "maestro", model: { providerID: "opencode", id: "flint-v1.1-free" } }),
+          switchModel: async () => {},
+          prompt: async () => {},
+        },
+      });
+      try {
+        // Non-retryable error must NOT record cooldown
+        await hooks.retry({
+          sessionID: "ses_56a",
+          agent: "maestro",
+          model: { providerID: "opencode", id: "flint-v1.1-free" },
+          error: { status: 400, message: "temporary validation blip" },
+        });
+        const cdPath = path.join(cfg, "factory-auto-cooldown.state.json");
+        assert.equal(fs.existsSync(cdPath), false, "56a: non-retryable retry error must NOT record a cooldown");
+
+        // Retryable 429 error MUST record cooldown with redacted reason
+        await hooks.retry({
+          sessionID: "ses_56a",
+          agent: "maestro",
+          model: { providerID: "opencode", id: "flint-v1.1-free" },
+          error: { status: 429, type: "rate_limit", message: "Too many requests Bearer sk-secret12345678901234567890" },
+        });
+        assert.equal(fs.existsSync(cdPath), true, "56a: retryable 429 must record a cooldown");
+        const logPath = path.join(cfg, "factory-auto-router.log");
+        const lines = fs.readFileSync(logPath, "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+        const cdLog = lines.find((e) => e.event === "cooldown_recorded");
+        assert.ok(cdLog && typeof cdLog.reason === "string" && cdLog.reason.includes("http_429"), "56a: cooldown_recorded must include reason");
+        assert.ok(!cdLog.reason.includes("sk-secret12345678901234567890"), "56a: cooldown reason must be redacted");
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("56b: workspace-guard parses Markdown heading Deliverable Root identically to inline format", () =>
+  withTempDir("ocf-56b-", async (tmp) => {
+    const wgMod = await import(pathToFileURL(path.join(SRC, "lib", "workspace-guard.js")).href);
+    const parent = path.join(tmp, "Projects");
+    const target = path.join(parent, "my-app");
+    const workSlugDir = path.join(parent, ".opencode", "work", "my-app-slug");
+    fs.mkdirSync(target, { recursive: true });
+    fs.mkdirSync(workSlugDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(workSlugDir, "STATE.md"),
+      `# STATE\n\n## Deliverable Root\n${target}\n\n## Next Step\nbuild\n`,
+      "utf8"
+    );
+    const resolvedHeading = wgMod.resolveActiveProjectRoot({ launchDir: parent, workSlug: "my-app-slug" });
+    assert.equal(wgMod.normalizeFsPath(resolvedHeading), wgMod.normalizeFsPath(target));
+
+    const roots = wgMod.inspectWorkStateRoots(parent);
+    assert.equal(roots.length, 1);
+    assert.equal(wgMod.normalizeFsPath(roots[0].deliverableRoot), wgMod.normalizeFsPath(target));
+
+    // Inline format still works
+    fs.writeFileSync(
+      path.join(workSlugDir, "STATE.md"),
+      `# STATE\nDeliverable Root: ${target}\n`,
+      "utf8"
+    );
+    const resolvedInline = wgMod.resolveActiveProjectRoot({ launchDir: parent, workSlug: "my-app-slug" });
+    assert.equal(wgMod.normalizeFsPath(resolvedInline), wgMod.normalizeFsPath(target));
+  }));
+
+test("56d: sibling workspace instances share role families, parent-child /private, and dedupe fallback dispatches per attempt", () =>
+  withTempDir("ocf-56d-", async (tmp) => {
+    const cfg = path.join(tmp, "56d-cfg");
+    const projA = path.join(tmp, "56d-proj-a");
+    const projB = path.join(tmp, "56d-proj-b");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(projA, { recursive: true });
+    fs.mkdirSync(projB, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify({
+        schema_version: 1,
+        forbidden_runtime_prefixes: [],
+        excluded_broken_models: {},
+        presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+        provider_policies: {
+          "amd-tokenlab": { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          tokenharbor: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+        },
+        models: {
+          "amd-tokenlab/DeepSeek-V4-Flash": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 95, executor: 92, auditor: 80 } },
+          "tokenharbor/deepseek-v4.1-flash:free": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 88, executor: 85, auditor: 90 } },
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b": { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 82, executor: 82, auditor: 93 } },
+          "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 70, executor: 70, auditor: 82 } },
+        },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 120,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+        fallback_models: [
+          "tokenharbor/deepseek-v4.1-flash:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/hy4-flash-free",
+        ],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+    delete process.env.OPENCODE_PRIVACY_MODE;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const bus = makeEventBus();
+    const sess = {
+      "ses_m_56d": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_a_56d": { agent: "auditor", model: { providerID: "nvidia", id: "nvidia/nemotron-3.5-super-vl-120b-a12b" } },
+    };
+    const audDispatches = [];
+    const makeInst = async (mod, dir) => {
+      const h = {};
+      let subExec = null;
+      const d = await mod.default.setup({
+        location: { directory: dir },
+        session: {
+          hook: async (n, fn) => { h[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => {
+            if (sessionID === "ses_a_56d") audDispatches.push({ dir, model: `${model.providerID}/${model.id}` });
+            if (sess[sessionID]) sess[sessionID].model = model;
+          },
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async () => ({ metadata: { sessionID: "ses_a_56d", status: "running" }, output: { sessionID: "ses_a_56d", status: "running" } }),
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      return { hooks: h, subExec, dispose: d };
+    };
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=56d");
+      const instA = await makeInst(mod, projA);
+      const instB = await makeInst(mod, projB);
+      try {
+        // Instance A handles Maestro (/private + deepseek) and spawns Auditor child
+        await instA.hooks.prompt({ sessionID: "ses_m_56d", prompt: { text: "/private architect" } });
+        assert.equal(sess["ses_m_56d"].model.providerID, "amd-tokenlab");
+        await instA.subExec({ agent: "auditor", background: true, prompt: "audit" }, { sessionID: "ses_m_56d" });
+
+        // Instance B (never saw Maestro prompt or subagent spawn) MUST inherit child's /private state
+        assert.throws(
+          () => instB.hooks["model.request"]({ sessionID: "ses_a_56d", providerID: "opencode", model: { providerID: "opencode", id: "hy4-flash-free" }, headers: {} }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+
+        // Now add a non-deepseek, privacy-safe fallback candidate by cooling nemotron and triggering 503 simultaneously on BOTH instances
+        fs.writeFileSync(
+          path.join(cfg, "workflow", "allowlist.json"),
+          JSON.stringify({
+            schema_version: 1,
+            forbidden_runtime_prefixes: [],
+            excluded_broken_models: {},
+            presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+            provider_policies: {
+              "amd-tokenlab": { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+              tokenharbor: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+              nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+              opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+            },
+            models: {
+              "amd-tokenlab/DeepSeek-V4-Flash": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 95, executor: 92, auditor: 80 } },
+              "tokenharbor/deepseek-v4.1-flash:free": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 88, executor: 85, auditor: 90 } },
+              "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b": { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 82, executor: 82, auditor: 93 } },
+              "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 70, executor: 70, auditor: 82 } },
+            },
+          }),
+          "utf8"
+        );
+        audDispatches.length = 0;
+        bus.broadcast({
+          type: "session.execution.failed",
+          data: {
+            sessionID: "ses_a_56d",
+            agent: "auditor",
+            model: { providerID: "nvidia", id: "nvidia/nemotron-3.5-super-vl-120b-a12b" },
+            error: { status: 503, message: "Service unavailable" },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 200));
+
+        assert.equal(audDispatches.length, 1, `56d: sibling instances must dispatch ONLY ONCE per attempt, got ${JSON.stringify(audDispatches)}`);
+        assert.equal(audDispatches[0].model, "opencode/hy4-flash-free", "56d: winning dispatch must skip Maestro's deepseek family");
+      } finally {
+        await disposePlugin(instA.dispose);
+        await disposePlugin(instB.dispose);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+      if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE;
+      else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    }
+  }));
+
+test("56e: /stop cancels running background auditor and executor, releases locks, and preserves .opencode/work artifacts", () =>
+  withTempDir("ocf-56e-", async (tmp) => {
+    const cfg = path.join(tmp, "56e-cfg");
+    const proj = path.join(tmp, "56e-proj");
+    const workDir = path.join(proj, ".opencode", "work", "demo-stop-slug");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(workDir, { recursive: true });
+    const stateFile = path.join(workDir, "STATE.md");
+    fs.writeFileSync(stateFile, "# STATE\nPhase 0 IN_PROGRESS\n", "utf8");
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify({
+        schema_version: 1,
+        forbidden_runtime_prefixes: [],
+        excluded_broken_models: {},
+        presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+        provider_policies: {
+          opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+        },
+        models: {
+          "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 85, executor: 85, auditor: 85 } },
+        },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429],
+        fallback_models: ["opencode/flint-v1.1-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    const interrupted = [];
+    let subExec = null;
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=56e");
+      const disp = await mod.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async () => ({ agent: "maestro", model: { providerID: "opencode", id: "flint-v1.1-free" } }),
+          switchModel: async () => {},
+          prompt: async () => {},
+          interrupt: async ({ sessionID }) => { interrupted.push(sessionID); return { interrupted: true }; },
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async (input) => {
+                const cid = input.agent === "executor" ? "ses_stop_exec" : "ses_stop_aud";
+                return { metadata: { sessionID: cid, status: "running" }, output: { sessionID: cid, status: "running" } };
+              },
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+      });
+      try {
+        await subExec({ agent: "executor", background: true, prompt: "code" }, { sessionID: "ses_stop_parent" });
+        await subExec({ agent: "auditor", background: true, prompt: "audit" }, { sessionID: "ses_stop_parent" });
+        const lockFile = path.join(cfg, "factory-executor-lock.state.json");
+        assert.ok(fs.existsSync(lockFile), "56e: executor lock must exist while executor runs");
+
+        await hooks.prompt({ sessionID: "ses_stop_parent", prompt: { text: "/stop" } });
+
+        assert.ok(interrupted.includes("ses_stop_aud"), "56e: /stop must interrupt active auditor child");
+        assert.ok(interrupted.includes("ses_stop_exec"), "56e: /stop must interrupt active executor child");
+        assert.equal(fs.existsSync(lockFile), false, "56e: /stop must release executor lock immediately");
+        assert.equal(fs.readFileSync(stateFile, "utf8"), "# STATE\nPhase 0 IN_PROGRESS\n", "56e: /stop must preserve STATE.md untouched");
+
+        // Follow-up spawns must succeed immediately (zero residual lock / auditor slot leak)
+        const rExec = await subExec({ agent: "executor", background: true, prompt: "resume code" }, { sessionID: "ses_stop_parent" });
+        const rAud = await subExec({ agent: "auditor", background: true, prompt: "resume audit" }, { sessionID: "ses_stop_parent" });
+        assert.equal(rExec.metadata.sessionID, "ses_stop_exec");
+        assert.equal(rAud.metadata.sessionID, "ses_stop_aud");
+
+        const logLines = fs.readFileSync(path.join(cfg, "factory-auto-router.log"), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+        const stopLog = logLines.find((e) => e.event === "workflow_stopped_by_user");
+        assert.ok(stopLog && stopLog.cancelledReadOnly >= 1 && stopLog.cancelledExecutors >= 1, "56e: must log workflow_stopped_by_user with counts");
+
+        // Post-reload scenario: pre-existing same-session disk lockfile with no in-memory lease
+        fs.writeFileSync(
+          lockFile,
+          JSON.stringify({ leaseId: "disk-only", sessionID: "ses_disk_parent", parentSessionID: "ses_disk_parent", childSessionID: "ses_disk_child", pid: process.pid }),
+          "utf8"
+        );
+        await hooks.prompt({ sessionID: "ses_disk_parent", prompt: { text: "/stop" } });
+        assert.equal(fs.existsSync(lockFile), false, "56e: /stop must clear same-session disk lock even without an in-memory lease");
+        assert.ok(interrupted.includes("ses_disk_child"), "56e: /stop must interrupt disk-lock child session");
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
     }
   }));

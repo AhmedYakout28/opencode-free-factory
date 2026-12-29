@@ -99,7 +99,8 @@ $requiredFiles = @(
     'commands\resume.md',
     'commands\brainstorm.md',
     'commands\factory-status.md',
-    'commands\private.md'
+    'commands\private.md',
+    'commands\stop.md'
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {

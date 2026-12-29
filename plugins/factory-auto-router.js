@@ -1053,6 +1053,9 @@ export default {
         pluginInitiatedSwitches: new Map(),
         recentAutoRestores: new Map(),
         activeBackgroundChildren: new Map(),
+        privateSessions: new Set(),
+        childToParentSession: new Map(),
+        sessionRoleFamilies: new Map(),
       };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
     } else {
@@ -1060,6 +1063,9 @@ export default {
       if (!sharedDedup.pluginInitiatedSwitches) sharedDedup.pluginInitiatedSwitches = new Map();
       if (!sharedDedup.recentAutoRestores) sharedDedup.recentAutoRestores = new Map();
       if (!sharedDedup.activeBackgroundChildren) sharedDedup.activeBackgroundChildren = new Map();
+      if (!sharedDedup.privateSessions) sharedDedup.privateSessions = new Set();
+      if (!sharedDedup.childToParentSession) sharedDedup.childToParentSession = new Map();
+      if (!sharedDedup.sessionRoleFamilies) sharedDedup.sessionRoleFamilies = new Map();
     }
     const recentCooldownRecords = sharedDedup.recentCooldownRecords;
     const recentDispatches = sharedDedup.recentDispatches;
@@ -1067,6 +1073,9 @@ export default {
     const pluginInitiatedSwitches = sharedDedup.pluginInitiatedSwitches;
     const recentAutoRestores = sharedDedup.recentAutoRestores;
     const activeBackgroundChildren = sharedDedup.activeBackgroundChildren;
+    const privateSessions = sharedDedup.privateSessions;
+    const childToParentSession = sharedDedup.childToParentSession;
+    const sessionRoleFamilies = sharedDedup.sessionRoleFamilies;
     const pruneSharedSwitchMap = (map, nowMs) => {
       if (map.size > 256) {
         for (const [k, v] of map.entries()) {
@@ -1095,10 +1104,7 @@ export default {
     const recentAgentSwitches = new Map();
     const autoPendingRestoreFrom = new Map();
     const lastAutoSelectedAt = new Map();
-    const privateSessions = new Set();
     const inheritedAutoChildren = new Map();
-    const childToParentSession = new Map();
-    const sessionRoleFamilies = new Map();
     const isSessionPrivate = (sessionID) => {
       if (!sessionID) return false;
       if (privateSessions.has(sessionID)) return true;
@@ -1141,7 +1147,7 @@ export default {
     const getExcludedFamiliesForSession = (sessionID, agentOrRole) => {
       if (!sessionID) return [];
       const role = mapAgentToRole(agentOrRole || "build");
-      if (role !== "auditor" && role !== "executor") return [];
+      if (role !== "auditor") return [];
       const inherited = inheritedAutoChildren.get(sessionID);
       const rootId =
         childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || sessionID;
@@ -1149,13 +1155,10 @@ export default {
         ...(sessionRoleFamilies.get(rootId) || {}),
         ...(sessionRoleFamilies.get(sessionID) || {}),
       };
-      if (role === "auditor") {
-        const out = [];
-        if (merged.executor) out.push(merged.executor);
-        if (merged.maestro && !out.includes(merged.maestro)) out.push(merged.maestro);
-        return out;
-      }
-      return merged.maestro ? [merged.maestro] : [];
+      const out = [];
+      if (merged.executor) out.push(merged.executor);
+      if (merged.maestro && !out.includes(merged.maestro)) out.push(merged.maestro);
+      return out;
     };
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
@@ -1979,7 +1982,27 @@ export default {
         entry.agent = effAgent;
         entry.role = mapAgentToRole(effAgent);
       }
-      if (reason) entry.reason = reason;
+      let effReason = reason;
+      if (!effReason && errorObj) {
+        const partsReason = [];
+        if (typeof errorObj === "object") {
+          const stCode = errorObj.status ?? errorObj.statusCode ?? (errorObj.data && (errorObj.data.status ?? errorObj.data.statusCode));
+          if (stCode !== undefined && stCode !== null && stCode !== "") partsReason.push(`http_${stCode}`);
+          if (typeof errorObj.type === "string" && errorObj.type.trim()) partsReason.push(errorObj.type.trim());
+          if (typeof errorObj.message === "string" && errorObj.message.trim()) partsReason.push(errorObj.message.trim().slice(0, 100));
+        } else if (typeof errorObj === "string" && errorObj.trim()) {
+          partsReason.push(errorObj.trim().slice(0, 100));
+        }
+        if (partsReason.length > 0) {
+          const rawReason = partsReason.join(": ").slice(0, 140);
+          try {
+            effReason = String(redactTelemetryValue(rawReason));
+          } catch {
+            effReason = rawReason;
+          }
+        }
+      }
+      if (effReason) entry.reason = effReason;
       appendAutoLog(configRoot, entry);
       return rec;
     };
@@ -2269,16 +2292,20 @@ export default {
           const keySuffix = chosen.selectedKeyId ? `:key=${chosen.selectedKeyId}` : "";
           const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${effectiveModel}${keySuffix}`;
           const globalDispatchKey = `${sessionID}::${dispatchKey}`;
+          const attemptDispatchKey = `${sessionID}::attempt:${nextAttempt}`;
           const nowDispatchMs = Date.now();
           const prevGlobalDispatch = recentDispatches.get(globalDispatchKey);
+          const prevAttemptDispatch = recentDispatches.get(attemptDispatchKey);
           if (
             st.lastDispatchKey === dispatchKey ||
-            (prevGlobalDispatch && nowDispatchMs - prevGlobalDispatch < 10000)
+            (prevGlobalDispatch && nowDispatchMs - prevGlobalDispatch < 10000) ||
+            (prevAttemptDispatch && nowDispatchMs - prevAttemptDispatch < 10000)
           ) {
             st.pending = null;
             return;
           }
           recentDispatches.set(globalDispatchKey, nowDispatchMs);
+          recentDispatches.set(attemptDispatchKey, nowDispatchMs);
           if (recentDispatches.size > 128) {
             for (const [k, ts] of recentDispatches.entries()) {
               if (!ts || nowDispatchMs - ts > 60000) recentDispatches.delete(k);
@@ -2311,6 +2338,7 @@ export default {
             });
           } catch (err) {
             recentDispatches.delete(globalDispatchKey);
+            recentDispatches.delete(attemptDispatchKey);
             st.pending = null;
             st.awaitingExecution = false;
             st.awaitingExecutionUntilMs = 0;
@@ -2328,6 +2356,7 @@ export default {
           }
           if (!switchRes || !switchRes.switched) {
             recentDispatches.delete(globalDispatchKey);
+            recentDispatches.delete(attemptDispatchKey);
             st.pending = null;
             st.awaitingExecution = false;
             st.awaitingExecutionUntilMs = 0;
@@ -2627,6 +2656,15 @@ export default {
               ? activeKey.keyId
               : null;
 
+          const retryable = isRetryableFallbackError(
+            input && input.error ? input.error : "",
+            fallbackConfig.retry_on_errors,
+            fallbackConfig.retryable_error_patterns
+          );
+          if (!retryable) {
+            return;
+          }
+
           recordCooldownDeduplicated({
             sessionID: input && input.sessionID,
             agent: (input && input.agent) || "",
@@ -2640,13 +2678,7 @@ export default {
           if (isProjectFallbackDisabled(projectDir) || fallbackConfig.enabled === false) {
             return;
           }
-
-          const retryable = isRetryableFallbackError(
-            input && input.error ? input.error : "",
-            fallbackConfig.retry_on_errors,
-            fallbackConfig.retryable_error_patterns
-          );
-          if (!retryable || !input || !input.sessionID) return;
+          if (!input || !input.sessionID) return;
 
           const st = getSessionState(input.sessionID, input.agent || "build", curModelStr);
           if (isSessionRecoveryCapExceeded(st, fallbackConfig, input.sessionID, configRoot)) {
@@ -2804,6 +2836,110 @@ export default {
           // Opt-in per-session /private toggle (normal sessions stay on all admitted $0 providers)
           if (input && input.sessionID && typeof promptRawText === "string") {
             const trimmedCmd = promptRawText.trim();
+            // Safe user-initiated /stop handler: cancel children, release executor leases, clear timers, keep artifacts intact.
+            const isStopCmd =
+              /^\/stop(?:\s|$)/i.test(trimmedCmd) ||
+              /^#\s+`?\/stop`?\s+[\u2014-]\s+Safe Workflow Stop/i.test(trimmedCmd);
+            if (isStopCmd) {
+              const parentSid = input.sessionID;
+              const affectedChildren = new Set();
+              for (const [cid, pSid] of childToParentSession.entries()) {
+                if (pSid === parentSid) affectedChildren.add(cid);
+              }
+              for (const [cid, entry] of activeBackgroundChildren.entries()) {
+                if (entry && entry.parentSessionID === parentSid) affectedChildren.add(cid);
+              }
+              const cancelledReadOnly = await cancelReadOnlyChildrenForParent(parentSid, "user_stop");
+              const matchingLeases = [];
+              const seenLeaseIds = new Set();
+              for (const [cid, lease] of backgroundExecutorLeases.entries()) {
+                if (!lease || seenLeaseIds.has(lease.leaseId)) continue;
+                if (lease.parentSessionID === parentSid || lease.sessionID === parentSid || affectedChildren.has(cid)) {
+                  seenLeaseIds.add(lease.leaseId);
+                  matchingLeases.push({ cid, lease });
+                }
+              }
+              const activeLease = executorGuard.getActiveLease();
+              if (
+                activeLease &&
+                !seenLeaseIds.has(activeLease.leaseId) &&
+                (activeLease.parentSessionID === parentSid ||
+                  activeLease.sessionID === parentSid ||
+                  affectedChildren.has(activeLease.childSessionID))
+              ) {
+                seenLeaseIds.add(activeLease.leaseId);
+                matchingLeases.push({ cid: activeLease.childSessionID || "", lease: activeLease });
+              }
+              let cancelledExecutors = 0;
+              for (const { cid, lease } of matchingLeases) {
+                const targetChild = cid || lease.childSessionID || "";
+                if (targetChild) affectedChildren.add(targetChild);
+                if (targetChild && ctx.session && typeof ctx.session.interrupt === "function") {
+                  try {
+                    await ctx.session.interrupt({ sessionID: targetChild, resume: false }, { signal: controller.signal });
+                  } catch {}
+                }
+                await finalizeLease(lease, targetChild ? [targetChild] : [], "interrupted");
+                cancelledExecutors++;
+              }
+              if (executorLockPath && fs.existsSync(executorLockPath)) {
+                try {
+                  const disk = JSON.parse(fs.readFileSync(executorLockPath, "utf8"));
+                  if (
+                    disk &&
+                    typeof disk === "object" &&
+                    (disk.parentSessionID === parentSid || disk.sessionID === parentSid)
+                  ) {
+                    const diskChild = typeof disk.childSessionID === "string" ? disk.childSessionID.trim() : "";
+                    if (diskChild) {
+                      affectedChildren.add(diskChild);
+                      if (ctx.session && typeof ctx.session.interrupt === "function") {
+                        try {
+                          await ctx.session.interrupt(
+                            { sessionID: diskChild, resume: false },
+                            { signal: controller.signal }
+                          );
+                        } catch {}
+                      }
+                    }
+                    const diskPid = Number(disk.pid);
+                    if (diskPid === process.pid || !Number.isInteger(diskPid) || !isPidAlive(diskPid)) {
+                      fs.unlinkSync(executorLockPath);
+                      cancelledExecutors++;
+                    }
+                  }
+                } catch {}
+              }
+              for (const cid of affectedChildren) {
+                activeBackgroundChildren.delete(cid);
+                const cSt = fallbackSessions.get(cid);
+                if (cSt) {
+                  clearSessionTimer(cSt);
+                  cSt.pending = null;
+                  cSt.active = false;
+                  cSt.cancelled = true;
+                  cSt.awaitingExecution = false;
+                  cSt.awaitingExecutionUntilMs = 0;
+                }
+              }
+              const pSt = fallbackSessions.get(parentSid);
+              if (pSt) {
+                clearSessionTimer(pSt);
+                pSt.pending = null;
+                pSt.active = false;
+                pSt.cancelled = true;
+                pSt.awaitingExecution = false;
+                pSt.awaitingExecutionUntilMs = 0;
+              }
+              appendAutoLog(configRoot, {
+                event: "workflow_stopped_by_user",
+                sessionID: parentSid,
+                cancelledReadOnly,
+                cancelledExecutors,
+                affectedChildren: affectedChildren.size,
+              });
+            }
+            // Opt-in per-session /private toggle (normal sessions stay on all admitted $0 providers)
             const isExpandedPrivateCmd = /^#\s+`?\/private`?\s+[\u2014-]\s+Per-Session Privacy Mode/i.test(trimmedCmd);
             if (isExpandedPrivateCmd) {
               const reqMatch = trimmedCmd.match(/Mode request:\s*`?([^\r\n`]*)`?/i);
@@ -2996,12 +3132,10 @@ export default {
                 });
                 return;
               }
+              recordRoleFamily(input.sessionID, (session && session.agent) || "", curBase, admState.allowlist);
             }
             const { text, fileCount } = extractPromptText(input.prompt);
             const staticAgent = (session && session.agent) || "";
-            if (curBase) {
-              recordRoleFamily(input.sessionID, staticAgent, curBase, admState.allowlist);
-            }
             const supportedVariants = curBase ? availableModels.get(curBase) : null;
             const adaptive = resolveAdaptiveExecutorEffort({
               agent: staticAgent,
@@ -4758,10 +4892,7 @@ export default {
       recentAgentSwitches.clear();
       autoPendingRestoreFrom.clear();
       lastAutoSelectedAt.clear();
-      privateSessions.clear();
       inheritedAutoChildren.clear();
-      childToParentSession.clear();
-      sessionRoleFamilies.clear();
       sessionBindings.clear();
       sessionSelectedKeys.clear();
       providerKeyCursor.clear();

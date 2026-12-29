@@ -573,7 +573,7 @@ const avail = new Map([
   ["opencode/deepseek-v4.1-flash-free", new Set(["low", "high", "max"])],
   ["opencode/flint-v1.1-free", new Set(["low", "medium", "high", "xhigh", "max"])],
   ["opencode/iceman-free", new Set([])],
-  ["nvidia/nvidia/nemotron-3-ultra-550b-a55b", new Set(["none", "medium", "high"])],
+  ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["none", "medium", "high"])],
   ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
   ["tokenharbor/deepseek-v4.1-flash:free", new Set(["low", "high", "max"])],
   ["google/gemini-3.5-flash-lite", new Set(["low", "medium"])],
@@ -625,6 +625,7 @@ assert.equal(computeDesiredEffort("auditor", "complex", "medium"), "medium");
 const cool = new Map([
   ["provider:opencode", Date.now() + 60000],
   ["tokenharbor/deepseek-v4.1-flash:free", Date.now() + 60000],
+  ["inferx/Qwen3-Coder-Next-FP8", Date.now() + 60000],
 ]);
 const rAuditorFallback = selectOptimalRoute({
   agent: "auditor",
@@ -635,7 +636,7 @@ const rAuditorFallback = selectOptimalRoute({
   availableModels: avail,
   cooldownMap: cool,
 });
-assert.equal(rAuditorFallback.baseId, "nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+assert.equal(rAuditorFallback.baseId, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
 assert.equal(rAuditorFallback.desiredEffort, "medium");
 assert.equal(rAuditorFallback.variant, "medium");
 
