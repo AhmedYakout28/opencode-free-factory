@@ -893,7 +893,7 @@ if ($Json) {
     Write-Host ("ProjectDir : {0}" -f $report.runtime.projectDir)
     Write-Host ("Runtime    : PS={0} | Node={1} | OpenCode={2}" -f $report.runtime.powershell, $(if ($nodeVersion) { $nodeVersion } else { 'N/A' }), $(if ($cliVersion) { $cliVersion } else { 'Offline/Skipped' }))
     Write-Host ("Preset     : {0} (global chain={1} | dcp={2})" -f $activePreset, $globalChainLen, $(if ($dcpMaxContext) { $dcpMaxContext } else { 'N/A' }))
-    Write-Host ("Primaries  : maestro={0} | executor={1} | auditor={2}" -f $primaries['maestro'], $primaries['executor'], $primaries['auditor'])
+    Write-Host ("Primaries  : planner(maestro)={0} | coder(executor)={1} | reviewer(auditor)={2}" -f $primaries['maestro'], $primaries['executor'], $primaries['auditor'])
     Write-Host ("Lease      : active={0} stale={1} agent={2} pid={3}" -f $leaseSummary.active, $leaseSummary.stale, $(if ($leaseSummary.agent) { $leaseSummary.agent } else { '-' }), $(if ($leaseSummary.pid) { $leaseSummary.pid } else { '-' }))
     Write-Host ("Cooldowns  : {0} active" -f $activeCooldowns.Count)
     foreach ($cd in $activeCooldowns) {
@@ -915,7 +915,7 @@ if ($Json) {
         $eTok = if ($sessionUsage.byRole.Contains('executor')) { $sessionUsage.byRole['executor'].totalTokens } else { 0 }
         $aTok = if ($sessionUsage.byRole.Contains('auditor')) { $sessionUsage.byRole['auditor'].totalTokens } else { 0 }
         $oTok = if ($sessionUsage.byRole.Contains('other')) { $sessionUsage.byRole['other'].totalTokens } else { 0 }
-        Write-Host ("SessionTok : {0} | total={1} tok (maestro={2} executor={3} auditor={4} other={5} | children={6})" -f $sessionUsage.sessionID, $sessionUsage.totals.totalTokens, $mTok, $eTok, $aTok, $oTok, $sessionUsage.childSessionCount)
+        Write-Host ("SessionTok : {0} | total={1} tok (planner={2} coder={3} reviewer={4} other={5} | children={6})" -f $sessionUsage.sessionID, $sessionUsage.totals.totalTokens, $mTok, $eTok, $aTok, $oTok, $sessionUsage.childSessionCount)
         Write-Host ("PaidEquiv  : ~`${0:F4} est. saved ({1}) | `$0.0000 actual DB cost" -f $sessionUsage.paidEquivalent.estimatedUsd, $sessionUsage.paidEquivalent.referenceTier)
     } else {
         Write-Host ("SessionTok : {0} | n/a (no numeric token events)" -f $(if ($sessionUsage.sessionID) { $sessionUsage.sessionID } else { 'none' }))

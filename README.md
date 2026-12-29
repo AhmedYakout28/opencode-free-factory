@@ -20,9 +20,9 @@
 ## Core Overview
 
 **3-Role Cross-Family Crew (`agents/*.md`)**:
-- **`maestro`** (*Planner/Orchestrator*): Strictly read-only outside `.opencode/work/**`; triages tasks, caps plans at `<= 150` lines, and delegates all edits.
+- **`maestro`** (*Planner* — primary mode `Maestro`): Strictly read-only outside `.opencode/work/**`; triages tasks, caps plans at `<= 150` lines, and delegates all edits.
 - **`executor`** (*Coder*): Single-writer phase implementer running tests and Browser QA with adaptive effort.
-- **`auditor`** (*Independent Verifier*): Separate model family that re-runs checks, reviews the real `git diff`, and blocks fake `PASS` claims (1-strike fix cap).
+- **`auditor`** (*Reviewer*): Separate model family that re-runs checks, reviews the real `git diff`, and blocks fake `PASS` claims (1-strike fix cap).
 
 **What runs under the hood**:
 - **Smart Routing & Failover (`plugins/factory-auto-router.js`)**: `opencode/auto` picks the best healthy `$0/0` model per role, persists `retryAfterMs` cooldowns (`3m`–`12h`), pre-empts providers at `>= 90%` daily quota, and keeps `Auto` sticky after every turn.
