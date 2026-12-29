@@ -2352,6 +2352,21 @@ export default {
       st.timer.unref?.();
     };
 
+    const restoreAutoBadgeIfSticky = (sessionID) => {
+      if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
+      const activeSt = fallbackSessions.get(sessionID);
+      if (activeSt && (activeSt.dispatch || activeSt.pending)) return;
+      if (ctx.session && typeof ctx.session.switchModel === "function") {
+        autoSessions.set(sessionID, `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`);
+        void Promise.resolve(
+          ctx.session.switchModel({
+            sessionID,
+            model: { providerID: AUTO_PROVIDER_ID, id: AUTO_MODEL_ID },
+          })
+        ).catch(() => {});
+      }
+    };
+
     if (ctx.provider && typeof ctx.provider.transform === "function") {
       registrations.push(
         await ctx.provider.transform((editor) => {
@@ -2373,18 +2388,35 @@ export default {
 
           const oc = editor.get(AUTO_PROVIDER_ID);
           if (!oc || !oc.models) return;
+          const isZeroCostModel = (m) =>
+            Boolean(
+              m &&
+                Array.isArray(m.cost) &&
+                (m.cost.length === 0 ||
+                  m.cost.every((c) => c && Number(c.input) === 0 && Number(c.output) === 0))
+            );
           const existing = Array.from(oc.models.values()).filter((m) => m.id !== AUTO_MODEL_ID);
           const sample =
             oc.models.get("deepseek-v4.1-flash-free") ||
-            existing.find((m) => m.id.endsWith("-free") && Array.isArray(m.cost) && m.cost.length === 0) ||
+            existing.find((m) => m.id.endsWith("-free") && isZeroCostModel(m)) ||
             existing[0];
           if (!sample) return;
+
+          const zeroCost =
+            Array.isArray(sample.cost) && sample.cost.length > 0 && isZeroCostModel(sample)
+              ? sample.cost.map((c) => ({
+                  ...c,
+                  ...(c.cache && typeof c.cache === "object" ? { cache: { ...c.cache } } : {}),
+                }))
+              : [{ input: 0, output: 0, cache: { read: 0, write: 0 } }];
 
           const autoModel = {
             ...sample,
             id: AUTO_MODEL_ID,
+            modelID: AUTO_MODEL_ID,
+            providerID: AUTO_PROVIDER_ID,
             name: "Auto (Free Factory - Best per Role & Effort)",
-            cost: [],
+            cost: zeroCost,
             enabled: true,
             status: "active",
             variants: Array.isArray(sample.variants) ? [...sample.variants] : [],
@@ -3388,6 +3420,8 @@ export default {
                   }
                   if (event.type === "session.deleted") {
                     cleanupSessionState(sessionID);
+                  } else if (event.type === "session.idle") {
+                    restoreAutoBadgeIfSticky(sessionID);
                   }
                   continue;
                 }
@@ -3676,6 +3710,9 @@ export default {
                   finalizeLease(bgLease, [sessionID], "success");
                 }
                 releaseReadOnlyByChild(sessionID);
+                if (event.type === "session.idle") {
+                  restoreAutoBadgeIfSticky(sessionID);
+                }
               }
             }
           } catch {

@@ -28,4 +28,4 @@ Load the matching skill via the `skill` tool automatically at the start of the r
 | Sensitive session via `/private` (opt-in) | `private-mode` | Restricts that session to `trains_on_data: false` free providers only (normal sessions use all admitted `$0` providers) |
 
 ## Local & Community Skills
-Running `.\workflow\deploy.ps1` bundles all 11 core skills directly in `skills/`, reuses already-installed skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate downloads), injects active local skills into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.
+Running `.\workflow\deploy.ps1` bundles all 17 core skills directly in `skills/`, reuses already-installed skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate downloads), injects active local skills into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.
