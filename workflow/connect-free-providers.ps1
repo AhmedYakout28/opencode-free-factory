@@ -499,7 +499,7 @@ function Test-StoredProviderKey {
         [string]$SampleModel,
         [string[]]$ExtraArgs = @()
     )
-    $argsList = @('run', '--auto', '--archived', '--format', 'json', '-m', $SampleModel, 'Reply with the single word PONG and nothing else.')
+    $argsList = @('run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', $SampleModel, 'Reply with the single word PONG and nothing else.')
     if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
         $argsList += $ExtraArgs
     }

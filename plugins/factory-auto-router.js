@@ -2307,7 +2307,7 @@ export default {
           const keySuffix = chosen.selectedKeyId ? `:key=${chosen.selectedKeyId}` : "";
           const dispatchKey = `${nextAttempt}:${chosen.failedModel || ""}->${effectiveModel}${keySuffix}`;
           const globalDispatchKey = `${sessionID}::${dispatchKey}`;
-          const attemptDispatchKey = `${sessionID}::attempt:${nextAttempt}`;
+          const attemptDispatchKey = `${sessionID}::attempt:${nextAttempt}:${chosen.failedModel || ""}`;
           const nowDispatchMs = Date.now();
           const prevGlobalDispatch = recentDispatches.get(globalDispatchKey);
           const prevAttemptDispatch = recentDispatches.get(attemptDispatchKey);
@@ -4064,7 +4064,12 @@ export default {
                   st.stepStartedAtMs = 0;
                   st.fallbackStartedAtMs = 0;
                   st.attemptCount = 0;
+                  st.lastDispatchKey = "";
                   st.triedBaseIds.clear();
+                  const dispatchResetPrefix = `${sessionID}::`;
+                  for (const dk of [...recentDispatches.keys()]) {
+                    if (dk.startsWith(dispatchResetPrefix)) recentDispatches.delete(dk);
+                  }
                   const sessBind = sessionBindings.get(sessionID);
                   let stepProvider = null;
                   if (st.currentModel && st.currentModel.includes("/")) {

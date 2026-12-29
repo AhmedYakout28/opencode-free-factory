@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.6.3
+# OpenCode Free Factory v2.7.2
 
 > **Free models, with proof — not promises.**
 > Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
@@ -7,15 +7,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2047%20Node%20Tests-informational.svg)](#documentation--regression-suite)
 
-[Problems It Solves](#problems-it-solves) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
+[Problems It Solves](#problems-it-solves) · [What's New in v2.7](#whats-new-in-v27) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
 ---
 
 ## Problems It Solves
 
-| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.4 Solves It |
+| Real-World Problem | Why Typical Free/Multi-Agent Setups Break | How OpenCode Free Factory v2.7 Solves It |
 |---|---|---|
 | **1. `429` & Daily Quota Loops** | Agents hammer a rate-limited provider on every subagent spawn and ignore server `retryAfterMs` windows | **`factory-auto-router.js`** (`lib/cooldown-fallback.js`) owns unified round-robin failover across `opencode-fallback.jsonc`, persists server `retryAfterMs` lockouts (`3m`–`12h`), and pre-empts subagents & compaction child sessions |
 | **2. Surprise Overages & Silent Paid Downgrades** | Routers silently fall back to paid models or usage-billed tiers (`github-copilot`, `google`, card-backed endpoints) | **Strict Fail-Closed Allowlist (`workflow/allowlist.json`)** defaults to `strict-free-no-copilot` (`$0/0` only), gates non-zero classes behind explicit env vars, and throws **`NoHealthyRouteError`** if all healthy routes are cooled |
@@ -29,7 +29,7 @@
 ## Key Features
 
 - **Lean 3-Role Cross-Family Crew (`agents/*.md`)**:
-  - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate (ingesting `00-spec.md` when created via `/brainstorm`), and a hard `<= 150`-line plan cap (`edit: deny` outside `.opencode/work/**`, `shell: deny`).
+  - **`maestro`** (*Orchestrator + Planner*): Runs Step-0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`), Workspace & Ambiguity Safety Gate (ingesting `00-spec.md` when created via `/brainstorm`), and a hard `<= 150`-line plan cap (strictly read-only outside `.opencode/work/**`: `edit: deny` except work artifacts, `shell: deny` except read-only `git status`/`git diff`/`git log` and factory helpers `workspace-snapshot.js`, `verification-receipt.js`, `status-footer.js`; all code edits delegated to `executor`).
   - **`executor`** (*Coder*): Defaults to `opencode/flint-v1.1-free` (with adaptive `#medium`/`#high` effort and fast `p95`-aware fallback under `opencode/auto`), implements one phase cleanly under `Single-Writer` locking, executes Contract-First `Acceptance Checks` (including `workflow/browser-qa.mjs`), and calls `prune` proactively.
   - **`auditor`** (*Critic + Verifier*): Independent cross-family reviewer (`opencode/iceman-free`, `edit: deny` outside `.opencode/work/**`, capped at max `1` concurrent auditor) conducting 1-pass plan critique, independent re-execution of `Acceptance Checks`, semantic `git diff` auditing, and rejection of fake/literal-only assertions.
 - **Unified Router, Round-Robin Failover & Runtime Guards (`plugins/factory-auto-router.js` + `lib/*`)**:
@@ -40,10 +40,20 @@
   - Zero-dependency Node >= 22 Chrome DevTools Protocol (CDP) runner (`--dir <dist-or-root>` ephemeral `127.0.0.1` server or `--url <local-url>`) verifying console/runtime errors, HTTP >= 400 / failed requests, broken `<img>` tags, horizontal overflow, optional `--expect-rtl`, and `--click` / `--assert-selector` / `--assert-text` checks.
 - **Context Pruning (`opencode.json`)**:
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
-- **18-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
+- **24-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
   - Safely imports API keys without printing secrets (including **Google AI Studio** opt-in behind explicit free-tier & billing-disabled confirmation), probes candidate models live before admission (`pending_unverified_candidates` isolation), classifies policies accurately (`free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.), and ranks chains per role.
 - **Role-Mapped Selective Skill Router + 17 Bundled Core Skills + Zero-Duplicate Community Bridge (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
   - Bundles **17** lean core skills directly inside `skills/` (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`, `private-mode`, `grilling`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`, `anthropic-hillclimb`, `design-hillclimb`, `rtk`, `caveman`, `graphify`, `superpowers`), automatically links already-installed local skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate re-downloads), selects `1–4` role-appropriate skills at runtime, and supports `/private` for opt-in per-session privacy (`trains_on_data: false` providers only; normal sessions use all admitted `$0` free providers).
+
+---
+
+## What's New in `v2.7`
+
+| Release | Delivered Capabilities | Key Files |
+|---|---|---|
+| **`v2.7.0` — Quota-Wave Chains & Scarce-Quota Protection** | Benchmark-calibrated `role_scores` + `quota_tier` (`high` vs `scarce` vs `trial`), Wave 0/Wave 1 chain ordering (concrete models before auto-routers), fixed `family` tags, and `highHeadroom` filter ordered before `slowExecutorP95` (`57a`) | [`workflow/allowlist.json`](./workflow/allowlist.json), [`workflow/common.ps1`](./workflow/common.ps1), [`plugins/factory-auto-router.js`](./plugins/factory-auto-router.js) |
+| **`v2.7.1` — Read-Only Maestro, Helper Policy & 5 Live-Verified Models** | Strictly read-only `maestro` (`git status/diff/log` + factory helpers only; all edits delegated to `executor`), expanded read-only `checkFactoryRuntimeAssetPolicy`, `vaaya`/`ovhcloud`/`cloudflare-ai` added to wizard (Orders 22–24), `/stop` command, and 5 `--standalone` live-verified `cost=0` models across `aihubmix` (`coding-glm-5.3-free`, `coding-glm-5.3-flash-free`, `coding-glm-5.2-free`) and `agnes` (`agnes-3.0-flash`, `agnes-2.5-flash`, `trains_on_data: true`) | [`agents/maestro.md`](./agents/maestro.md), [`lib/workspace-guard.js`](./lib/workspace-guard.js), [`workflow/connect-free-providers.ps1`](./workflow/connect-free-providers.ps1), [`opencode-fallback.jsonc`](./opencode-fallback.jsonc) |
+| **`v2.7.2` — Isolated Probing & Full CI Fix** | Added `--standalone` immediately after `run` in `sync-providers.ps1` & `connect-free-providers.ps1` (prevents background daemon self-blocks while keeping `%1=="run"` mock CLI compatibility); fixed `attemptDispatchKey` step-reset regression in `factory-auto-router.js` (Suite 32) | [`workflow/sync-providers.ps1`](./workflow/sync-providers.ps1), [`workflow/connect-free-providers.ps1`](./workflow/connect-free-providers.ps1), [`plugins/factory-auto-router.js`](./plugins/factory-auto-router.js) |
 
 ---
 
@@ -99,7 +109,7 @@ flowchart TD
 
 | Verification Layer | Measured Coverage & Observed Result | Evidence Source |
 |---|---|---|
-| **Automated Regression Suite (`v2.5`)** | **`46 / 46` isolated test suites** (`50` managed files verified across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, post-audit hardening, output compression, provider admission gates, maestro read-only visibility, optional omniroute + multi-key pool, daily quota, benchmark, feature proof, Round-008 Pass 1 remediation, Pass 2 adversarial suite `45a`–`45h`, and Pass 3 final remediation suite `46a`–`46h`). | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Automated Regression Suite (`v2.7`)** | **`53` isolated PowerShell suites + `47` Node unit tests** (`67` managed files verified on **PS 5.1** & **PS 7** across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, output compression, provider admission gates, `/private`, `opencode/auto`, `/stop`, scarce-quota protection, read-only maestro, helper assets, and `--standalone` probing). | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Factory Config Health Check** | **`PASS=12 WARN=1 FAIL=0`** (13 total checks; non-failing `12b-CatalogDrift` warning when live OpenCode catalog expands beyond the pinned snapshot): strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
 | **Real-Workload Model Benchmarks (`v2.3.5` baseline)** | **`152` live runs** captured during `v2.3.5` across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
 | **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan](./ai-collab/rounds/007/plan.md) · [Decisions](./ai-collab/rounds/007/decision.md) |
@@ -200,7 +210,7 @@ Set-Location .\opencode-free-factory
 ### Optional Next Steps
 
 ```powershell
-# Optional: Connect additional free external providers (18-provider wizard, including Google AI Studio opt-in)
+# Optional: Connect additional free external providers (24-provider wizard, including Google AI Studio opt-in)
 .\workflow\connect-free-providers.ps1
 
 # Optional: Install curated community skills (by pack or all 18), then deploy + optional Gemini skill bridge
