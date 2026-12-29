@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -126,4 +127,30 @@ test("v2.7.2 isolated probes pass --standalone immediately after run", () => {
     const raw = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
     assert.match(raw, /@\('run',\s*'--standalone',\s*'--auto',\s*'--archived'/, `Expected 'run', '--standalone' in ${rel}`);
   }
+});
+
+test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implies reconnect, and rejects unknown IDs", () => {
+  const script = path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1");
+  const okRun = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nvidia,kilo", "-WhatIf"],
+    { encoding: "utf8", timeout: 25000 }
+  );
+  assert.equal(okRun.status, 0, `Expected exit 0 for valid -Providers list, got ${okRun.status}: ${okRun.stdout}\n${okRun.stderr}`);
+  assert.match(okRun.stdout, /Target Group: All \(2 providers\)/);
+  assert.match(okRun.stdout, /\[1\/\d+\] Provider: nvidia /);
+  assert.match(okRun.stdout, /\[3\/\d+\] Provider: kilo /);
+  assert.match(okRun.stdout, /Reconnecting 'nvidia'/);
+  assert.match(okRun.stdout, /Reconnecting 'kilo'/);
+  assert.doesNotMatch(okRun.stdout, /\[SKIP\].*nvidia/);
+  assert.doesNotMatch(okRun.stdout, /\[SKIP\].*kilo/);
+
+  const badRun = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nonexistent_xyz", "-WhatIf"],
+    { encoding: "utf8", timeout: 25000 }
+  );
+  assert.notEqual(badRun.status, 0, "Expected non-zero exit for unknown provider ID");
+  assert.match(badRun.stdout, /Unknown provider\(s\): nonexistent_xyz/);
+  assert.match(badRun.stdout, /Valid IDs:.*modelscope.*unorouter/);
 });
