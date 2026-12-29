@@ -8502,11 +8502,24 @@ console.log("S46_NODE_OK=1");
             if (-not $resPos.AuthFailed) { $s47bFailures += "POS_MISSED:$pos" }
         }
         foreach ($neg in $authNegatives) {
-            Write-Utf8NoBom -Path $mockRespFile -Content $neg
+            if (Test-ProviderAuthFailureOutput -Text $neg) {
+                $s47bFailures += "RAW_AUTH_FALSE_POS:$neg"
+            }
+            $line1 = ([pscustomobject]@{ type = 'text'; sessionID = 's47b'; part = [pscustomobject]@{ text = $neg; modelID = 'synthetic/demo' } } | ConvertTo-Json -Depth 5 -Compress)
+            $line2 = ([pscustomobject]@{ type = 'step_finish'; sessionID = 's47b'; part = [pscustomobject]@{ cost = 0; modelID = 'synthetic/demo' } } | ConvertTo-Json -Depth 5 -Compress)
+            Write-Utf8NoBom -Path $mockRespFile -Content "$line1`r`n$line2"
             $resNeg = Test-StoredProviderKey -Cli $mockCli -SampleModel 'synthetic/demo'
             if ($resNeg.AuthFailed -or -not $resNeg.ProbeOk) {
                 $s47bFailures += "NEG_FAILED:$neg(auth=$($resNeg.AuthFailed),ok=$($resNeg.ProbeOk))"
             }
+        }
+        # Lock in P0-2 strict zero-cost enforcement: valid JSON PONG with nonzero cost must fail ProbeOk without AuthFailed
+        $paid1 = ([pscustomobject]@{ type = 'text'; sessionID = 's47b-paid'; part = [pscustomobject]@{ text = 'PONG'; modelID = 'synthetic/demo' } } | ConvertTo-Json -Depth 5 -Compress)
+        $paid2 = ([pscustomobject]@{ type = 'step_finish'; sessionID = 's47b-paid'; part = [pscustomobject]@{ cost = 0.25; modelID = 'synthetic/demo' } } | ConvertTo-Json -Depth 5 -Compress)
+        Write-Utf8NoBom -Path $mockRespFile -Content "$paid1`r`n$paid2"
+        $resPaid = Test-StoredProviderKey -Cli $mockCli -SampleModel 'synthetic/demo'
+        if ($resPaid.AuthFailed -or $resPaid.ProbeOk) {
+            $s47bFailures += "PAID_COST_ACCEPTED:(auth=$($resPaid.AuthFailed),ok=$($resPaid.ProbeOk))"
         }
         Assert-True ($s47bFailures.Count -eq 0) ("Suite 47b strict 401 detection passed ($($s47bFailures -join '; '))")
 
