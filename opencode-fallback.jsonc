@@ -53,7 +53,7 @@
                             "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                             "amd-tokenlab/Gemma-4-31B-IT",
                             "tokenharbor/deepseek-v4-flash:free",
-                            "nvidia/mistralai/mistral-large-4-1t-a52b",
+                            "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "opencode/nemotron-3.5-super-vl-free",
                             "inferx/Qwen3-Coder-Next-FP8",
                             "kilo/nvidia/nemotron-3.5-super-vl:free",
@@ -102,7 +102,7 @@
                                                             "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                             "tokenharbor/mimo-v2.5:free",
                                                             "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b",
-                                                            "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                            "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
                                                             "opencode/deepseek-v4.1-flash-free",
                                                             "opencode/hy4-flash-free"
                                                         ]
@@ -122,7 +122,7 @@
                                                            "inferall/nvidia/nemotron-3-ultra-550b-a55b",
                                                            "tokenharbor/mimo-v2.5:free",
                                                            "amd-tokenlab/Gemma-4-31B-IT",
-                                                           "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                           "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "inferx/Qwen3-Coder-Next-FP8",
                                                            "opencode/flint-v1.1-free",
@@ -146,7 +146,7 @@
                                                          "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                          "tokenharbor/mimo-v2.5:free",
                                                          "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b",
-                                                         "nvidia/mistralai/mistral-large-4-1t-a52b",
+                                                         "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
                                                          "opencode/iceman-free",
                                                          "opencode/hy4-flash-free"
                                                      ]
