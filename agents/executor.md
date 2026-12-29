@@ -39,4 +39,5 @@ Maestro gives you: the phase text, `01-plan.md` path, acceptance criteria, and `
 # Hard Rules
 - Never invent command output or test results. Paste the real output.
 - No secrets or credentials in code; follow existing config/env patterns.
+- Coder (`executor`) never joins Planner-Reviewer debate (`PLAN_REBUTTAL` / `PHASE_REBUTTAL` is blocked at runtime); implement only approved plans and confirmed `FIX` lists.
 - Report in the user's language (Arabic if brief/plan is Arabic); keep code/commands in English.

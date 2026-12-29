@@ -83,6 +83,11 @@ import {
 } from "../lib/adaptive-ranking.js";
 import { createWatchdog, cleanupVerifiedOrphanPreview } from "../lib/watchdog.js";
 import { selectSkillsForTask, scanSkillsDirectory } from "../lib/skill-router.js";
+import {
+  MAX_DEBATE_REBUTTAL_ROUNDS,
+  DebateCapError,
+  parseDebateDispatch,
+} from "../lib/checkpoint.js";
 import { compressToolResult, detectRtkBinary, rewriteCommandForRtk, isConfirmedRtkLaunchFailure } from "../lib/output-compressor.js";
 import {
   DEFAULT_MAX_READONLY_CONCURRENCY,
@@ -159,6 +164,7 @@ export {
   evaluateShellWorkspaceAccess,
   patternHasParentEscape,
   expandPatternBraces,
+  DebateCapError,
   ExecutorConcurrencyError,
   READ_ONLY_AGENTS,
   isReadOnlyAgent,
@@ -1178,6 +1184,7 @@ export default {
         sessionRoleFamilies: new Map(),
         watchdogEmittedStalls: new Map(),
         loggedWatchdogRecoveries: new Map(),
+        debateRebuttalCounts: new Map(),
       };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
     } else {
@@ -1192,6 +1199,7 @@ export default {
       if (!sharedDedup.sessionRoleFamilies) sharedDedup.sessionRoleFamilies = new Map();
       if (!sharedDedup.watchdogEmittedStalls) sharedDedup.watchdogEmittedStalls = new Map();
       if (!sharedDedup.loggedWatchdogRecoveries) sharedDedup.loggedWatchdogRecoveries = new Map();
+      if (!sharedDedup.debateRebuttalCounts) sharedDedup.debateRebuttalCounts = new Map();
     }
     const watchdog = createWatchdog({
       configRoot,
@@ -1211,6 +1219,7 @@ export default {
     const childToParentSession = sharedDedup.childToParentSession;
     const sessionRoleFamilies = sharedDedup.sessionRoleFamilies;
     const loggedWatchdogRecoveries = sharedDedup.loggedWatchdogRecoveries;
+    const debateRebuttalCounts = sharedDedup.debateRebuttalCounts;
     const privacyStatePath = path.join(configRoot, "factory-privacy.state.json");
     let privacyStateCorrupt = false;
     let lastPrivacyStat = { exists: false, mtimeMs: 0, size: 0 };
@@ -4881,6 +4890,81 @@ export default {
                   }
                   const requestedChildId =
                     input && typeof input.sessionID === "string" ? input.sessionID.trim() : "";
+                  const debateInfo = parseDebateDispatch(input);
+                  let debateReservationKey = "";
+                  let debateTrackingKey = "";
+                  let debateUsedBefore = 0;
+                  let debateIsActiveFollowUp = false;
+                  const throwDebateCapExceeded = (count) => {
+                    appendAutoLog(configRoot, {
+                      event: "debate_rebuttal_cap_blocked",
+                      sessionID: sessId || undefined,
+                      agent: effectiveAgent,
+                      mode: debateInfo.mode,
+                      slug: debateInfo.slug,
+                      scope: debateInfo.scope,
+                      count,
+                      limit: MAX_DEBATE_REBUTTAL_ROUNDS,
+                    });
+                    emitTelemetryEvent(configRoot, {
+                      event: "debate_rebuttal_cap_blocked",
+                      sessionID: sessId || undefined,
+                      agent: effectiveAgent,
+                      mode: debateInfo.mode,
+                      scope: debateInfo.scope,
+                      count,
+                      limit: MAX_DEBATE_REBUTTAL_ROUNDS,
+                    });
+                    throw new DebateCapError(
+                      "DEBATE_ROUND_CAP_EXCEEDED",
+                      `Debate rebuttal cap (${MAX_DEBATE_REBUTTAL_ROUNDS} rebuttal / 2 total rounds) already reached for '${debateInfo.scope}'. Stop debating, record DEADLOCK in STATE.md, and escalate both sides to the user.`,
+                      {
+                        sessionID: sessId,
+                        slug: debateInfo.slug,
+                        scope: debateInfo.scope,
+                        mode: debateInfo.mode,
+                        count,
+                        limit: MAX_DEBATE_REBUTTAL_ROUNDS,
+                      }
+                    );
+                  };
+                  if (debateInfo) {
+                    const normDebateAgent = String(effectiveAgent || "").trim().toLowerCase();
+                    if (normDebateAgent !== "auditor") {
+                      appendAutoLog(configRoot, {
+                        event: "debate_executor_blocked",
+                        sessionID: sessId || undefined,
+                        agent: effectiveAgent,
+                        mode: debateInfo.mode,
+                        slug: debateInfo.slug,
+                        scope: debateInfo.scope,
+                      });
+                      emitTelemetryEvent(configRoot, {
+                        event: "debate_executor_blocked",
+                        sessionID: sessId || undefined,
+                        agent: effectiveAgent,
+                        mode: debateInfo.mode,
+                        scope: debateInfo.scope,
+                      });
+                      throw new DebateCapError(
+                        "DEBATE_EXECUTOR_FORBIDDEN",
+                        "Only Reviewer ('auditor') may participate in Planner-Reviewer debate rebuttals; Coder ('executor') is excluded.",
+                        { agent: effectiveAgent, mode: debateInfo.mode, slug: debateInfo.slug, scope: debateInfo.scope }
+                      );
+                    }
+                    sweepStaleReadOnlySlots();
+                    debateIsActiveFollowUp = Boolean(
+                      requestedChildId &&
+                        [...activeReadOnlySubagents.values()].some((e) => e && e.childSessionID === requestedChildId)
+                    );
+                    if (!debateIsActiveFollowUp) {
+                      debateTrackingKey = `${sessId || "root"}:${debateInfo.key}`;
+                      debateUsedBefore = debateRebuttalCounts.get(debateTrackingKey) || 0;
+                      if (debateUsedBefore >= MAX_DEBATE_REBUTTAL_ROUNDS) {
+                        throwDebateCapExceeded(debateUsedBefore);
+                      }
+                    }
+                  }
                   const subScope = resolveSessionScope(sessId, "subagent", input);
                   const launchDir = subScope.launchDir;
                   const deliverableRoot = subScope.activeRoot;
@@ -4975,6 +5059,25 @@ export default {
                       }
                       throw err;
                     }
+                  }
+
+                  if (debateInfo && debateTrackingKey && !debateIsActiveFollowUp) {
+                    const liveUsed = debateRebuttalCounts.get(debateTrackingKey) || 0;
+                    if (liveUsed >= MAX_DEBATE_REBUTTAL_ROUNDS) {
+                      if (readOnlySlotId) activeReadOnlySubagents.delete(readOnlySlotId);
+                      throwDebateCapExceeded(liveUsed);
+                    }
+                    debateRebuttalCounts.set(debateTrackingKey, liveUsed + 1);
+                    debateReservationKey = debateTrackingKey;
+                    emitTelemetryEvent(configRoot, {
+                      event: "debate_rebuttal_dispatched",
+                      sessionID: sessId || undefined,
+                      agent: effectiveAgent,
+                      mode: debateInfo.mode,
+                      slug: debateInfo.slug,
+                      scope: debateInfo.scope,
+                      round: 2,
+                    });
                   }
 
                   let childSessionID = requestedChildId;
@@ -5201,6 +5304,11 @@ export default {
                     const recovered = await awaitSubagentFallbackRecovery(childSessionID, err);
                     if (recovered) {
                       return recovered;
+                    }
+                    if (debateReservationKey) {
+                      const cur = debateRebuttalCounts.get(debateReservationKey) || 0;
+                      if (cur <= 1) debateRebuttalCounts.delete(debateReservationKey);
+                      else debateRebuttalCounts.set(debateReservationKey, cur - 1);
                     }
                     if (exitReason === "success") {
                       exitReason =

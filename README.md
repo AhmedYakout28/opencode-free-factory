@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#safety)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#proof)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2081%20Node%20Tests-informational.svg)](#docs)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2086%20Node%20Tests-informational.svg)](#docs)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety](#safety) · [Proof](#proof) · [Docs](#docs)
 
@@ -22,7 +22,7 @@
 **3-Role Cross-Family Crew (`agents/*.md`)**:
 - **`maestro`** (*Planner* — primary mode `Maestro`): Strictly read-only outside `.opencode/work/**`; triages tasks, caps plans at `<= 150` lines, and delegates all edits.
 - **`executor`** (*Coder*): Single-writer phase implementer running tests and Browser QA with adaptive effort.
-- **`auditor`** (*Reviewer*): Separate model family that re-runs checks, reviews the real `git diff`, and blocks fake `PASS` claims (1-strike fix cap).
+- **`auditor`** (*Reviewer*): Separate model family that re-runs checks, reviews the real `git diff`, and blocks fake `PASS` claims (capped 2-round debate + 1-strike fix cap).
 
 **What runs under the hood**:
 - **Smart Routing & Failover (`plugins/factory-auto-router.js`)**: `opencode/auto` picks the best healthy `$0/0` model per role, persists `retryAfterMs` cooldowns (`3m`–`12h`), pre-empts providers at `>= 90%` daily quota, and keeps `Auto` sticky after every turn.
@@ -31,6 +31,7 @@
 - **Deterministic Browser QA (`workflow/browser-qa.mjs`)**: Zero-dependency Node CDP runner checking console errors, failed requests, broken images, overflow, and Arabic RTL layout (`--arabic-rtl`).
 - **Skills Without Bloat**: `17` bundled core skills (`skills/`), zero-duplicate NTFS Junction reuse of local skills, `1–4` role-matched skills per task, and opt-in `-Pack Capability` (`agent-reach`, `playwright-skill`, `defuddle`, `context7-mcp`, `context-mode`).
 - **Transparency, Receipts & Safe Rollback**: Code-generated live status footer (`lib/status-footer.js`), copy-paste PR receipts (`lib/verification-receipt.js`), and Windows-safe file snapshot rollback (`lib/workspace-snapshot.js` — preserves `node_modules/` and junctions).
+- **Capped 2-Round Planner ↔ Reviewer Debate**: Native `PLAN_REBUTTAL` / `PHASE_REBUTTAL` flow enforced at runtime in `factory-auto-router.js` (max 1 rebuttal per plan/phase, Coder excluded, objective failures non-contestable, zero self-certification, `DEADLOCK` escalates to the user, and `/private` + `$0` gates apply unchanged).
 
 ---
 
@@ -82,7 +83,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 
 | Check | Measured Result | Source |
 |---|---|---|
-| **Regression Tests** | **`53` PS suites + `81` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Regression Tests** | **`53` PS suites + `86` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Health Check** | **`PASS=14 WARN=0 FAIL=0`** (`104` model refs, live catalog match) | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
 | **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`70`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
 | **Model Benchmarks** | **`152` live runs** across **`24`** routes ( TTFT / `p50` / `p95` / tool rate ) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |

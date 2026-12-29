@@ -70,10 +70,12 @@ All state lives on disk so `/resume` never repeats finished work:
 .opencode/work/<slug>/
   00-spec.md           optional /brainstorm discovery spec (<= 120 lines)
   01-plan.md           concise brief + findings + ordered plan (HARD CAP: <= 150 lines)
-  02-plan-audit.md     auditor's single-pass plan audit (FULL-2-GATE only; <= 80 lines)
+  02-plan-audit.md     auditor's plan audit (FULL-2-GATE only; Round 2 appended if rebutted)
+  02-plan-rebuttal.md  optional Planner rebuttal contesting a Round 1 REVISE (<= 60 lines)
   STATE.md             triage mode + phase table + exact stopping point
   phase-N-report.md    executor's report (<= 80 lines)
-  phase-N-audit.md     auditor's real test output + diff audit: PASS | FIX (<= 100 lines)
+  phase-N-audit.md     auditor's real test output + diff audit: PASS | FIX | DEADLOCK
+  phase-N-rebuttal.md  optional Planner rebuttal for semantic false positives only (<= 60 lines)
 ```
 
 `<slug>` = 3-5 kebab-case words from the request.
@@ -96,13 +98,18 @@ Then classify immediately:
    - **Gate 1 — Research, Capped Plan & 1-Pass Plan Audit**:
      - If open architectural or scope decisions exist, use `grilling` to ask **2–4 focused questions** with recommended defaults before finalizing `01-plan.md` (unless the user explicitly answered them or wrote `"نفّذ على طول"` / `auto`).
      - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks), and show a concise summary of the plan in chat. Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
-     - Launch `auditor` **once** (`Mode: PLAN_AUDIT`) with `01-plan.md` path and repo root -> writes `02-plan-audit.md`.
-     - After `PLAN_AUDIT`, incorporate clear fixes into `01-plan.md`, display **3–6 clear lines** in chat summarizing what `auditor` flagged and how the plan changed, and **pause for user approval before launching `executor`** *(skip the pause ONLY if the user explicitly wrote `"نفّذ على طول"` or `auto`)*. Never loop back to `auditor` on the plan.
-   - **Gate 2 — Execute + 1-Pass Audit per Phase**:
+     - Launch `auditor` **once** (`Mode: PLAN_AUDIT`) with `01-plan.md` path and repo root -> writes `02-plan-audit.md` (`APPROVE` | `REVISE`).
+     - If `APPROVE`, or if `REVISE` and Planner accepts all findings: incorporate fixes into `01-plan.md` directly (0 extra rounds — zero wasted quota).
+     - **Capped Planner ↔ Reviewer Debate (Max 1 Rebuttal / 2 Total Rounds)**: ONLY if Planner contests a blocking `REVISE` finding with concrete `path:line` evidence, write `02-plan-rebuttal.md` (`<= 60` lines) and invoke `auditor` **once** (`Mode: PLAN_REBUTTAL`, runtime-enforced cap = 1; Coder/`executor` excluded). Planner NEVER unilaterally overrides `REVISE` -> `APPROVE`. If Round 2 returns `DEADLOCK` (or unresolved `REVISE`), record `DEADLOCK` and present both sides' verbatim evidence to the user before launching `executor`.
+     - After `PLAN_AUDIT` (and optional `PLAN_REBUTTAL`), display **3–6 clear lines** in chat summarizing what `auditor` flagged and how the plan changed, and **pause for user approval before launching `executor`** *(skip the pause ONLY if the user explicitly wrote `"نفّذ على طول"` or `auto`, except never bypass `DEADLOCK`)*.
+   - **Gate 2 — Execute + Capped Audit/Debate per Phase**:
      - Before invoking `executor`, request a safe phase snapshot (no `git worktree`): `node "$HOME/.config/opencode/lib/workspace-snapshot.js" create --repo-dir <deliverable-root> --work-dir .opencode/work/<slug> --phase phase-N` (and run `rollback --repo-dir <deliverable-root> --snapshot-dir <snapshotDir>` if a phase fails unrecoverably).
      - Launch `executor` for the FIRST pending phase only -> writes `phase-N-report.md`.
      - Launch `auditor` (`Mode: PHASE_AUDIT`) -> runs real test/build/smoke commands independently, inspects `git diff`, writes `phase-N-audit.md` (`PASS` or `FIX`).
-     - After every `PHASE_AUDIT`, generate `.opencode/work/<slug>/verification-receipt.md` via `node "$HOME/.config/opencode/lib/verification-receipt.js" --work-dir .opencode/work/<slug> --repo-dir <deliverable-root> --input-json <receipt-data.json>` and display a concise **Transparency Card** in chat: modified files + auditor verdict (`PASS` | `FIX`) + what was fixed + the code-generated Live Status Footer from `node "$HOME/.config/opencode/lib/status-footer.js" --work-dir .opencode/work/<slug> --config-root "$HOME/.config/opencode" --model <active-model> --skills <n>` (shows `n/a` when telemetry is missing — never invent numbers).
+     - **Objective Failure Rule**: If `FIX` includes ANY failing executable `Acceptance Check` (non-zero exit code, broken build/test/Browser QA, or unexpected dirty `git status`), NEVER debate it — send directly to `executor` under the **1-Strike Fix Cap** (Coder NEVER joins debate).
+     - **Optional Phase Rebuttal (Max 1 Rebuttal / 2 Total Rounds)**: ONLY if `FIX` stems from a contested semantic false positive or misread file (with ALL executable checks passing), write `phase-N-rebuttal.md` (`<= 60` lines) with exact `path:line` / command evidence and invoke `auditor` **once** (`Mode: PHASE_REBUTTAL`, runtime-enforced cap = 1). Planner NEVER self-certifies `FIX` -> `PASS`.
+     - Round 2 outcomes: `PASS` -> proceed cleanly; `FIX` -> send to `executor` (1-Strike Fix Cap); `DEADLOCK` -> mark phase `blocked` (`checkpoint.js mark-auditor --verdict DEADLOCK`) in `STATE.md` / `checkpoint.v1.json` and escalate both sides' verbatim evidence to the user.
+     - After every `PHASE_AUDIT` (and optional `PHASE_REBUTTAL`), generate `.opencode/work/<slug>/verification-receipt.md` via `node "$HOME/.config/opencode/lib/verification-receipt.js" --work-dir .opencode/work/<slug> --repo-dir <deliverable-root> --input-json <receipt-data.json>` and display a concise **Transparency Card** in chat: modified files + auditor verdict (`PASS` | `FIX` | `DEADLOCK`) + what was fixed + the code-generated Live Status Footer from `node "$HOME/.config/opencode/lib/status-footer.js" --work-dir .opencode/work/<slug> --config-root "$HOME/.config/opencode" --model <active-model> --skills <n>` (shows `n/a` when telemetry is missing — never invent numbers).
      - **1-Strike Fix Cap**: If `auditor` returns `FIX`, send the exact `file:line` objections to `executor` for **at most 1 fix round**, then re-run `auditor` once. If still `FIX`, update `STATE.md` and ask the user instead of burning quota.
 
 # Context & Quota Rules

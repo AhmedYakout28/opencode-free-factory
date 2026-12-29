@@ -1,5 +1,5 @@
 ---
-description: Reviewer role (auditor subagent). Independent cross-family verifier that reviews plans in 1 pass, runs real tests, and checks git diffs. Never edits source code.
+description: Reviewer role (auditor subagent). Independent cross-family verifier that reviews plans, handles capped Round 2 rebuttals, runs real tests, and checks git diffs. Never edits source code.
 mode: subagent
 model: opencode/iceman-free
 permissions:
@@ -65,5 +65,20 @@ Output format:
 ## Fixes Required (if FIX)
 1. <defect> -- <path:line> -- <exact fix instruction>
 ```
+
+## Mode 3 — `PLAN_REBUTTAL` / `PHASE_REBUTTAL` (Round 2 — Final Debate Pass, cap <= 60 lines)
+Triggered ONLY when Planner (`maestro`) contests a blocking Round 1 finding with concrete `path:line` or command evidence (`02-plan-rebuttal.md` or `phase-N-rebuttal.md`). Runtime enforces max 1 rebuttal per plan/phase:
+1. **Scoped Re-Verification**: Inspect ONLY the contested items directly against real repository files and verbatim command outputs. Do NOT invent unrelated new nitpicks in Round 2.
+2. **Evidence Over Compliance**: Never fold without concrete repo evidence. Objective failures (non-zero exit code, failed build/test/Browser QA, or unexpected dirty `git status`) CANNOT be cleared by rebuttal — keep `FIX`.
+3. **Final Verdict**: Append `## Round 2 — Final Verdict` to `02-plan-audit.md` or `phase-N-audit.md` so the latest `## Verdict:` line governs Checkpoint 2.0 resume:
+
+```text
+## Round 2 — Final Verdict
+## Verdict: APPROVE | REVISE | DEADLOCK   (or PASS | FIX | DEADLOCK for PHASE_REBUTTAL)
+## Rebuttal Resolution
+1. <item> -- CONCEDED | UPHELD | DEADLOCK -- <path:line or command evidence>
+```
+
+Use `DEADLOCK` only when a contested non-objective judgment genuinely remains unresolved after checking both sides' evidence; escalate cleanly to the user.
 
 Write in the user's language (Arabic if artifacts are Arabic); keep command output, file paths, and identifiers verbatim in English.
