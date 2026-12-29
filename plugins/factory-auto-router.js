@@ -2962,19 +2962,80 @@ export default {
         if (disposed || !event || !event.sessionID) return;
         const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
         const stForReq = fallbackSessions.get(event.sessionID);
-        let reqModelRef = "";
+        const stripAuthHeaders = () => {
+          if (event.headers && typeof event.headers === "object") {
+            delete event.headers.Authorization;
+            delete event.headers.authorization;
+          }
+        };
+        const explicitEventProvider =
+          typeof event.providerID === "string" ? event.providerID.trim() : "";
+        let explicitModelRef = "";
+        let explicitModelProvider = "";
         if (event.model && typeof event.model === "string") {
-          reqModelRef = event.model.trim();
-        } else if (event.model && typeof event.model === "object" && event.model.providerID && event.model.id) {
-          reqModelRef = formatModelRef(event.model);
-        } else if (stForReq && stForReq.currentModel) {
-          reqModelRef = String(stForReq.currentModel).trim();
+          explicitModelRef = event.model.trim();
+          if (explicitModelRef.includes("/")) {
+            explicitModelProvider = explicitModelRef.split("/")[0].trim();
+          }
+        } else if (event.model && typeof event.model === "object") {
+          const mProv =
+            typeof event.model.providerID === "string" ? event.model.providerID.trim() : "";
+          const mId = typeof event.model.id === "string" ? event.model.id.trim() : "";
+          if (mProv && mId) {
+            explicitModelProvider = mProv;
+            explicitModelRef = formatModelRef({ providerID: mProv, id: mId });
+          } else if (mProv) {
+            explicitModelProvider = mProv;
+          } else if (mId && mId.includes("/")) {
+            explicitModelRef = mId;
+            explicitModelProvider = mId.split("/")[0].trim();
+          } else if (mId && explicitEventProvider) {
+            explicitModelProvider = explicitEventProvider;
+            explicitModelRef = formatModelRef({ providerID: explicitEventProvider, id: mId });
+          }
         }
-        const reqProvider =
-          (typeof event.providerID === "string" && event.providerID.trim()) ||
-          (reqModelRef.includes("/") ? reqModelRef.split("/")[0].trim() : "");
-        if (reqModelRef) {
-          const adm = validateRuntimeModelAdmission(reqModelRef, {
+
+        if (
+          explicitEventProvider &&
+          explicitModelProvider &&
+          explicitEventProvider.toLowerCase() !== explicitModelProvider.toLowerCase()
+        ) {
+          const reason = `model.request providerID '${explicitEventProvider}' conflicts with model provider '${explicitModelProvider}'`;
+          stripAuthHeaders();
+          appendAutoLog(configRoot, {
+            event: "model_request_admission_blocked",
+            phase: "model_request",
+            sessionID: event.sessionID,
+            provider: explicitEventProvider,
+            model: explicitModelRef || explicitModelProvider,
+            code: "MODEL_PROVIDER_MISMATCH",
+            error: reason,
+          });
+          throw new AdmissionBlockedError("MODEL_PROVIDER_MISMATCH", reason, {
+            phase: "model_request",
+            provider: explicitEventProvider,
+            model: explicitModelRef || explicitModelProvider,
+          });
+        }
+
+        const effectiveProvider = explicitEventProvider || explicitModelProvider;
+        if (!explicitModelRef && !effectiveProvider) {
+          const reason = "model.request missing model and provider identity";
+          stripAuthHeaders();
+          appendAutoLog(configRoot, {
+            event: "model_request_admission_blocked",
+            phase: "model_request",
+            sessionID: event.sessionID,
+            code: "MISSING_MODEL_IDENTITY",
+            error: reason,
+          });
+          throw new AdmissionBlockedError("MISSING_MODEL_IDENTITY", reason, {
+            phase: "model_request",
+          });
+        }
+
+        if (explicitModelRef) {
+          const adm = validateRuntimeModelAdmission(explicitModelRef, {
             allowlist,
             activePreset,
             env: process.env,
@@ -2982,49 +3043,97 @@ export default {
             availableModels: availableModels.size > 0 ? availableModels : null,
           });
           if (!adm.valid) {
-            if (event.headers && typeof event.headers === "object") {
-              delete event.headers.Authorization;
-              delete event.headers.authorization;
-            }
+            stripAuthHeaders();
             appendAutoLog(configRoot, {
               event: "model_request_admission_blocked",
               phase: "model_request",
               sessionID: event.sessionID,
-              model: reqModelRef,
+              model: explicitModelRef,
               code: adm.code,
               error: adm.reason,
             });
             throw new AdmissionBlockedError(adm.code, adm.reason, {
               phase: "model_request",
-              model: reqModelRef,
+              model: explicitModelRef,
             });
           }
-        } else if (reqProvider) {
-          const pCheck = evaluateProviderAdmission(allowlist, reqProvider, { env: process.env, checkEnv: true });
-          const privOn = String(process.env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
-          const pPol = getProviderPolicyEntry(allowlist, reqProvider);
-          const privBad = privOn && (!pPol || pPol.trains_on_data !== false);
-          if (pCheck.status !== "Admitted" || privBad) {
-            const code = privBad ? "PRIVACY_MODE_BLOCKED" : "PROVIDER_NOT_ADMITTED";
-            const reason = privBad
-              ? `provider '${reqProvider}' blocked by OPENCODE_PRIVACY_MODE=true`
-              : pCheck.reason;
-            if (event.headers && typeof event.headers === "object") {
-              delete event.headers.Authorization;
-              delete event.headers.authorization;
+        } else {
+          // Provider-only request: never inherit a different cached provider's model.
+          const cachedModel =
+            stForReq && stForReq.currentModel ? String(stForReq.currentModel).trim() : "";
+          const cachedProvider = cachedModel.includes("/")
+            ? cachedModel.split("/")[0].trim()
+            : "";
+          if (
+            cachedModel &&
+            cachedProvider &&
+            cachedProvider.toLowerCase() === effectiveProvider.toLowerCase()
+          ) {
+            const adm = validateRuntimeModelAdmission(cachedModel, {
+              allowlist,
+              activePreset,
+              env: process.env,
+              isPrimary: false,
+              availableModels: availableModels.size > 0 ? availableModels : null,
+            });
+            if (!adm.valid) {
+              stripAuthHeaders();
+              appendAutoLog(configRoot, {
+                event: "model_request_admission_blocked",
+                phase: "model_request",
+                sessionID: event.sessionID,
+                provider: effectiveProvider,
+                model: cachedModel,
+                code: adm.code,
+                error: adm.reason,
+              });
+              throw new AdmissionBlockedError(adm.code, adm.reason, {
+                phase: "model_request",
+                provider: effectiveProvider,
+                model: cachedModel,
+              });
             }
-            appendAutoLog(configRoot, {
-              event: "model_request_admission_blocked",
-              phase: "model_request",
-              sessionID: event.sessionID,
-              provider: reqProvider,
-              code,
-              error: reason,
+          } else {
+            const effLow = effectiveProvider.toLowerCase();
+            const forbiddenPrefixes = Array.isArray(allowlist && allowlist.forbidden_runtime_prefixes)
+              ? allowlist.forbidden_runtime_prefixes.map((p) => String(p).trim().toLowerCase()).filter(Boolean)
+              : ["ollama", "lmstudio", "vllm"];
+            const forbiddenHit = forbiddenPrefixes.some(
+              (p) => effLow === p || effLow.startsWith(p + "-") || effLow.startsWith(p + "_")
+            );
+            const pCheck = evaluateProviderAdmission(allowlist, effectiveProvider, {
+              env: process.env,
+              checkEnv: true,
             });
-            throw new AdmissionBlockedError(code, reason, {
-              phase: "model_request",
-              provider: reqProvider,
-            });
+            const privOn =
+              String(process.env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
+            const pPol = getProviderPolicyEntry(allowlist, effectiveProvider);
+            const privBad = privOn && (!pPol || pPol.trains_on_data !== false);
+            if (forbiddenHit || pCheck.status !== "Admitted" || privBad) {
+              const code = forbiddenHit
+                ? "FORBIDDEN_RUNTIME_PROVIDER"
+                : privBad
+                  ? "PRIVACY_MODE_BLOCKED"
+                  : "PROVIDER_NOT_ADMITTED";
+              const reason = forbiddenHit
+                ? `provider '${effectiveProvider}' matches forbidden runtime prefix`
+                : privBad
+                  ? `provider '${effectiveProvider}' blocked by OPENCODE_PRIVACY_MODE=true`
+                  : pCheck.reason;
+              stripAuthHeaders();
+              appendAutoLog(configRoot, {
+                event: "model_request_admission_blocked",
+                phase: "model_request",
+                sessionID: event.sessionID,
+                provider: effectiveProvider,
+                code,
+                error: reason,
+              });
+              throw new AdmissionBlockedError(code, reason, {
+                phase: "model_request",
+                provider: effectiveProvider,
+              });
+            }
           }
         }
         try {
@@ -3158,7 +3267,22 @@ export default {
           }
         } catch (err) {
           if (err instanceof AdmissionBlockedError) throw err;
-          // Never crash compaction hook on non-fatal switch failure
+          if (!compAdm.valid) {
+            const errMsg = err && err.message ? err.message : String(err);
+            appendAutoLog(configRoot, {
+              event: "compaction_admission_blocked",
+              sessionID: event.sessionID,
+              model: curModelStr,
+              code: compAdm.code,
+              error: `${compAdm.reason} (compaction switch failed: ${errMsg})`,
+            });
+            throw new AdmissionBlockedError(
+              compAdm.code,
+              `${compAdm.reason} (compaction switch failed: ${errMsg})`,
+              { phase: "compaction", model: curModelStr }
+            );
+          }
+          // Never crash compaction hook on non-fatal switch failure for an admitted model
         }
       })
     );

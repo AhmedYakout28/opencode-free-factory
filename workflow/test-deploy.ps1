@@ -10685,8 +10685,10 @@ await runTest("52A", async () => {
   const hooks = {};
   const switched = [];
   const sess = { "pin1": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } } };
+  const origSubagentExec = async () => { subCalled++; return "ok"; };
   let subagentExec = null;
   let subCalled = 0;
+  let switchError = null;
   try {
     const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=52a");
     const disp = await iso.default.setup({
@@ -10694,12 +10696,16 @@ await runTest("52A", async () => {
       session: {
         hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
         get: async ({ sessionID }) => sess[sessionID] || null,
-        switchModel: async ({ sessionID, model }) => { switched.push({ sessionID, model }); sess[sessionID].model = model; },
+        switchModel: async ({ sessionID, model }) => {
+          if (switchError) throw switchError;
+          switched.push({ sessionID, model });
+          sess[sessionID].model = model;
+        },
         prompt: async () => {},
       },
       tool: {
         transform: async (fn) => {
-          const toolRec = { id: "subagent", name: "subagent", execute: async () => { subCalled++; return "ok"; } };
+          const toolRec = { id: "subagent", name: "subagent", execute: origSubagentExec };
           fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
           subagentExec = toolRec.execute;
           return { dispose() {} };
@@ -10715,18 +10721,51 @@ await runTest("52A", async () => {
         () => hooks["model.request"]({ sessionID: "pin1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } }),
         (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
       );
+      // Provider-only model.request with cached admitted session model MUST still validate event.providerID
+      const provOnlyEvt = { sessionID: "pin1", providerID: "opencode", headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](provOnlyEvt),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+        "provider-only model.request must NOT inherit cached nvidia model and allow opencode"
+      );
+      assert.equal(provOnlyEvt.headers.Authorization, undefined, "provider-only blocked request must strip Authorization");
+      // Conflicting providerID vs model.providerID MUST throw MODEL_PROVIDER_MISMATCH
+      const conflictEvt = { sessionID: "pin1", providerID: "nvidia", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](conflictEvt),
+        (err) => err && err.code === "MODEL_PROVIDER_MISMATCH",
+        "conflicting providerID and model.providerID must throw MODEL_PROVIDER_MISMATCH"
+      );
+      assert.equal(conflictEvt.headers.Authorization, undefined, "conflicting blocked request must strip Authorization");
+      // Missing both model and providerID MUST throw MISSING_MODEL_IDENTITY
+      const missingEvt = { sessionID: "pin1", headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](missingEvt),
+        (err) => err && err.code === "MISSING_MODEL_IDENTITY",
+        "model.request missing model and providerID must fail closed"
+      );
+      assert.equal(missingEvt.headers.Authorization, undefined, "missing-identity blocked request must strip Authorization");
       // Compaction with unknown-privacy model MUST switch or throw
       sess["comp1"] = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } };
       await hooks.compaction({ sessionID: "comp1", model: { providerID: "opencode", id: "flint-v1.1-free" } });
       assert.equal(sess["comp1"].model.providerID, "nvidia", "compaction must preempt unknown-privacy model");
-      // Subagent explicitly specifying unknown-privacy model MUST block
-      if (subagentExec) {
-        await assert.rejects(
-          () => subagentExec({ agent: "executor", model: "opencode/flint-v1.1-free", prompt: "do work" }, { sessionID: "pin1" }),
-          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
-        );
-        assert.equal(subCalled, 0);
-      }
+      // Compaction switchModel error on privacy-blocked model MUST reject with AdmissionBlockedError
+      sess["comp-err"] = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } };
+      switchError = new Error("switch failed");
+      await assert.rejects(
+        () => hooks.compaction({ sessionID: "comp-err", model: { providerID: "opencode", id: "flint-v1.1-free" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+        "compaction must throw AdmissionBlockedError if switchModel fails on blocked model"
+      );
+      switchError = null;
+      // Subagent wrapper MUST be registered and block unknown-privacy model unconditionally
+      assert.equal(typeof subagentExec, "function", "subagent wrapper must be captured");
+      assert.notEqual(subagentExec, origSubagentExec, "subagent execute must be wrapped by plugin");
+      await assert.rejects(
+        () => subagentExec({ agent: "executor", model: "opencode/flint-v1.1-free", prompt: "do work" }, { sessionID: "pin1" }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      assert.equal(subCalled, 0);
       // If NO privacy-safe provider exists, prompt MUST throw PRIVACY_MODE_BLOCKED
       delete al.provider_policies.nvidia;
       delete al.models["nvidia/demo-safe"];
@@ -10791,23 +10830,30 @@ await runTest("52C", () => {
   assert.ok(ok.markdown.includes("**PASS**"));
 });
 
-// ===== 52d (F4): workspace-snapshot handles staged, commit, git mv, git rm, subdir, preflight abort =====
+// ===== 52d (F4): workspace-snapshot handles staged, commit, git mv, git rm, subdir, mode, baseline untracked, preflight abort =====
 await runTest("52D", () => {
+  // Stage executable bit on a.txt BEFORE snapshot (must survive rollback)
+  execFileSync("git", ["-C", REPO52, "update-index", "--chmod=+x", "a.txt"]);
+  const stageBefore = execFileSync("git", ["-C", REPO52, "ls-files", "--stage", "--", "a.txt"], { encoding: "utf8" }).trim();
+  assert.ok(stageBefore.startsWith("100755 "), "precondition: a.txt index mode must be 100755 (got: " + stageBefore + ")");
+
   const snap = snapMod.createPhaseSnapshot({ repoDir: SUB52, workDir: WORK52, phaseId: "f4" });
   const headBefore = execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 
-  // Simulate phase: staged edit, git mv, git rm, new commit, subdir edit, new untracked file
+  // Simulate phase: staged edit, git mv, git rm, commit pre-untracked.txt, new commit, subdir edit, new untracked file
   fs.writeFileSync(path.join(REPO52, "a.txt"), "A_STAGED_PHASE", "utf8");
   execFileSync("git", ["-C", REPO52, "add", "a.txt"]);
   execFileSync("git", ["-C", REPO52, "mv", "b.txt", "b-moved.txt"]);
   execFileSync("git", ["-C", REPO52, "rm", "c.txt"]);
+  fs.writeFileSync(path.join(REPO52, "pre-untracked.txt"), "UNTRACKED_PHASE_COMMITTED", "utf8");
+  execFileSync("git", ["-C", REPO52, "add", "pre-untracked.txt"]);
   fs.writeFileSync(path.join(SUB52, "sub.txt"), "SUB_MODIFIED", "utf8");
   fs.writeFileSync(path.join(REPO52, "new-phase.txt"), "NEW_PHASE", "utf8");
   execFileSync("git", ["-C", REPO52, "add", "packages/app/sub.txt"]);
   execFileSync("git", ["-C", REPO52, "commit", "-m", "phase-commit"]);
   fs.writeFileSync(path.join(REPO52, "dirty.txt"), "DIRTY_CLOBBERED", "utf8");
 
-  // Preflight abort test: corrupt a backup blob, rollback must fail WITHOUT mutating HEAD/files
+  // Preflight abort test 1: corrupt a backup blob, rollback must fail WITHOUT mutating HEAD/files
   const dirtyMeta = snap.manifest.dirtyTrackedBlobs["dirty.txt"];
   assert.ok(dirtyMeta && dirtyMeta.blob, "dirty.txt blob must exist");
   const blobPath = path.join(snap.snapshotDir, "blobs", dirtyMeta.blob);
@@ -10817,18 +10863,36 @@ await runTest("52D", () => {
   assert.equal(fs.readFileSync(path.join(REPO52, "dirty.txt"), "utf8"), "DIRTY_CLOBBERED", "preflight abort must not mutate working tree");
   fs.writeFileSync(blobPath, origBlob);
 
+  // Preflight abort test 2: tampered manifest (trackedFiles: []) MUST abort BEFORE mutating HEAD or deleting a.txt
+  const manifestPath = path.join(snap.snapshotDir, "manifest.json");
+  const origManifestText = fs.readFileSync(manifestPath, "utf8");
+  const tamperedManifest = JSON.parse(origManifestText);
+  tamperedManifest.trackedFiles = [];
+  const headBeforeTamper = execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  fs.writeFileSync(manifestPath, JSON.stringify(tamperedManifest, null, 2), "utf8");
+  assert.throws(
+    () => snapMod.rollbackPhaseSnapshot({ repoDir: SUB52, snapshotDir: snap.snapshotDir }),
+    "tampered manifest must throw during preflight"
+  );
+  assert.equal(execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), headBeforeTamper, "tampered manifest must NOT move HEAD");
+  assert.equal(fs.readFileSync(path.join(REPO52, "a.txt"), "utf8"), "A_STAGED_PHASE", "tampered manifest must NOT delete or modify a.txt");
+  fs.writeFileSync(manifestPath, origManifestText, "utf8");
+
   // Full rollback from subdirectory repoDir
   const rb = snapMod.rollbackPhaseSnapshot({ repoDir: SUB52, snapshotDir: snap.snapshotDir });
   assert.equal(rb.ok, true);
   assert.equal(execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), headBefore, "HEAD must restore to snapshot SHA");
   assert.equal(fs.readFileSync(path.join(REPO52, "a.txt"), "utf8"), "A_HEAD");
+  const stageAfter = execFileSync("git", ["-C", REPO52, "ls-files", "--stage", "--", "a.txt"], { encoding: "utf8" }).trim();
+  assert.ok(stageAfter.startsWith("100755 "), "rollback must preserve 100755 index mode on a.txt (got: " + stageAfter + ")");
   assert.equal(fs.readFileSync(path.join(REPO52, "b.txt"), "utf8"), "B_HEAD");
   assert.equal(fs.existsSync(path.join(REPO52, "b-moved.txt")), false, "git mv dest must be removed");
   assert.equal(fs.readFileSync(path.join(REPO52, "c.txt"), "utf8"), "C_HEAD", "git rm file must be restored");
   assert.equal(fs.readFileSync(path.join(SUB52, "sub.txt"), "utf8"), "SUB_HEAD");
   assert.equal(fs.existsSync(path.join(REPO52, "new-phase.txt")), false);
   assert.equal(fs.readFileSync(path.join(REPO52, "dirty.txt"), "utf8"), "DIRTY_PRE_PHASE");
-  assert.equal(fs.readFileSync(path.join(REPO52, "pre-untracked.txt"), "utf8"), "UNTRACKED_PRE_PHASE");
+  assert.equal(fs.existsSync(path.join(REPO52, "pre-untracked.txt")), true, "baseline untracked file committed during phase must NOT be deleted");
+  assert.equal(fs.readFileSync(path.join(REPO52, "pre-untracked.txt"), "utf8"), "UNTRACKED_PRE_PHASE", "baseline untracked file must restore exact pre-phase bytes");
   assert.equal(fs.readFileSync(path.join(REPO52, "node_modules", "x", "index.js"), "utf8"), "module.exports=1;");
   assert.equal(fs.readFileSync(path.join(EXT52, "keep-ext.txt"), "utf8"), "EXT_SAFE_52");
 });
@@ -10841,6 +10905,15 @@ await runTest("52E_52F", () => {
   assert.equal(out.snapshot.dailyQuota.available, false, "missing telemetry must mark dailyQuota.available=false");
   assert.equal(out.snapshot.dailyQuota.requests, null, "missing telemetry requests must be null, not 0");
   assert.ok(out.footer.includes("quota(2026-12-29): n/a"), "missing telemetry footer must print n/a (got: " + out.footer + ")");
+
+  const corruptCfg = path.join(S52, "52e-corrupt-cfg");
+  fs.mkdirSync(path.join(corruptCfg, "telemetry"), { recursive: true });
+  fs.writeFileSync(path.join(corruptCfg, "telemetry", "events.jsonl"), "BROKEN\n", "utf8");
+  const outCorrupt = sfMod.renderLiveStatusFooter({ configRoot: corruptCfg, activeModel: "nvidia/demo", activeSkillsCount: 2, dayUtc: "2026-12-29" });
+  assert.equal(outCorrupt.snapshot.dailyQuota.available, false, "all-corrupt telemetry must mark dailyQuota.available=false");
+  assert.equal(outCorrupt.snapshot.dailyQuota.requests, null, "all-corrupt telemetry requests must be null, not 0");
+  assert.ok(outCorrupt.footer.includes("quota(2026-12-29): n/a"), "all-corrupt telemetry footer must print n/a (got: " + outCorrupt.footer + ")");
+  assert.ok(!outCorrupt.footer.includes("0 req"), "all-corrupt telemetry footer must NOT print 0 req");
 
   const maestro = fs.readFileSync(path.join(SRC, "agents", "maestro.md"), "utf8");
   const build = fs.readFileSync(path.join(SRC, "commands", "build.md"), "utf8");
@@ -10878,6 +10951,11 @@ await runTest("52H", () => {
     ar_egyptian: "\u064a\u062a\u0648\u0642\u0641 \u0627\u0644\u0645\u0632\u0648\u062f \u0628\u0633\u0631\u0639\u0629 \u0644\u0645\u0627 \u064a\u0638\u0647\u0631 429 \u0641\u064a \u0627\u0644\u062e\u0627\u062f\u0645",
   }));
   assert.equal(msaWithOldCues.score, 88, `pure MSA with old cue words must score 88 (got ${msaWithOldCues.score})`);
+  const msaSubstringTrap = benchMod.scoreWritingResponse(JSON.stringify({
+    ...base,
+    ar_egyptian: "\u0625\u0646 \u0627\u0646\u0634\u063a\u0627\u0644 \u0627\u0644\u062e\u0627\u062f\u0645 \u064a\u0624\u062f\u064a \u0625\u0644\u0649 \u0638\u0647\u0648\u0631 429",
+  }));
+  assert.equal(msaSubstringTrap.score, 88, `MSA containing substring 'shaghal' inside 'inshighal' must score 88 (got ${msaSubstringTrap.score})`);
   const trueEgy = benchMod.scoreWritingResponse(JSON.stringify({
     ...base,
     ar_egyptian: "\u0627\u0644\u0633\u064a\u0633\u062a\u0645 \u0628\u064a\u062d\u0648\u0644 \u0639\u0644\u0649 \u0637\u0648\u0644 \u0639\u0644\u0634\u0627\u0646 429",
@@ -10910,6 +10988,12 @@ await runTest("52I", () => {
   assert.ok(mixRec.markdown.includes("s.txt"), "staged file s.txt must appear");
   assert.ok(mixRec.markdown.includes("u.txt"), "unstaged file u.txt must appear");
   assert.ok(mixRec.markdown.includes("new-untracked.txt"), "untracked file must appear");
+
+  const subNested = path.join(r9, "sub", "nested");
+  fs.mkdirSync(subNested, { recursive: true });
+  const subDiff = recMod.collectGitDiffStat(subNested);
+  assert.equal(subDiff.ok, true, "collectGitDiffStat from subdir must succeed");
+  assert.ok(subDiff.stat.includes("new-untracked.txt"), "collectGitDiffStat from subdir must include root untracked file (got: " + subDiff.stat + ")");
 
   const errRec = recMod.renderVerificationReceipt({ slug: "err", repoDir: nonGit, dbCostUsd: 0 });
   assert.ok(errRec.markdown.includes("UNKNOWN"), "non-git dir must print UNKNOWN, not clean");
