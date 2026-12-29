@@ -467,13 +467,27 @@ function Test-StoredProviderKey {
     if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
         $argsList += $ExtraArgs
     }
+    $probeCfgDir = Join-Path $env:TEMP ('ocf-probe-cfg-' + [guid]::NewGuid().ToString('N'))
+    $prevProbeCfgEnv = [Environment]::GetEnvironmentVariable('OPENCODE_CONFIG_DIR')
     try {
+        New-Item -ItemType Directory -Path $probeCfgDir -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $probeCfgDir 'opencode.json') -Content '{"plugins":[]}'
+        $env:OPENCODE_CONFIG_DIR = $probeCfgDir
         $probe = Invoke-OpenCodeCaptured -CliPath $Cli -Arguments $argsList -WorkingDirectory $ConfigRoot -TimeoutSeconds 18
     } catch {
         return [pscustomobject]@{
             AuthFailed = $false
             ProbeOk    = $false
             Detail     = "Stored (probe skipped after local IO warning: $($_.Exception.Message))"
+        }
+    } finally {
+        if ($null -eq $prevProbeCfgEnv) {
+            Remove-Item Env:OPENCODE_CONFIG_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:OPENCODE_CONFIG_DIR = $prevProbeCfgEnv
+        }
+        if (Test-Path $probeCfgDir) {
+            Remove-Item -Path $probeCfgDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
     $combined = "$($probe.StdOut)`n$($probe.StdErr)"

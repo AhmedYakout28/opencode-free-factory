@@ -991,6 +991,7 @@ export default {
     const executorLockPath = path.join(configRoot, "factory-executor-lock.state.json");
     const projectDir = ctx.location && ctx.location.directory ? ctx.location.directory : null;
     const instanceKey = `${normalizeFsPath(configRoot)}::${projectDir ? normalizeFsPath(projectDir) : ""}`;
+    const instanceId = `${instanceKey}#${(globalThis.__OPENCODE_FACTORY_ROUTER_SEQ__ = (globalThis.__OPENCODE_FACTORY_ROUTER_SEQ__ || 0) + 1)}`;
     if (!globalThis.__OPENCODE_FACTORY_AUTO_ROUTER_INSTANCES__) {
       globalThis.__OPENCODE_FACTORY_AUTO_ROUTER_INSTANCES__ = new Map();
     }
@@ -1028,11 +1029,14 @@ export default {
     const normCfgKey = normalizeFsPath(configRoot);
     let sharedDedup = globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.get(normCfgKey);
     if (!sharedDedup) {
-      sharedDedup = { recentCooldownRecords: new Map(), recentDispatches: new Map() };
+      sharedDedup = { recentCooldownRecords: new Map(), recentDispatches: new Map(), recentStepCompletions: new Map() };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
+    } else if (!sharedDedup.recentStepCompletions) {
+      sharedDedup.recentStepCompletions = new Map();
     }
     const recentCooldownRecords = sharedDedup.recentCooldownRecords;
     const recentDispatches = sharedDedup.recentDispatches;
+    const recentStepCompletions = sharedDedup.recentStepCompletions;
 
     const availableModels = new Map();
     const cooldownMap = new Map();
@@ -1050,6 +1054,11 @@ export default {
       });
     }
     const autoSessions = new Map();
+    const privateSessions = new Set();
+    const getSessionEnv = (sessionID) =>
+      sessionID && privateSessions.has(sessionID)
+        ? { ...process.env, OPENCODE_PRIVACY_MODE: "true" }
+        : process.env;
     const inheritedAutoChildren = new Map();
     const childToParentSession = new Map();
     const sessionLastExecutorFamily = new Map();
@@ -1082,6 +1091,7 @@ export default {
       loggedWatchdogRecoveries.delete(sessionID);
       fallbackSessions.delete(sessionID);
       autoSessions.delete(sessionID);
+      privateSessions.delete(sessionID);
       inheritedAutoChildren.delete(sessionID);
       childToParentSession.delete(sessionID);
       sessionLastExecutorFamily.delete(sessionID);
@@ -1139,9 +1149,10 @@ export default {
       // Fresh global admission policy is ALWAYS authoritative immediately before switchModel.
       // Any activePresetOverride may only intersect/tighten restrictions, never weaken the current global preset.
       const freshPresetObj = freshCfg.allowlist.presets[freshCfg.activePreset];
+      const swEnv = getSessionEnv(sessionID);
       const freshPresetConfirmed =
         freshPresetObj && typeof freshPresetObj === "object" && !Array.isArray(freshPresetObj)
-          ? isPresetConfirmed(freshPresetObj, process.env)
+          ? isPresetConfirmed(freshPresetObj, swEnv)
           : false;
       const authoritativeFreshPreset =
         !freshPresetConfirmed && activePresetOverride === "strict-free-no-copilot"
@@ -1150,7 +1161,7 @@ export default {
       const adm = validateRuntimeModelAdmission(effectiveRef, {
         allowlist: freshCfg.allowlist,
         activePreset: authoritativeFreshPreset,
-        env: process.env,
+        env: swEnv,
         isPrimary,
         availableModels: availableModels.size > 0 ? availableModels : null,
       });
@@ -1182,7 +1193,7 @@ export default {
         const ovAdm = validateRuntimeModelAdmission(effectiveRef, {
           allowlist: freshCfg.allowlist,
           activePreset: activePresetOverride.trim(),
-          env: process.env,
+          env: swEnv,
           isPrimary,
           availableModels: availableModels.size > 0 ? availableModels : null,
         });
@@ -2054,7 +2065,7 @@ export default {
               elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
               allowlist,
               activePreset,
-              env: process.env,
+              env: getSessionEnv(sessionID),
               keyPoolByProvider: dispatchKeyPools,
               keyCursorByProvider: providerKeyCursor,
             });
@@ -2318,7 +2329,7 @@ export default {
           elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
           allowlist: stateCfg.allowlist,
           activePreset: stateCfg.activePreset,
-          env: process.env,
+          env: getSessionEnv(sessionID),
           keyPoolByProvider: timeoutKeyPools,
           keyCursorByProvider: providerKeyCursor,
         });
@@ -2447,7 +2458,7 @@ export default {
             const sibAdm = validateRuntimeModelAdmission(siblingPlan.baseId, {
               allowlist,
               activePreset,
-              env: process.env,
+              env: getSessionEnv(input.sessionID),
               isPrimary: false,
               availableModels: availableModels.size > 0 ? availableModels : null,
             });
@@ -2473,7 +2484,7 @@ export default {
             elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
             allowlist,
             activePreset,
-            env: process.env,
+            env: getSessionEnv(input.sessionID),
             keyPoolByProvider: retryKeyPools,
             keyCursorByProvider: providerKeyCursor,
           });
@@ -2580,6 +2591,30 @@ export default {
               });
             }
           }
+          // Opt-in per-session /private toggle (normal sessions stay on all admitted $0 providers)
+          if (input && input.sessionID && typeof promptRawText === "string") {
+            const trimmedCmd = promptRawText.trim();
+            if (/^\/private\s+off(?:\s|$)/i.test(trimmedCmd)) {
+              privateSessions.delete(input.sessionID);
+              appendAutoLog(configRoot, {
+                event: "privacy_mode_toggled",
+                sessionID: input.sessionID,
+                enabled: false,
+                source: "slash_private_off",
+              });
+            } else if (/^\/private\s+status(?:\s|$)/i.test(trimmedCmd)) {
+              // Status query leaves current session privacy state unchanged
+            } else if (/^\/private(?:\s+on)?(?:\s|$)/i.test(trimmedCmd)) {
+              privateSessions.add(input.sessionID);
+              appendAutoLog(configRoot, {
+                event: "privacy_mode_toggled",
+                sessionID: input.sessionID,
+                enabled: true,
+                source: "slash_private",
+              });
+            }
+          }
+          const promptEnv = getSessionEnv(input && input.sessionID);
           const nowMs = Date.now();
           syncDiskCooldowns(nowMs);
 
@@ -2632,7 +2667,7 @@ export default {
               const curAdm = validateRuntimeModelAdmission(curModelStrForAdm, {
                 allowlist: admState.allowlist,
                 activePreset: admState.activePreset,
-                env: process.env,
+                env: promptEnv,
                 isPrimary: true,
                 availableModels: availableModels.size > 0 ? availableModels : null,
               });
@@ -2646,10 +2681,12 @@ export default {
                     code: curAdm.code,
                     error: curAdm.reason,
                   });
-                  throw new AdmissionBlockedError(curAdm.code, curAdm.reason, {
+                  const admErr = new AdmissionBlockedError(curAdm.code, curAdm.reason, {
                     phase: "prompt_static",
                     model: curModelStrForAdm,
                   });
+                  admErr.alreadyLogged = true;
+                  throw admErr;
                 }
                 const activeAgentAdm = (session && session.agent) || "build";
                 const { text: admText, fileCount: admFiles } = extractPromptText(input.prompt);
@@ -2662,7 +2699,7 @@ export default {
                     fileCount: admFiles,
                     allowlist: admState.allowlist,
                     activePreset: admState.activePreset,
-                    env: process.env,
+                    env: promptEnv,
                     availableModels: availableModels.size > 0 ? availableModels : null,
                     cooldownMap,
                     nowMs,
@@ -2679,10 +2716,12 @@ export default {
                     code: curAdm.code,
                     error: curAdm.reason,
                   });
-                  throw new AdmissionBlockedError(curAdm.code, curAdm.reason, {
+                  const admErr = new AdmissionBlockedError(curAdm.code, curAdm.reason, {
                     phase: "prompt_static",
                     model: curModelStrForAdm,
                   });
+                  admErr.alreadyLogged = true;
+                  throw admErr;
                 }
                 const repTarget = replacement.variant
                   ? { providerID: replacement.providerID, id: replacement.id, variant: replacement.variant }
@@ -2725,7 +2764,7 @@ export default {
               fileCount,
               currentModel: curModel,
               supportedVariants,
-              env: process.env,
+              env: promptEnv,
             });
             if (adaptive.shouldSwitch && curModel && curModel.providerID && curModel.id) {
               // Fail-closed centralized admission check (blocks forbidden models, missing/corrupt allowlists, disallowed variants)
@@ -2779,7 +2818,7 @@ export default {
             fileCount,
             allowlist,
             activePreset,
-            env: process.env,
+            env: promptEnv,
             availableModels: availableModels.size > 0 ? availableModels : null,
             cooldownMap,
             nowMs,
@@ -2872,22 +2911,24 @@ export default {
               err instanceof AdmissionBlockedError ||
               err.switchFailed === true)
           ) {
-            appendAutoLog(configRoot, {
-              event:
-                err.name === "CooldownPersistenceError"
-                  ? "cooldown_persistence_error"
-                  : err instanceof AdmissionBlockedError
-                    ? "route_admission_blocked"
-                    : "no_healthy_route",
-              sessionID: input && input.sessionID,
-              from: curBase,
-              role: err.role,
-              preset: err.preset,
-              code: err.code,
-              cooledCount: err.cooledCount,
-              retryAfterMs: err.retryAfterMs,
-              error: err.message,
-            });
+            if (!err.alreadyLogged) {
+              appendAutoLog(configRoot, {
+                event:
+                  err.name === "CooldownPersistenceError"
+                    ? "cooldown_persistence_error"
+                    : err instanceof AdmissionBlockedError
+                      ? "route_admission_blocked"
+                      : "no_healthy_route",
+                sessionID: input && input.sessionID,
+                from: curBase,
+                role: err.role,
+                preset: err.preset,
+                code: err.code,
+                cooledCount: err.cooledCount,
+                retryAfterMs: err.retryAfterMs,
+                error: err.message,
+              });
+            }
             throw err;
           }
           appendAutoLog(configRoot, {
@@ -3034,11 +3075,12 @@ export default {
           });
         }
 
+        const reqEnv = getSessionEnv(event.sessionID);
         if (explicitModelRef) {
           const adm = validateRuntimeModelAdmission(explicitModelRef, {
             allowlist,
             activePreset,
-            env: process.env,
+            env: reqEnv,
             isPrimary: false,
             availableModels: availableModels.size > 0 ? availableModels : null,
           });
@@ -3072,7 +3114,7 @@ export default {
             const adm = validateRuntimeModelAdmission(cachedModel, {
               allowlist,
               activePreset,
-              env: process.env,
+              env: reqEnv,
               isPrimary: false,
               availableModels: availableModels.size > 0 ? availableModels : null,
             });
@@ -3102,11 +3144,11 @@ export default {
               (p) => effLow === p || effLow.startsWith(p + "-") || effLow.startsWith(p + "_")
             );
             const pCheck = evaluateProviderAdmission(allowlist, effectiveProvider, {
-              env: process.env,
+              env: reqEnv,
               checkEnv: true,
             });
             const privOn =
-              String(process.env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
+              String(reqEnv.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
             const pPol = getProviderPolicyEntry(allowlist, effectiveProvider);
             const privBad = privOn && (!pPol || pPol.trains_on_data !== false);
             if (forbiddenHit || pCheck.status !== "Admitted" || privBad) {
@@ -3118,7 +3160,7 @@ export default {
               const reason = forbiddenHit
                 ? `provider '${effectiveProvider}' matches forbidden runtime prefix`
                 : privBad
-                  ? `provider '${effectiveProvider}' blocked by OPENCODE_PRIVACY_MODE=true`
+                  ? `provider '${effectiveProvider}' blocked by privacy mode (/private or OPENCODE_PRIVACY_MODE=true)`
                   : pCheck.reason;
               stripAuthHeaders();
               appendAutoLog(configRoot, {
@@ -3137,7 +3179,7 @@ export default {
           }
         }
         try {
-          applyRequestScopedAuth(event, { allowlist, sessionSelectedKeys, env: process.env });
+          applyRequestScopedAuth(event, { allowlist, sessionSelectedKeys, env: reqEnv });
         } catch {}
         const st = fallbackSessions.get(event.sessionID);
         if (!st) return;
@@ -3168,10 +3210,11 @@ export default {
         if (!curModelStr) return;
 
         const { allowlist, activePreset, fallbackConfig } = readFactoryState(configRoot, projectDir);
+        const compEnv = getSessionEnv(event.sessionID);
         const compAdm = validateRuntimeModelAdmission(curModelStr, {
           allowlist,
           activePreset,
-          env: process.env,
+          env: compEnv,
           isPrimary: false,
           availableModels: availableModels.size > 0 ? availableModels : null,
         });
@@ -3189,7 +3232,7 @@ export default {
             nowMs,
             allowlist,
             activePreset,
-            env: process.env,
+            env: compEnv,
             keyPoolByProvider: compKeyPools,
             keyCursorByProvider: providerKeyCursor,
           });
@@ -3200,7 +3243,7 @@ export default {
                 promptText: "",
                 allowlist,
                 activePreset,
-                env: process.env,
+                env: compEnv,
                 availableModels: availableModels.size > 0 ? availableModels : null,
                 cooldownMap,
                 nowMs,
@@ -3424,6 +3467,23 @@ export default {
                       if (oldest !== undefined) st.accountedUsageKeys.delete(oldest);
                     }
                   }
+                  const crossStepKey = usageIdentity
+                    ? `${sessionID}::id::${usageIdentity}`
+                    : `${sessionID}::sig::${st.currentModel || ""}::${usage ? `${usage.inputTokens}:${usage.outputTokens}:${usage.totalTokens}` : "none"}`;
+                  const prevStepEmit = recentStepCompletions.get(crossStepKey);
+                  if (
+                    prevStepEmit &&
+                    prevStepEmit.instanceId !== instanceId &&
+                    endedNowMs - prevStepEmit.ts < 2500
+                  ) {
+                    continue;
+                  }
+                  recentStepCompletions.set(crossStepKey, { instanceId, ts: endedNowMs });
+                  if (recentStepCompletions.size > 256) {
+                    for (const [k, v] of recentStepCompletions.entries()) {
+                      if (!v || endedNowMs - v.ts > 10000) recentStepCompletions.delete(k);
+                    }
+                  }
                   emitTelemetryEvent(configRoot, {
                     event: "session_step_completed",
                     sessionID,
@@ -3526,7 +3586,7 @@ export default {
                       const sibAdm = validateRuntimeModelAdmission(siblingPlan.baseId, {
                         allowlist: stateCfg.allowlist,
                         activePreset: stateCfg.activePreset,
-                        env: process.env,
+                        env: getSessionEnv(sessionID),
                         isPrimary: false,
                         availableModels: availableModels.size > 0 ? availableModels : null,
                       });
@@ -3550,7 +3610,7 @@ export default {
                         elapsedFallbackMs: Math.max(0, nowMs - st.fallbackStartedAtMs),
                         allowlist: stateCfg.allowlist,
                         activePreset: stateCfg.activePreset,
-                        env: process.env,
+                        env: getSessionEnv(sessionID),
                         keyPoolByProvider: failKeyPools,
                         keyCursorByProvider: providerKeyCursor,
                       });
@@ -3837,7 +3897,7 @@ export default {
                     const subAdm = validateRuntimeModelAdmission(rawSubModel, {
                       allowlist: subAdmState.allowlist,
                       activePreset: subAdmState.activePreset,
-                      env: process.env,
+                      env: getSessionEnv(sessId),
                       isPrimary: true,
                       availableModels: availableModels.size > 0 ? availableModels : null,
                     });
@@ -4202,6 +4262,7 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
+      privateSessions.clear();
       inheritedAutoChildren.clear();
       childToParentSession.clear();
       sessionLastExecutorFamily.clear();

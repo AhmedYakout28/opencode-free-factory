@@ -50,6 +50,7 @@ $managedFiles = @(
     'commands\resume.md',
     'commands\brainstorm.md',
     'commands\factory-status.md',
+    'commands\private.md',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
     'workflow\compression-benchmark.mjs',
@@ -77,7 +78,13 @@ $managedFiles = @(
     'skills\systematic-debugging\SKILL.md',
     'skills\strict-verification\SKILL.md',
     'skills\arabic-web-design-media\SKILL.md',
-    'skills\caveman-mode\SKILL.md'
+    'skills\caveman-mode\SKILL.md',
+    'skills\private-mode\SKILL.md',
+    'skills\grilling\SKILL.md',
+    'skills\clean-code-guard\SKILL.md',
+    'skills\test-guard\SKILL.md',
+    'skills\docs-guard\SKILL.md',
+    'skills\ponytail\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(
@@ -273,6 +280,57 @@ if ($IncludeGeminiSkills) {
 }
 
 # Dynamic Skill Auto-Discovery (injects into deployed AGENTS.md only; repo AGENTS.md stays untouched)
+if (-not $SkillScanRoots) {
+    $effectiveHomeBridge = Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot
+    $targetSkillsDirBridge = Join-Path $TargetRoot 'skills'
+    $linkedBridgeCount = 0
+    if (Test-Path $targetSkillsDirBridge) {
+        $bridgeSources = @(
+            (Join-Path $effectiveHomeBridge '.agents\skills'),
+            (Join-Path $effectiveHomeBridge '.claude\skills')
+        )
+        $bundledBridgeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($bn in @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode', 'private-mode', 'grilling', 'clean-code-guard', 'test-guard', 'docs-guard', 'ponytail')) {
+            [void]$bundledBridgeSet.Add($bn)
+        }
+        $curatedBridgeIds = @(
+            'ui-ux-pro-max', 'impeccable', 'frontend-design', 'taste-skill', 'diagram-design',
+            'design-hillclimb', 'anthropic-hillclimb', 'web-design-guidelines', 'react-best-practices',
+            'composition-patterns', 'test-driven-development', 'karpathy-skills', 'caveman',
+            'brainstorming', 'archify', 'graphify', 'understand-anything', 'playwright-skill',
+            'awesome-design-md', 'humanizer', 'rtk', 'cloudflare-security-audit'
+        )
+        foreach ($cid in $curatedBridgeIds) {
+            if ($bundledBridgeSet.Contains($cid)) { continue }
+            $dstSkillDir = Join-Path $targetSkillsDirBridge $cid
+            if (Test-Path (Join-Path $dstSkillDir 'SKILL.md')) { continue }
+            foreach ($bSrcRoot in $bridgeSources) {
+                $srcSkillDir = Join-Path $bSrcRoot $cid
+                $srcSkillMd = Join-Path $srcSkillDir 'SKILL.md'
+                if (-not (Test-Path $srcSkillMd)) { continue }
+                $bMeta = Get-SkillFrontmatterMetadata -SkillFilePath $srcSkillMd
+                if (-not $bMeta.Valid -or (Test-DormantLocalSkill -SkillName $bMeta.Name -FolderName $cid)) { continue }
+                if (Test-Path $dstSkillDir) { break }
+                $linkedOk = $false
+                if ($env:OS -eq 'Windows_NT') {
+                    cmd /c "mklink /J `"$dstSkillDir`" `"$srcSkillDir`"" 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dstSkillDir 'SKILL.md'))) {
+                        $linkedOk = $true
+                    }
+                }
+                if (-not $linkedOk) {
+                    New-Item -ItemType Directory -Path $dstSkillDir -Force | Out-Null
+                    Copy-Item -Path (Join-Path $srcSkillDir '*') -Destination $dstSkillDir -Recurse -Force
+                }
+                $linkedBridgeCount++
+                break
+            }
+        }
+    }
+    if ($linkedBridgeCount -gt 0) {
+        Write-Host "[PASS] Cross-Root Skill Bridge: linked $linkedBridgeCount existing local skill(s) without re-downloading." -ForegroundColor Green
+    }
+}
 if ($SkillScanRoots -and $SkillScanRoots.Count -gt 0) {
     $disc = Get-DiscoveredLocalSkills -TargetRoot $TargetRoot -SkillScanRoots $SkillScanRoots
 } else {

@@ -80,13 +80,20 @@ $requiredFiles = @(
     'skills\strict-verification\SKILL.md',
     'skills\arabic-web-design-media\SKILL.md',
     'skills\caveman-mode\SKILL.md',
+    'skills\private-mode\SKILL.md',
+    'skills\grilling\SKILL.md',
+    'skills\clean-code-guard\SKILL.md',
+    'skills\test-guard\SKILL.md',
+    'skills\docs-guard\SKILL.md',
+    'skills\ponytail\SKILL.md',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',
     'commands\build.md',
     'commands\resume.md',
     'commands\brainstorm.md',
-    'commands\factory-status.md'
+    'commands\factory-status.md',
+    'commands\private.md'
 )
 $missingReq = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ConfigRoot $_)) })
 if ($missingReq.Count -eq 0) {
