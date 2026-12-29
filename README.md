@@ -1,15 +1,15 @@
-# OpenCode Free Factory v2.5
+# OpenCode Free Factory v2.6
 
-> **Zero-cost, fail-closed multi-agent engineering factory for OpenCode.**
-> Turns free cloud LLM endpoints into a resilient, self-healing 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
+> **Free models, with proof — not promises.**
+> Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
 
 [![CI (PS 5.1 & PS 7)](https://github.com/AhmedYakout28/opencode-free-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedYakout28/opencode-free-factory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-43%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-51%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
 
-[Problems It Solves](#problems-it-solves) · [What's New in v2.5](#whats-new-in-v25-phases-14) · [What's New in v2.4](#whats-new-in-v24-phases-14) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
+[Problems It Solves](#problems-it-solves) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
 ---
 
@@ -237,13 +237,29 @@ opencode-free-factory/
 
 ---
 
+## What's New in v2.6 (Phases 1–4)
+
+- **PR-1 — Maestro/Auditor Transparency & Deterministic Live Status Footer (`agents/maestro.md`, `commands/build.md`, `lib/status-footer.js`)**: `FAST-TRACK` stays zero-pause; `FULL-2-GATE` adds `grilling` for open decisions, shows a `3–6` line `PLAN_AUDIT` summary and pauses before `executor` (unless `auto` / `"نفّذ على طول"`), prints a `PHASE_AUDIT` Transparency Card, and emits a code-generated status line from `checkpoint.v1.json` + `telemetry/events.jsonl` (`n/a` when no compression events occurred — never model-invented numbers).
+- **PR-2 — Verification Receipt & Safe File Snapshot Rollback (`lib/verification-receipt.js`, `lib/workspace-snapshot.js`)**: Generates copy-paste PR Markdown (`git diff --stat`, command exit codes, optional Browser QA, Auditor verdict, and `$0.00` billing proof). Safe Windows-friendly phase rollback uses blob backups + baseline untracked lists (no `git worktree`, no `git clean -fd`), preserving `node_modules/`, `.opencode/work/`, pre-existing untracked files, and NTFS junctions/symlinks.
+- **PR-3 — Privacy Mode & Skill Pack Tuning (`workflow/allowlist.json`, `lib/cooldown-fallback.js`, `lib/skill-router.js`, `lib/output-compressor.js`, `workflow/install-community-skills.ps1`)**: Adds `trains_on_data` (`true` | `false` | `"unknown"`) across all `42` provider policies; `OPENCODE_PRIVACY_MODE=true` fails closed in both JS and PS (`excludedCounts.privacyMode`). Raises `skill-router.js` cap to **`4` skills max**, makes `caveman-mode` opt-in (`OPENCODE_CAVEMAN_MODE=true` or explicit mention), registers `amElnagdy/guard-skills` (`clean-code-guard`, `test-guard`, `docs-guard`) On-Demand for `auditor` only, and raises automatic compression threshold to **`> 150` lines** (or `>= 8000` chars).
+- **PR-4 — Optional Candidates (`llm7`, `agnes`), Docs & Benchmarks**: Adds `llm7` (`trains_on_data: "unknown"`) and `agnes` (`trains_on_data: true`) as optional `candidate` entries behind `-ProbeLive` + `hard_stop_verified`. Fresh benchmark (`node .\workflow\compression-benchmark.mjs --json`): **94.3%** shell reduction / **77.2%** `caveman-mode` reduction, `allProtectedLinesKept=true`.
+
+## `v3.0` Roadmap (Deferred — Not Yet Built)
+
+- Cross-platform Node.js CLI (`npx ... init | doctor | status | qa`) targeting **OpenCode + Claude Code** (CLI-first before MCP).
+- Standalone Arabic RTL `browser-qa.mjs` tool.
+- **`v3.0` Capability Pack (On-Demand)**: `agent-reach`, `browser-use` / `playwright-skill`, `defuddle`/`firecrawl`, `context7`, and `context-mode`.
+
+---
+
 ## Documentation & Regression Suite
 
+- [Round 009 `v2.6` Gate-1 Plan & Decisions](./ai-collab/rounds/009/plan.md) — 4-PR blueprint and [Decision Log](./ai-collab/rounds/009/decision.md)
 - [Workflow Operations Guide](./workflow/README.md) — Health checks, model switching, provider sync (`-ProbeLive`), and live smoke tests
-- [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills (`5`), Dynamic Skill Auto-Discovery, and the **19**-skill categorized community catalog (+ Hillclimb comparison)
-- [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — Documented providers, `v2.5` `tos_policy`/`hard_stop_verified` registry (`40` policies), and optional `omniroute` gateway notes
-- [v2.5 Round 008 Plan, Decisions & Feature Proof](./ai-collab/rounds/008/v24-feature-proof-and-stress-report.md) — `factory-stress-lab` 1,580-event forensic trace, Stress Test #5 results, compression benchmark (**95.4%** shell / **77.2%** report), and Nagdy vs Anthropic Hillclimb comparison
-- [Round 008 Codex Audits & Remediation Log](./ai-collab/rounds/008/codex-review.md) — Independent Codex Audit `#1` (`2 P0 / 5 P1 / 3 P2`), Re-Audit `#1` (`3 P0 / 5 P1 / 2 P2`), Re-Audit `#2` (`2 P0 / 5 P1 / 2 P2`), & Re-Audit `#3` (`1 P0 / 3 P1 / 2 P2`) findings, Pass 1–4 fixes, and `46 / 46` suite evidence (pending Re-Audit `#4`)
+- [Skills & Plugins Guide](./workflow/SKILLS-AND-PLUGINS-GUIDE.md) — Tier-S skills (`5`), Dynamic Skill Auto-Discovery, `1–4` skill cap, opt-in `caveman-mode`, and community catalog (`22` skills incl. `amElnagdy/guard-skills`)
+- [Providers Catalog](./workflow/PROVIDERS-CATALOG.md) — Documented providers, `trains_on_data` privacy policy registry (`42` policies), `cohere` Trial `1,000 req/month` cap, and optional `omniroute` / `llm7` / `agnes` notes
+- [v2.5 Round 008 Plan, Decisions & Feature Proof](./ai-collab/rounds/008/v24-feature-proof-and-stress-report.md) — `factory-stress-lab` 1,580-event forensic trace, Stress Test #5 results, compression benchmark (**94.3%** shell / **77.2%** report), and Nagdy vs Anthropic Hillclimb comparison
+- [Round 008 Codex Audits & Remediation Log](./ai-collab/rounds/008/codex-review.md) — Independent Codex Audit `#1` and Re-Audits `#1`–`#3`, Pass 1–4 fixes, and `v2.5.1` merge closure (`PR #22`–`#26`)
 - [Model Benchmarks Guide](./workflow/MODEL-BENCHMARKS-GUIDE.md) — `152` live benchmark runs, role-weighted scoring, and Phase 4 controlled A/B optimization protocol
 - [Provider Error Policy](./workflow/PROVIDER-ERROR-POLICY.md) — HTTP status (`401`/`402`/`413`/`429`/`5xx`) classification and `Retry-After` cooldown handling
 - [v2.4 Architecture Plan & Decisions](./ai-collab/rounds/007/plan.md) — Gate-1 blueprint, role-mapped skill matrix, and [Decision Log](./ai-collab/rounds/007/decision.md)

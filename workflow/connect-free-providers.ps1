@@ -228,6 +228,30 @@ $providerCatalog = @(
         KeyUrl      = 'http://localhost:20128'
         SampleModel = 'omniroute/free-stack'
         Hint        = 'OPTIONAL local cloud proxy gateway. Enable freeAccessPolicy=strict or Free Stack ($0) combos ONLY in OmniRoute and set OPENCODE_OMNIROUTE_FREE_CONFIRMED=true.'
+    },
+    [pscustomobject]@{
+        Order       = 20
+        Id          = 'llm7'
+        Label       = 'LLM7.io (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'LLM7_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://llm7.io/'
+        SampleModel = 'llm7/default'
+        Hint        = 'OPTIONAL zero-card candidate (trains_on_data=unknown). Requires -ProbeLive and hard_stop_verified before admission into active routing.'
+    },
+    [pscustomobject]@{
+        Order       = 21
+        Id          = 'agnes'
+        Label       = 'Agnes AI (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'AGNES_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://agnes-ai.com/en/docs/overview'
+        SampleModel = 'agnes/agnes-2.5-flash'
+        Hint        = 'OPTIONAL zero-card candidate (WARNING: trains_on_data=true; automatically excluded under OPENCODE_PRIVACY_MODE=true). Requires -ProbeLive and hard_stop_verified before admission.'
     }
 )
 

@@ -10545,7 +10545,41 @@ console.log("PASS_50D");
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 50 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), and v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d) assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 51: v2.6 Phase 4 Optional Providers (llm7/agnes), Docs & Benchmark Gate ===' -ForegroundColor Cyan
+    $s51Root = Join-Path $tempRoot ('s51-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s51Root -Force | Out-Null
+    try {
+        $repoAl51 = Get-Allowlist -ConfigRoot $SourceRoot
+        foreach ($cand51 in @('llm7', 'agnes')) {
+            $pol51 = $repoAl51.provider_policies.PSObject.Properties[$cand51].Value
+            Assert-True ($null -ne $pol51) "Suite 51 allowlist defines optional candidate '$cand51'"
+            Assert-True ($pol51.admission -eq 'candidate') "Suite 51 '$cand51' stays candidate (not auto-admitted)"
+            Assert-True ($pol51.card_required -eq $false -and $pol51.hard_stop_verified -eq $false) "Suite 51 '$cand51' has card_required=false and hard_stop_verified=false"
+            Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider $cand51 -CheckEnv).Status -eq 'Pending') "Suite 51 '$cand51' stays Pending until -ProbeLive verifies it"
+        }
+        Assert-True ($repoAl51.provider_policies.agnes.trains_on_data -eq $true) 'Suite 51 agnes marked trains_on_data=true'
+        Assert-True ($repoAl51.provider_policies.llm7.trains_on_data -eq 'unknown') 'Suite 51 llm7 marked trains_on_data=unknown'
+
+        # Verify README identity, v2.6 notes, and deferred v3.0 roadmap
+        $readme51 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'README.md'), [System.Text.Encoding]::UTF8)
+        Assert-True ($readme51 -match 'Free models, with proof' -and $readme51 -match 'v2\.6' -and $readme51 -match 'v3\.0.*Roadmap' -and $readme51 -match 'agent-reach' -and $readme51 -match 'OPENCODE_PRIVACY_MODE') 'Suite 51 README.md documents v2.6 identity, Privacy Mode, and deferred v3.0 roadmap'
+        $cat51 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'workflow\PROVIDERS-CATALOG.md'), [System.Text.Encoding]::UTF8)
+        Assert-True ($cat51 -match 'llm7' -and $cat51 -match 'agnes' -and $cat51 -match 'trains_on_data' -and $cat51 -match 'OPENCODE_PRIVACY_MODE') 'Suite 51 PROVIDERS-CATALOG.md documents llm7, agnes, and Privacy Mode'
+        $skGuide51 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'workflow\SKILLS-AND-PLUGINS-GUIDE.md'), [System.Text.Encoding]::UTF8)
+        Assert-True ($skGuide51 -match 'amElnagdy/guard-skills' -and $skGuide51 -match 'OPENCODE_CAVEMAN_MODE') 'Suite 51 SKILLS-AND-PLUGINS-GUIDE.md documents guard-skills and opt-in caveman-mode'
+
+        # Verify live compression benchmark keeps 100% protected lines
+        $bench51Raw = (& node (Join-Path $SourceRoot 'workflow\compression-benchmark.mjs') --json 2>&1) -join "`n"
+        $bench51Exit = $LASTEXITCODE
+        Assert-True ($bench51Exit -eq 0) 'Suite 51 compression-benchmark.mjs exited 0'
+        $bench51Obj = $bench51Raw | ConvertFrom-Json
+        Assert-True ($bench51Obj.allProtectedLinesKept -eq $true -and [double]$bench51Obj.shellSummary.reductionPct -ge 60) "Suite 51 benchmark keeps 100% protected lines and >=60% reduction (got $($bench51Obj.shellSummary.reductionPct)%)"
+    } finally {
+        Remove-Item -Path $s51Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 51 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d), and v2.6 Phase-4 providers/docs/benchmark Suite 51 assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
