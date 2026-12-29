@@ -699,3 +699,300 @@ test("53e: v2.7.0 opencode/auto schema, sticky restore, agent-switch guard, expa
       if (prevCfgM === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfgM;
     }
   }));
+
+test("54a: HTTP 404 model/function-not-found is retryable with model-scoped cooldown; generic 404 stays non-retryable", () => {
+  const retryCodes = [401, 402, 408, 429, 500, 502, 503, 504, 529];
+
+  const nim404 = {
+    type: "provider.invalid-request",
+    status: 404,
+    message: "Function '8c5526a6-7ce6-4d65-b5d6-62c72144cf15': Not found for account '1Tcpsc-demo'",
+  };
+  assert.equal(cfMod.isRetryableFallbackError(nim404, retryCodes), true);
+  const cdNim = cfMod.parseCooldownFromError(nim404);
+  assert.ok(cdNim, "NVIDIA NIM function-not-found 404 must produce a cooldown");
+  assert.equal(cdNim.durationMs, cfMod.AUTH_OR_BILLING_COOLDOWN_MS);
+  assert.equal(cdNim.providerWide, false);
+
+  const or404 = {
+    status: 404,
+    message: "No endpoints found for vendor/missing-model:free",
+  };
+  assert.equal(cfMod.isRetryableFallbackError(or404, retryCodes), true);
+  const cdOr = cfMod.parseCooldownFromError(or404);
+  assert.ok(cdOr);
+  assert.equal(cdOr.durationMs, cfMod.AUTH_OR_BILLING_COOLDOWN_MS);
+  assert.equal(cdOr.providerWide, false);
+
+  const modelNotFound404 = {
+    status: 404,
+    message: "model_not_found: The model 'demo/retired' does not exist",
+  };
+  assert.equal(cfMod.isRetryableFallbackError(modelNotFound404, retryCodes), true);
+  const cdModel = cfMod.parseCooldownFromError(modelNotFound404);
+  assert.ok(cdModel);
+  assert.equal(cdModel.durationMs, cfMod.AUTH_OR_BILLING_COOLDOWN_MS);
+  assert.equal(cdModel.providerWide, false);
+
+  const generic404 = {
+    status: 404,
+    message: "Resource not found",
+  };
+  assert.equal(cfMod.isRetryableFallbackError(generic404, retryCodes), false);
+  assert.equal(cfMod.parseCooldownFromError(generic404), null);
+});
+
+test("54b: background auditor terminal failure releases single_auditor_limit slot immediately", () =>
+  withTempDir("ocf-54b-", async (tmp) => {
+    const cfg = path.join(tmp, "54b-cfg");
+    const proj = path.join(tmp, "54b-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+          },
+          models: {
+            "opencode/iceman-free": { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 88 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 3,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429, 503],
+        fallback_models: ["opencode/iceman-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const bus = makeEventBus();
+    let subagentExec = null;
+    let spawnSeq = 0;
+    try {
+      const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=54b");
+      const disp = await iso.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async () => ({ dispose() {} }),
+          get: async () => ({ agent: "auditor", model: { providerID: "opencode", id: "iceman-free" } }),
+          switchModel: async () => {},
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async () => {
+                spawnSeq++;
+                const cid = `ses_auditor_fail_${spawnSeq}`;
+                return { metadata: { sessionID: cid, status: "running" }, output: { sessionID: cid, status: "running" } };
+              },
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subagentExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      try {
+        // 1. Non-retryable error releases slot immediately
+        const r1 = await subagentExec({ agent: "auditor", background: true, prompt: "audit plan 1" }, { sessionID: "ses_parent_54b" });
+        assert.equal(r1.metadata.sessionID, "ses_auditor_fail_1");
+        bus.broadcast({
+          type: "session.execution.failed",
+          data: {
+            sessionID: "ses_auditor_fail_1",
+            agent: "auditor",
+            model: { providerID: "opencode", id: "iceman-free" },
+            error: { status: 400, message: "Bad request" },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 80));
+
+        // 2. Retry succeeds immediately without readonly_concurrency_blocked
+        const r2 = await subagentExec({ agent: "auditor", background: true, prompt: "audit plan 2" }, { sessionID: "ses_parent_54b" });
+        assert.equal(r2.metadata.sessionID, "ses_auditor_fail_2");
+
+        // 3. session.execution.failed without event.data.error also releases slot
+        bus.broadcast({
+          type: "session.execution.failed",
+          data: { sessionID: "ses_auditor_fail_2" },
+        });
+        await new Promise((r) => setTimeout(r, 80));
+
+        const r3 = await subagentExec({ agent: "auditor", background: true, prompt: "audit plan 3" }, { sessionID: "ses_parent_54b" });
+        assert.equal(r3.metadata.sessionID, "ses_auditor_fail_3");
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("54c: background auditor NVIDIA NIM 404 fails over and cools down only the failing model", () =>
+  withTempDir("ocf-54c-", async (tmp) => {
+    const cfg = path.join(tmp, "54c-cfg");
+    const proj = path.join(tmp, "54c-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    const failingModel = "nvidia/nvidia/nemotron-3-ultra-550b-a55b";
+    const siblingModel = "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b";
+    const nextModel = "opencode/iceman-free";
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+          },
+          models: {
+            [failingModel]: { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 90, executor: 90, auditor: 93 } },
+            [siblingModel]: { cost_class: "zero_billing", tier: 1, family: "nemotron-vl", efficiency: "high", role_scores: { maestro: 82, executor: 82, auditor: 80 } },
+            [nextModel]: { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 85, executor: 85, auditor: 88 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 120,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+        fallback_models: [failingModel, nextModel, siblingModel],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const bus = makeEventBus();
+    const switched = [];
+    const resumed = [];
+    const sess = {
+      ses_auditor_404: { agent: "auditor", model: { providerID: "nvidia", id: "nvidia/nemotron-3-ultra-550b-a55b", variant: "medium" } },
+    };
+    let subagentExec = null;
+    try {
+      const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=54c");
+      const disp = await iso.default.setup({
+        location: { directory: proj },
+        provider: {
+          transform: async (fn) => {
+            const nvMap = new Map([
+              ["nvidia/nemotron-3-ultra-550b-a55b", { id: "nvidia/nemotron-3-ultra-550b-a55b", variants: [{ id: "medium" }] }],
+              ["nvidia/nemotron-3.5-super-vl-120b-a12b", { id: "nvidia/nemotron-3.5-super-vl-120b-a12b", variants: [{ id: "medium" }] }],
+            ]);
+            const ocMap = new Map([["iceman-free", { id: "iceman-free", variants: [{ id: "medium" }] }]]);
+            fn({
+              list: () => [{ provider: { id: "nvidia" }, models: nvMap }, { provider: { id: "opencode" }, models: ocMap }],
+              get: (pid) => (pid === "nvidia" ? { models: nvMap } : { models: ocMap }),
+              models: { set: () => {} },
+            });
+            return { dispose() {} };
+          },
+        },
+        session: {
+          hook: async () => ({ dispose() {} }),
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => {
+            switched.push({ sessionID, model });
+            if (sess[sessionID]) sess[sessionID].model = model;
+          },
+          prompt: async (args) => { resumed.push(args); },
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async () => ({
+                metadata: { sessionID: "ses_auditor_404", status: "running" },
+                output: { sessionID: "ses_auditor_404", status: "running" },
+              }),
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subagentExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      try {
+        await subagentExec({ agent: "auditor", background: true, prompt: "audit plan" }, { sessionID: "ses_parent_54c" });
+        bus.broadcast({
+          type: "session.execution.failed",
+          data: {
+            sessionID: "ses_auditor_404",
+            agent: "auditor",
+            model: { providerID: "nvidia", id: "nvidia/nemotron-3-ultra-550b-a55b", variant: "medium" },
+            error: {
+              type: "provider.invalid-request",
+              status: 404,
+              message: "Function '8c5526a6-7ce6-4d65-b5d6-62c72144cf15': Not found for account '1Tcpsc-demo'",
+            },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 150));
+
+        assert.equal(switched.length, 1, "54c: auditor 404 function-not-found must trigger switchModel");
+        assert.equal(`${switched[0].model.providerID}/${switched[0].model.id}`, nextModel, "54c: must failover to next admitted healthy model");
+        assert.equal(resumed.length, 1, "54c: must resume child auditor session after failover");
+        assert.equal(resumed[0].sessionID, "ses_auditor_404");
+
+        const cdFile = path.join(cfg, "factory-auto-cooldown.state.json");
+        assert.ok(fs.existsSync(cdFile), "54c: cooldown state file must be persisted");
+        const cdState = JSON.parse(fs.readFileSync(cdFile, "utf8"));
+        assert.ok(Number(cdState[failingModel]) > Date.now(), "54c: failing model must be cooled down");
+        assert.equal(cdState["provider:nvidia"], undefined, "54c: sibling nvidia models must NOT be provider-wide cooled down");
+        assert.equal(cdState[siblingModel], undefined, "54c: sibling nvidia model must remain unaffected");
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));

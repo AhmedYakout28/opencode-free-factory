@@ -1414,6 +1414,14 @@ export default {
       return swept;
     };
 
+    const findReadOnlyByChild = (childId) => {
+      if (!childId) return null;
+      for (const entry of activeReadOnlySubagents.values()) {
+        if (entry && entry.childSessionID === childId) return entry;
+      }
+      return null;
+    };
+
     const releaseReadOnlyByChild = (childId) => {
       if (!childId) return false;
       let removed = false;
@@ -1424,6 +1432,15 @@ export default {
         }
       }
       return removed;
+    };
+
+    const releaseBackgroundSessionOnFailure = (sid) => {
+      releaseReadOnlyByChild(sid);
+      const bgLease = backgroundExecutorLeases.get(sid);
+      if (bgLease) {
+        void finalizeLease(bgLease, [sid], "failure");
+      }
+      restoreAutoBadgeIfSticky(sid);
     };
 
     const cancelReadOnlyChildrenForParent = async (parentId, reason = "parent_interrupted") => {
@@ -2076,6 +2093,10 @@ export default {
             return;
           }
           if (isSessionRecoveryCapExceeded(st, dispatchStateCfg.fallbackConfig, sessionID, configRoot)) {
+            st.pending = null;
+            st.awaitingExecution = false;
+            st.awaitingExecutionUntilMs = 0;
+            st.recoveryFailed = true;
             return;
           }
           let dispatchKeyPools = buildSafeKeyPoolMap(dispatchStateCfg.allowlist);
@@ -2279,6 +2300,9 @@ export default {
           });
         } finally {
           st.dispatch = null;
+          if (st.recoveryFailed === true) {
+            releaseBackgroundSessionOnFailure(sessionID);
+          }
         }
       })();
       return st.dispatch;
@@ -3519,11 +3543,20 @@ export default {
               }
               if (!st) {
                 const bgLeaseOnly = backgroundExecutorLeases.get(sessionID);
+                const roEntryOnly = findReadOnlyByChild(sessionID);
                 if (event.type === "session.execution.failed" && event.data && event.data.error) {
-                  const inferredAgent = event.data.agent || (bgLeaseOnly && bgLeaseOnly.agent) || "build";
+                  const inferredAgent =
+                    event.data.agent ||
+                    (bgLeaseOnly && bgLeaseOnly.agent) ||
+                    (roEntryOnly && roEntryOnly.agent) ||
+                    "build";
                   const inferredModel = event.data.model ? formatModelRef(event.data.model) : "";
                   st = getSessionState(sessionID, inferredAgent, inferredModel);
                 } else {
+                  if (event.type === "session.execution.failed") {
+                    releaseBackgroundSessionOnFailure(sessionID);
+                    continue;
+                  }
                   if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
                     releaseReadOnlyByChild(sessionID);
                     void cancelReadOnlyChildrenForParent(sessionID, event.type);
@@ -3711,10 +3744,7 @@ export default {
                       code: cdErr && cdErr.code ? cdErr.code : "COOLDOWN_STATE_CORRUPT",
                       error: cdErr && cdErr.message ? cdErr.message : String(cdErr),
                     });
-                    const bgLeaseCd = backgroundExecutorLeases.get(sessionID);
-                    if (bgLeaseCd) {
-                      finalizeLease(bgLeaseCd, [sessionID], "failure");
-                    }
+                    releaseBackgroundSessionOnFailure(sessionID);
                     continue;
                   }
                   if (
@@ -3780,11 +3810,7 @@ export default {
                   }
                 }
                 if (!dispatched) {
-                  const bgLease = backgroundExecutorLeases.get(sessionID);
-                  if (bgLease) {
-                    finalizeLease(bgLease, [sessionID], "failure");
-                  }
-                  restoreAutoBadgeIfSticky(sessionID);
+                  releaseBackgroundSessionOnFailure(sessionID);
                 }
               } else if (
                 event.type === "session.execution.interrupted" ||
