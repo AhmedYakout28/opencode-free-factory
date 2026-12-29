@@ -1,0 +1,701 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const cfMod = await import(pathToFileURL(path.join(SRC, "lib", "cooldown-fallback.js")).href);
+const srMod = await import(pathToFileURL(path.join(SRC, "lib", "skill-router.js")).href);
+const pluginMod = await import(pathToFileURL(path.join(SRC, "plugins", "factory-auto-router.js")).href);
+const benchMod = await import(pathToFileURL(path.join(SRC, "workflow", "model-benchmark.mjs")).href);
+
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+}
+
+async function disposePlugin(disp) {
+  if (typeof disp === "function") await disp();
+  else if (disp && typeof disp.dispose === "function") await disp.dispose();
+}
+
+function makeEventBus() {
+  const subs = [];
+  return {
+    broadcast(ev) {
+      for (const s of subs) s.push(ev);
+    },
+    subscribe() {
+      const q = [];
+      let wake = null;
+      const push = (ev) => {
+        q.push(ev);
+        if (wake) {
+          const f = wake;
+          wake = null;
+          f();
+        }
+      };
+      subs.push({ push });
+      return async function* ({ signal } = {}) {
+        while (!signal || !signal.aborted) {
+          if (q.length > 0) {
+            yield q.shift();
+          } else {
+            await new Promise((resolve) => {
+              wake = resolve;
+              if (signal) signal.addEventListener("abort", resolve, { once: true });
+            });
+          }
+        }
+      };
+    },
+  };
+}
+
+test("47a: autoSessions stays sticky after real fallback", () =>
+  withTempDir("ocf-47a-", async (tmp) => {
+    const cfgDir = path.join(tmp, "47a-cfg");
+    const projDir = path.join(tmp, "47a-proj");
+    fs.mkdirSync(path.join(cfgDir, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfgDir, "plugins"), { recursive: true });
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgDir, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+          },
+          models: {
+            "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 90, executor: 92, auditor: 88 } },
+            "opencode/iceman-free": { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 82 } },
+            "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 70, executor: 70, auditor: 70 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfgDir, "opencode-fallback.jsonc"),
+      JSON.stringify(
+        {
+          enabled: true,
+          active_preset: "strict-free-no-copilot",
+          cooldown_seconds: 120,
+          timeout_seconds: 30,
+          max_fallback_attempts: 4,
+          max_total_fallback_seconds: 30,
+          retry_on_errors: [429, 503],
+          fallback_models: ["opencode/iceman-free", "opencode/flint-v1.1-free"],
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfgDir, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfgDir, "lib"), { recursive: true });
+
+    const prevCfgEnv = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfgDir;
+    const hooks = {};
+    const switched = [];
+    const sess = {
+      "s-auto": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+      "s-manual": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+    };
+    const bus = makeEventBus();
+    const isoMod = await import(pathToFileURL(path.join(cfgDir, "plugins", "factory-auto-router.js")).href + "?t=47a");
+    const disp = await isoMod.default.setup({
+      location: { directory: projDir },
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sess[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => {
+          switched.push({ sessionID, model });
+          if (sess[sessionID]) sess[sessionID].model = model;
+        },
+        prompt: async () => {},
+      },
+      provider: {
+        transform: async (fn) => {
+          const mMap = new Map([
+            ["flint-v1.1-free", { id: "flint-v1.1-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+            ["iceman-free", { id: "iceman-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+            ["hy4-flash-free", { id: "hy4-flash-free", variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }],
+          ]);
+          fn({
+            list: () => [{ provider: { id: "opencode" }, models: mMap }],
+            get: () => ({ models: mMap }),
+            models: { set: () => {} },
+          });
+          return { dispose() {} };
+        },
+      },
+      event: { subscribe: bus.subscribe() },
+    });
+    try {
+      await hooks.prompt({ sessionID: "s-auto", prompt: { text: "implement step 1" } });
+      assert.equal(sess["s-auto"].model.id, "flint-v1.1-free", "47a: initial auto route should pick flint-v1.1-free");
+
+      const swBeforeFb = switched.length;
+      await hooks.retry({
+        sessionID: "s-auto",
+        agent: "executor",
+        model: { providerID: "opencode", id: "flint-v1.1-free" },
+        error: { status: 429, message: "rate limit" },
+      });
+      bus.broadcast({
+        type: "session.execution.failed",
+        data: { sessionID: "s-auto", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 429, message: "rate limit" } },
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(switched.length > swBeforeFb, "47a: fallback should switchModel");
+      assert.equal(sess["s-auto"].model.id, "iceman-free", "47a: fallback should land on iceman-free");
+
+      const logPath47a = path.join(cfgDir, "telemetry", "events.jsonl");
+      const countAutoRoutes = () => {
+        if (!fs.existsSync(logPath47a)) return 0;
+        return fs.readFileSync(logPath47a, "utf8").split(/\r?\n/).filter((l) => {
+          if (!l.trim()) return false;
+          try { return JSON.parse(l).event === "auto_route"; } catch { return false; }
+        }).length;
+      };
+      const autoRoutesBeforeNext = countAutoRoutes();
+      const swBeforeNext = switched.length;
+      await hooks.prompt({ sessionID: "s-auto", prompt: { text: "continue step 2" } });
+      assert.ok(switched.length > swBeforeNext, "47a: auto session must stay sticky and call switchModel via auto routing after fallback");
+      assert.ok(countAutoRoutes() > autoRoutesBeforeNext, "47a: sticky auto session must emit an auto_route event on the next prompt");
+
+      sess["s-auto"].model = { providerID: "opencode", id: "hy4-flash-free", variant: "medium" };
+      const autoRoutesBeforeExit = countAutoRoutes();
+      const swBeforeExit = switched.length;
+      await hooks.prompt({ sessionID: "s-auto", prompt: { text: "hi" } });
+      assert.equal(switched.length, swBeforeExit, "47a: manual switch to unrelated model must exit sticky auto mode");
+      assert.equal(sess["s-auto"].model.id, "hy4-flash-free", "47a: manual switch must stay on hy4-flash-free");
+      assert.equal(countAutoRoutes(), autoRoutesBeforeExit, "47a: exited session must not emit auto_route");
+
+      await hooks.retry({
+        sessionID: "s-manual",
+        agent: "executor",
+        model: { providerID: "opencode", id: "flint-v1.1-free" },
+        error: { status: 429, message: "rate limit" },
+      });
+      bus.broadcast({
+        type: "session.execution.failed",
+        data: { sessionID: "s-manual", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 429, message: "rate limit" } },
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const autoRoutesBeforeManNext = countAutoRoutes();
+      const swBeforeManNext = switched.length;
+      await hooks.prompt({ sessionID: "s-manual", prompt: { text: "hi" } });
+      assert.equal(switched.length, swBeforeManNext, "47a: non-auto session fallback must NOT enroll into sticky auto mode");
+      assert.equal(countAutoRoutes(), autoRoutesBeforeManNext, "47a: non-auto session must not emit auto_route after fallback");
+    } finally {
+      await disposePlugin(disp);
+      if (prevCfgEnv === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfgEnv;
+    }
+  }));
+
+test("47c: hasEgyCue Egyptian Arabic alternation regex", () => {
+  const baseObj = {
+    en_summary: "Measuring p95 latency prevents slow endpoints from blocking tasks while retry_on_errors separates HTTP 401 and HTTP 402 from transient limits.",
+    ar_msa: "\u064a\u062c\u0628 \u0642\u064a\u0627\u0633 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 p95 \u0648\u0641\u0635\u0644 HTTP 401 \u0648 HTTP 402 \u0641\u064a retry_on_errors \u0639\u0646 \u0623\u062e\u0637\u0627\u0621 \u0627\u0644\u0634\u0628\u0643\u0629.",
+  };
+  const msaOnly = benchMod.scoreWritingResponse(
+    JSON.stringify({
+      ...baseObj,
+      ar_egyptian: "\u0639\u0646\u062f \u062d\u062f\u0648\u062b \u062e\u0637\u0623 429 \u064a\u0642\u0648\u0645 \u0627\u0644\u0646\u0638\u0627\u0645 \u0628\u0627\u0644\u062a\u0628\u062f\u064a\u0644 \u0625\u0644\u0649 \u062e\u0627\u062f\u0645 \u0622\u062e\u0631",
+    })
+  );
+  assert.equal(msaOnly.score, 88, `47c: pure MSA in ar_egyptian must score 88, got ${msaOnly.score}`);
+
+  const egyText = benchMod.scoreWritingResponse(
+    JSON.stringify({
+      ...baseObj,
+      ar_egyptian: "\u0627\u0644\u0633\u064a\u0633\u062a\u0645 \u0628\u064a\u062d\u0648\u0644 \u0628\u0633\u0631\u0639\u0629 \u0644\u0645\u0627 \u064a\u0631\u062c\u0639 429 \u0639\u0644\u0634\u0627\u0646 \u0627\u0644\u0634\u063a\u0644 \u0645\u0627 \u064a\u0642\u0641\u0634",
+    })
+  );
+  assert.equal(egyText.score, 100, `47c: genuine Egyptian Arabic must score 100, got ${egyText.score}`);
+});
+
+test("47d: selectOptimalRoute does NOT pick cohere as default primary", () => {
+  const repoAllow = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  for (const agent of ["maestro", "executor", "auditor"]) {
+    const r = pluginMod.selectOptimalRoute({
+      agent,
+      promptText: "design and implement module",
+      fileCount: 2,
+      allowlist: repoAllow,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+    });
+    assert.notEqual(r.providerID, "cohere", `47d: primary route for ${agent} must not default to cohere Trial key (got ${r.baseId})`);
+  }
+});
+
+test("53a: /private per-session toggle keeps sibling normal session unaffected", () =>
+  withTempDir("ocf-53a-", async (tmp) => {
+    const cfg = path.join(tmp, "53a-cfg");
+    const proj = path.join(tmp, "53a-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+            nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          },
+          models: {
+            "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 80 } },
+            "nvidia/demo-safe": { cost_class: "zero_billing", tier: 1, family: "nv", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429],
+        fallback_models: ["nvidia/demo-safe"],
+      }),
+      "utf8"
+    );
+
+    const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    delete process.env.OPENCODE_PRIVACY_MODE;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    const sess = {
+      norm1: { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+      priv1: { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+    };
+    let subagentExec = null;
+    let subCalled = 0;
+    try {
+      const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=53a");
+      const disp = await iso.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = { id: "subagent", name: "subagent", execute: async () => { subCalled++; return "ok"; } };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subagentExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+      });
+      try {
+        await hooks.prompt({ sessionID: "norm1", prompt: { text: "regular task" } });
+        assert.equal(sess.norm1.model.providerID, "opencode");
+        hooks["model.request"]({ sessionID: "norm1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+
+        await hooks.prompt({ sessionID: "priv1", prompt: { text: "/private check secret auth" } });
+        assert.equal(sess.priv1.model.providerID, "nvidia", "/private session must preempt opencode to privacy-safe nvidia");
+        assert.throws(
+          () => hooks["model.request"]({ sessionID: "priv1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+        await assert.rejects(
+          () => subagentExec({ agent: "executor", model: "opencode/flint-v1.1-free", prompt: "work" }, { sessionID: "priv1" }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+        assert.equal(subCalled, 0);
+
+        hooks["model.request"]({ sessionID: "norm1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+
+        sess.priv1.model = { providerID: "opencode", id: "flint-v1.1-free" };
+        await hooks.prompt({ sessionID: "priv1", prompt: { text: "/private off" } });
+        assert.equal(sess.priv1.model.providerID, "opencode");
+        hooks["model.request"]({ sessionID: "priv1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE; else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("53b: 17 bundled skills, private-mode opt-in, grilling for maestro, guards auditor-only", () => {
+  const skillsDir = path.join(SRC, "skills");
+  const expectedBundled = [
+    "concise-output", "systematic-debugging", "strict-verification", "arabic-web-design-media",
+    "caveman-mode", "private-mode", "grilling", "clean-code-guard", "test-guard", "docs-guard", "ponytail",
+    "anthropic-hillclimb", "design-hillclimb", "rtk", "caveman", "graphify", "superpowers",
+  ];
+  for (const name of expectedBundled) {
+    const p = path.join(skillsDir, name, "SKILL.md");
+    assert.ok(fs.existsSync(p), `missing bundled skill: ${name}`);
+    const raw = fs.readFileSync(p, "utf8");
+    const fm = srMod.parseFrontmatter(raw);
+    assert.equal(fm.name, name, `frontmatter name mismatch for ${name}`);
+    assert.ok(fm.description.length >= 15, `missing description for ${name}`);
+    assert.ok(!/C:\\Users\\|D:\\Projects\\/i.test(raw), `hardcoded personal path found in bundled skill: ${name}`);
+  }
+  assert.ok(fs.existsSync(path.join(SRC, "commands", "private.md")), "commands/private.md must exist");
+
+  const scanned = srMod.scanSkillsDirectory([{ path: skillsDir, source: "bundled" }]);
+  const normSel = srMod.selectSkillsForTask({ role: "executor", taskText: "build a feature module", installedSkills: scanned, env: {} });
+  assert.ok(!normSel.recommended.some((s) => s.name === "private-mode"), "private-mode must be opt-in only");
+  assert.ok(normSel.skipped.some((s) => s.name === "private-mode" && s.reason === "opt_in_required"));
+
+  const privSel = srMod.selectSkillsForTask({ role: "executor", taskText: "/private implement auth token", installedSkills: scanned, env: {} });
+  assert.ok(privSel.recommended.some((s) => s.name === "private-mode"), "/private must activate private-mode skill");
+
+  const mPlan = srMod.selectSkillsForTask({ role: "maestro", taskText: "plan architecture with unclear requirements", installedSkills: scanned, env: {} });
+  assert.ok(mPlan.recommended.some((s) => s.name === "grilling"), "maestro planning must select grilling");
+
+  const execNoGuards = srMod.selectSkillsForTask({ role: "executor", taskText: "review audit diff test doc", installedSkills: scanned, env: {} });
+  for (const g of ["clean-code-guard", "test-guard", "docs-guard"]) {
+    assert.ok(!execNoGuards.recommended.some((s) => s.name === g), `${g} must stay auditor-only`);
+  }
+  const audGuards = srMod.selectSkillsForTask({ role: "auditor", taskText: "review code diff and test suite docs", installedSkills: scanned, env: {} });
+  assert.ok(audGuards.recommended.some((s) => s.name === "clean-code-guard"));
+});
+
+test("53d: 4 newly admitted zero-card free gateways enforce normal vs privacy parity in JS", () => {
+  const al = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  for (const prov of ["aihubmix", "modelscope", "orcarouter", "unorouter"]) {
+    const norm = cfMod.evaluateProviderAdmission(al, prov, { env: {}, checkEnv: true });
+    assert.equal(norm.status, "Admitted", `${prov} must be Admitted in normal mode`);
+    const priv = cfMod.evaluateProviderAdmission(al, prov, { env: { OPENCODE_PRIVACY_MODE: "true" }, checkEnv: true });
+    assert.notEqual(priv.status, "Admitted", `${prov} (trains_on_data=unknown) must be blocked in /private mode`);
+  }
+});
+
+test("53e: v2.7.0 opencode/auto schema, sticky restore, agent-switch guard, expanded /private & multi-instance race", () =>
+  withTempDir("ocf-53e-", async (tmp) => {
+    const cfg = path.join(tmp, "53e-cfg");
+    const proj = path.join(tmp, "53e-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+          },
+          models: {
+            "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 88, auditor: 80 } },
+            "opencode/iceman-free": { cost_class: "zero_billing", tier: 1, family: "iceman", efficiency: "high", role_scores: { maestro: 80, executor: 70, auditor: 84 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429],
+        fallback_models: ["opencode/iceman-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    let emittedAuto = null;
+    const sess = { "auto-keep": { agent: "executor", model: { providerID: "opencode", id: "auto" } } };
+    const bus = makeEventBus();
+    try {
+      const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=53e");
+      const disp = await iso.default.setup({
+        location: { directory: proj },
+        provider: {
+          transform: async (fn) => {
+            const sample = {
+              id: "deepseek-v4.1-flash-free",
+              modelID: "deepseek-v4.1-flash-free",
+              providerID: "opencode",
+              cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+              variants: [{ id: "low" }, { id: "high" }],
+            };
+            const flint = { id: "flint-v1.1-free", modelID: "flint-v1.1-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] };
+            const iceman = { id: "iceman-free", modelID: "iceman-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] };
+            const mMap = new Map([["deepseek-v4.1-flash-free", sample], ["flint-v1.1-free", flint], ["iceman-free", iceman]]);
+            fn({
+              list: () => [{ provider: { id: "opencode" }, models: mMap }],
+              get: () => ({ models: mMap }),
+              models: { set: (_pid, arr) => { emittedAuto = arr.find((x) => x.id === "auto") || null; } },
+            });
+            return { dispose() {} };
+          },
+        },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      try {
+        assert.ok(emittedAuto, "provider.transform must emit opencode/auto");
+        assert.equal(emittedAuto.id, "auto");
+        assert.equal(emittedAuto.modelID, "auto", "v2.7.0 requires modelID='auto'");
+        assert.equal(emittedAuto.providerID, "opencode");
+        assert.ok(Array.isArray(emittedAuto.cost) && emittedAuto.cost.length > 0, "v2.7.0 requires non-empty zero-cost array");
+        assert.equal(Number(emittedAuto.cost[0].input), 0);
+        assert.equal(Number(emittedAuto.cost[0].output), 0);
+
+        await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module" } });
+        assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+
+        bus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "auto-keep" } });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-keep"].model.providerID, "opencode");
+        assert.equal(sess["auto-keep"].model.id, "auto", "session.execution.succeeded must restore opencode/auto badge");
+
+        await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module 2" } });
+        assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+        bus.broadcast({ type: "session.idle", data: { sessionID: "auto-keep" } });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-keep"].model.id, "auto", "session.idle must restore opencode/auto badge");
+
+        await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module 3" } });
+        assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+        bus.broadcast({ type: "session.execution.interrupted", data: { sessionID: "auto-keep" } });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-keep"].model.id, "auto", "session.execution.interrupted must restore opencode/auto badge");
+
+        bus.broadcast({ type: "session.model.selected", data: { sessionID: "auto-agent", model: { providerID: "opencode", id: "auto" } } });
+        sess["auto-agent"] = { agent: "maestro", model: { providerID: "opencode", id: "iceman-free" } };
+        bus.broadcast({ type: "session.agent.selected", data: { sessionID: "auto-agent", agent: "maestro" } });
+        bus.broadcast({
+          type: "session.model.selected",
+          data: {
+            sessionID: "auto-agent",
+            model: { providerID: "opencode", id: "iceman-free" },
+            previous: { providerID: "opencode", id: "auto" },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-agent"].model.id, "auto", "agent-switch overwrite must restore opencode/auto");
+        await hooks.prompt({ sessionID: "auto-agent", prompt: { text: "plan feature" } });
+        assert.equal(sess["auto-agent"].model.id, "flint-v1.1-free", "prompt after agent-switch overwrite must still auto-route");
+
+        bus.broadcast({ type: "session.model.selected", data: { sessionID: "auto-keep", model: { providerID: "opencode", id: "auto" } } });
+        sess["auto-keep"].model = { providerID: "opencode", id: "iceman-free", variant: "medium" };
+        bus.broadcast({
+          type: "session.model.selected",
+          data: {
+            sessionID: "auto-keep",
+            model: { providerID: "opencode", id: "iceman-free" },
+            previous: { providerID: "opencode", id: "auto" },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch without agent switch must not restore auto");
+        await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "hi" } });
+        bus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "auto-keep" } });
+        bus.broadcast({ type: "session.idle", data: { sessionID: "auto-keep" } });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch must stay exited from auto mode after terminal events");
+
+        sess["priv-tpl"] = { agent: "executor", model: { providerID: "opencode", id: "iceman-free" } };
+        await assert.rejects(
+          () =>
+            hooks.prompt({
+              sessionID: "priv-tpl",
+              prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: ``\n" },
+            }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+          "expanded /private template must enable privacy mode and block trains_on_data=unknown"
+        );
+        await hooks.prompt({
+          sessionID: "priv-tpl",
+          prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: `off`\n" },
+        });
+        const logPath53e = path.join(cfg, "factory-auto-router.log");
+        assert.ok(fs.existsSync(logPath53e), "router log must record privacy_mode_toggled events");
+        const privEvents = fs
+          .readFileSync(logPath53e, "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+          .filter((e) => e && e.event === "privacy_mode_toggled" && e.sessionID === "priv-tpl");
+        assert.equal(privEvents.length, 2, "expected on + off privacy_mode_toggled events from expanded template");
+        assert.equal(privEvents[0].enabled, true);
+        assert.equal(privEvents[1].enabled, false);
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+
+    // 6. Multi-instance broadcast race (incident ses_d3e526fcdffebqUTXgVYGeWT7u)
+    const mCfg = path.join(tmp, "53e-multi-cfg");
+    const projA = path.join(tmp, "53e-proj-a");
+    const projB = path.join(tmp, "53e-proj-b");
+    fs.mkdirSync(path.join(mCfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(mCfg, "plugins"), { recursive: true });
+    fs.mkdirSync(projA, { recursive: true });
+    fs.mkdirSync(projB, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(mCfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(mCfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(mCfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+            nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          },
+          models: {
+            "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 88, auditor: 80 } },
+            "nvidia/nvidia/nemotron-3-ultra-550b-a55b": { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 93, executor: 88, auditor: 94 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(mCfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 2,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429],
+        fallback_models: ["nvidia/nvidia/nemotron-3-ultra-550b-a55b"],
+      }),
+      "utf8"
+    );
+
+    const prevCfgM = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = mCfg;
+    const multiSess = { "multi-priv": { agent: "build", model: { providerID: "opencode", id: "auto" } } };
+    const multiRestoreCalls = [];
+    const mBus = makeEventBus();
+    const makeInst = async (mod, dir) => {
+      const hInst = {};
+      const d = await mod.default.setup({
+        location: { directory: dir },
+        provider: {
+          transform: async (fn) => {
+            const ocMap = new Map([["flint-v1.1-free", { id: "flint-v1.1-free", modelID: "flint-v1.1-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }] }]]);
+            const nvMap = new Map([["nvidia/nemotron-3-ultra-550b-a55b", { id: "nvidia/nemotron-3-ultra-550b-a55b", modelID: "nvidia/nemotron-3-ultra-550b-a55b", providerID: "nvidia", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }]]);
+            fn({
+              list: () => [{ provider: { id: "opencode" }, models: ocMap }, { provider: { id: "nvidia" }, models: nvMap }],
+              get: (pid) => (pid === "opencode" ? { models: ocMap } : { models: nvMap }),
+              models: { set: () => {} },
+            });
+            return { dispose() {} };
+          },
+        },
+        session: {
+          hook: async (n, fn) => { hInst[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => multiSess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => {
+            if (model && model.providerID === "opencode" && model.id === "auto") multiRestoreCalls.push(dir);
+            multiSess[sessionID].model = model;
+          },
+          prompt: async () => {},
+        },
+        event: { subscribe: mBus.subscribe() },
+      });
+      return { hooks: hInst, dispose: d };
+    };
+    try {
+      const modM = await import(pathToFileURL(path.join(mCfg, "plugins", "factory-auto-router.js")).href + "?t=53e-multi");
+      const instA = await makeInst(modM, projA);
+      const instB = await makeInst(modM, projB);
+      try {
+        mBus.broadcast({ type: "session.agent.selected", data: { sessionID: "multi-priv", agent: "build" } });
+        mBus.broadcast({ type: "session.model.selected", data: { sessionID: "multi-priv", model: { providerID: "opencode", id: "auto" } } });
+        await new Promise((r) => setTimeout(r, 30));
+
+        await instA.hooks.prompt({
+          sessionID: "multi-priv",
+          prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: `on`\n" },
+        });
+        assert.equal(multiSess["multi-priv"].model.providerID, "nvidia");
+        mBus.broadcast({
+          type: "session.model.selected",
+          data: {
+            sessionID: "multi-priv",
+            model: { providerID: "nvidia", id: "nvidia/nemotron-3-ultra-550b-a55b" },
+            previous: { providerID: "opencode", id: "auto" },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(multiSess["multi-priv"].model.providerID, "nvidia", "sibling instance must NOT revert plugin-routed nvidia model back to opencode/auto");
+
+        mBus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "multi-priv" } });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(multiSess["multi-priv"].model.id, "auto", "session.execution.succeeded must restore opencode/auto once");
+        assert.equal(multiRestoreCalls.length, 1, "restoreAutoBadgeIfSticky must deduplicate across sibling workspace instances");
+      } finally {
+        await disposePlugin(instA.dispose);
+        await disposePlugin(instB.dispose);
+      }
+    } finally {
+      if (prevCfgM === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfgM;
+    }
+  }));
