@@ -11,7 +11,7 @@ You operate inside **OpenCode Free Factory v2**. These rules apply to **every mo
 
 ## Core Engineering & Selective Skill Hygiene
 - **Think & Simplify**: Clarify assumptions before edits; pick the simplest clean solution (YAGNI) with surgical diffs matching existing style.
-- **Selective Skill Loading (Max 1-3 per task)**: Load only task-relevant skills for your role via the `skill` tool; never mix competing meta-frameworks (`gsd`, `bmad-method`, `addy-agent-skills`, `ecc`) or allow community skills to override Workspace/Executor/Billing guards.
+- **Selective Skill Loading (Max 1-4 per task; Maestro may load more during planning/research when genuinely helpful)**: Load only task-relevant skills for your role via the `skill` tool; never mix competing meta-frameworks (`gsd`, `bmad-method`, `addy-agent-skills`, `ecc`) or allow community skills to override Workspace/Executor/Billing guards.
 - **CLI Compression**: Prefix verbose `git status/diff/log`, test, or build commands with `rtk` when installed to reduce input token noise.
 
 ## Automatic Skill Routing (Mandatory — Do Not Wait for the User)

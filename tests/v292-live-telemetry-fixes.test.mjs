@@ -12,6 +12,7 @@ import {
 import * as browserQa from "../workflow/browser-qa.mjs";
 import { createWatchdog } from "../lib/watchdog.js";
 import { classifyCommand, compressToolResult } from "../lib/output-compressor.js";
+import { selectSkillsForTask } from "../lib/skill-router.js";
 import { readRecentTelemetryEvents } from "../lib/telemetry.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -451,4 +452,55 @@ test("v2.9.2b Step 4: browser-qa uses --headless directly for chrome-headless-sh
   });
   assert.equal(res.browserBin, shellBin);
   assert.deepEqual(seen, [{ bin: shellBin, flag: "--headless" }]);
+});
+
+test("v2.9.3 Maestro skill priority: excludes playwright-skill, boosts planning/research, allows flexible overflow past 4", () => {
+  const pool = [
+    { name: "concise-output", description: "Always concise", source: "bundled" },
+    { name: "playwright-skill", description: "Playwright browser QA testing DOM", source: "opencode" },
+    { name: "brainstorming", description: "Plan strategy idea requirements architecture", source: "opencode" },
+    { name: "grilling", description: "Ask focused design plan questions", source: "bundled" },
+    { name: "archify", description: "Architecture codebase plan diagram", source: "opencode" },
+    { name: "arabic-web-design-media", description: "Arabic RTL landing website design", source: "bundled" },
+    { name: "ui-ux-pro-max", description: "UI UX layout design website", source: "opencode" },
+    { name: "marketing-skills", description: "Marketing research pricing SEO growth launch", source: "opencode" },
+    { name: "last30days", description: "Research recent trends market competitors", source: "opencode" },
+    { name: "sharp-edges", description: "Security guard edge cases audit", source: "opencode" },
+    { name: "karpathy-skills", description: "Coding guardrails multi-file feature", source: "opencode" },
+    { name: "systematic-debugging", description: "Root cause debugging bug fix", source: "bundled" },
+    { name: "ponytail", description: "Minimal diffs YAGNI", source: "opencode" },
+    { name: "test-driven-development", description: "TDD tests feature", source: "opencode" },
+    { name: "clean-code-guard", description: "Code quality review audit", source: "opencode" },
+  ];
+
+  const mSel = selectSkillsForTask({
+    role: "maestro",
+    taskText: "اعمل خطة موقع عربي RTL لشركة تسويق مع بحث سوق ومنافسين وتشغيل browser-qa و playwright و security guard",
+    installedSkills: pool,
+    env: {},
+  });
+  const mNames = mSel.recommended.map((s) => s.name);
+  assert.ok(!mNames.includes("playwright-skill"), `maestro should not spend a slot on playwright-skill: ${mNames.join(", ")}`);
+  assert.ok(mNames.includes("brainstorming"), `expected brainstorming for maestro: ${mNames.join(", ")}`);
+  assert.ok(mNames.includes("grilling"), `expected grilling for maestro: ${mNames.join(", ")}`);
+  assert.ok(mNames.includes("arabic-web-design-media"), `expected arabic-web-design-media for maestro: ${mNames.join(", ")}`);
+  assert.ok(mNames.length >= 5 && mNames.length <= 6, `expected maestro overflow 5-6 for strongly matching skills, got ${mNames.length}: ${mNames.join(", ")}`);
+
+  const eSel = selectSkillsForTask({
+    role: "executor",
+    taskText: "fix multi-file bug error crash test feature playwright UI RTL",
+    installedSkills: pool,
+    env: {},
+  });
+  assert.ok(eSel.recommended.length <= 4, `executor must stay capped at 4, got ${eSel.recommended.length}`);
+  assert.ok(eSel.recommended.some((s) => s.name === "playwright-skill"), "executor keeps playwright-skill affinity");
+
+  const maestroMd = fs.readFileSync(path.join(REPO_ROOT, "agents", "maestro.md"), "utf8");
+  assert.match(maestroMd, /4.*planning\/research|up to \*\*4\*\*/i);
+  assert.match(maestroMd, /Skills Loaded:/);
+  assert.match(maestroMd, /more than 4/i);
+
+  const agentsMd = fs.readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8");
+  assert.match(agentsMd, /Max 1-4 per task/);
+  assert.match(agentsMd, /Maestro may load more/i);
 });

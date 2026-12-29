@@ -2124,7 +2124,7 @@ export default {
           role: skillRole,
           taskText: text,
           installedSkills,
-          maxSkills: 3,
+          maxSkills: 4,
         });
         const names = Array.isArray(selection.recommended) ? selection.recommended.map((s) => s.name) : [];
         if (names.length > 0) {

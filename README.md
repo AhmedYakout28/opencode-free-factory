@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#safety)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#proof)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2079%20Node%20Tests-informational.svg)](#docs)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2080%20Node%20Tests-informational.svg)](#docs)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety](#safety) · [Proof](#proof) · [Docs](#docs)
 
@@ -82,7 +82,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 
 | Check | Measured Result | Source |
 |---|---|---|
-| **Regression Tests** | **`53` PS suites + `79` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Regression Tests** | **`53` PS suites + `80` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Health Check** | **`PASS=14 WARN=0 FAIL=0`** (`104` model refs, live catalog match) | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
 | **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`70`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
 | **Model Benchmarks** | **`152` live runs** across **`24`** routes ( TTFT / `p50` / `p95` / tool rate ) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
