@@ -49,7 +49,7 @@ Because every user has different community and IDE skills on their machine, `AGE
 
 > **`v2.6` Skill Tuning**: `lib/skill-router.js` allows **`1–4` skills max** per task, keeps **`caveman-mode` opt-in** (`OPENCODE_CAVEMAN_MODE=true` or explicit mention in prompt), keeps the default base lean (`concise-output`, `grilling`, `systematic-debugging`, `strict-verification`), and routes `amElnagdy/guard-skills` (`clean-code-guard`, `test-guard`, `docs-guard`) strictly **On-Demand for `auditor`**.
 
-Install all **22** verified, high-signal community skills across **5 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) using git sparse-checkout:
+Install all **26** verified, high-signal community skills across **6 categorized packs** (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`, `Capability`) using git sparse-checkout:
 
 ```powershell
 # Preview catalog or dry-run a specific pack
@@ -84,8 +84,27 @@ Install all **22** verified, high-signal community skills across **5 categorized
 | **`graphify`** | `graphify` | `Graphify-Labs/graphify` (`v8`) | `skills/graphify` | AST knowledge graph mapping before broad raw file scans (`PlanningArch`) |
 | **`diagram-design`** | `diagram-design` | `cathrynlavery/diagram-design` | `skills/diagram-design` | Editorial HTML + SVG architecture & flow diagrams (`DesignUI`) |
 | **`design-hillclimb`** | `design-hillclimb` | `amElnagdy/design-hillclimb` | `skills/design-hillclimb` | Iterative UI screenshot council hill-climbing; reverts losing edits (`DesignUI`; use free judges) |
-| **`playwright-skill`** | `playwright-skill` | `lackeyjb/playwright-skill` | `skills/playwright-skill` | Browser E2E automation beyond smoke checks (`QADocs`) |
+| **`playwright-skill`** | `playwright-skill` | `lackeyjb/playwright-skill` | `skills/playwright-skill` | Browser E2E automation beyond smoke checks (`QADocs`, `Capability`) |
 | **`humanizer`** | `humanizer` | `blader/humanizer` | `skills/humanizer` | Removes AI writing cliches & filler from docs and copy (`QADocs`) |
+| **`agent-reach`** | `agent-reach` | `Panniantong/Agent-Reach` | `agent_reach/skill` | On-Demand `$0` web, X/Twitter, Reddit, YouTube, GitHub & RSS search CLI (`Capability`) |
+| **`defuddle`** | `defuddle` | `kepano/obsidian-skills` | `skills/defuddle` | On-Demand clean HTML-to-Markdown extraction via Defuddle CLI (`Capability`) |
+| **`context7-mcp`** | `context7-mcp` | `upstash/context7` | `skills/context7-mcp` | On-Demand live library & framework documentation lookup via Context7 (`Capability`) |
+| **`context-mode`** | `context-mode` | `mksglu/context-mode` | `skills/context-mode` | On-Demand sandbox execution & indexed search for bulky logs/JSON (`Capability`) |
+
+### On-Demand Capability Pack & Standalone Arabic RTL QA (`v2.8`)
+- Preview or install the **On-Demand Capability Pack** (zero-duplicate NTFS Junction reuse from existing local roots):
+  ```powershell
+  .\workflow\install-community-skills.ps1 -Pack Capability -List
+  .\workflow\install-community-skills.ps1 -Pack Capability
+  ```
+- Capability skills trigger strictly via keyword boosts in `lib/skill-router.js` (never loaded on plain coding prompts, preserving the `1–4` skill cap).
+- Run standalone Arabic RTL browser QA directly:
+  ```powershell
+  node .\workflow\browser-qa.mjs --dir dist --arabic-rtl --json
+  node .\workflow\browser-qa.mjs --help
+  # Or via package.json bin entrypoints after npm link:
+  arabic-rtl-qa --dir dist --arabic-rtl
+  ```
 
 ### Additional Ecosystem Tools (Optional)
 - **`rtk-ai/rtk`** (`https://github.com/rtk-ai/rtk`): Rust CLI proxy that filters verbose `git`, `pytest`, `npm`, and `cargo` stdout (**60-90% fewer input tokens**). Discovered optionally by [`lib/output-compressor.js`](../lib/output-compressor.js) via `OPENCODE_RTK_BIN` or `PATH` (rewrite opt-in via `OPENCODE_RTK_REWRITE=true`); automatic JS fallback otherwise.

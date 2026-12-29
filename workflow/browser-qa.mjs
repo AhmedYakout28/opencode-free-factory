@@ -26,6 +26,36 @@ const MIME_TYPES = Object.freeze({
 const DEFAULT_ROUTES = ['/'];
 const DEFAULT_VIEWPORTS = ['1440x900', '390x844'];
 const DEFAULT_TIMEOUT_MS = 15000;
+export const TOOL_VERSION = '2.8.0';
+
+export function formatUsage() {
+  return [
+    `arabic-rtl-qa v${TOOL_VERSION} — Standalone Arabic RTL & headless browser QA CLI`,
+    '',
+    'Usage:',
+    '  arabic-rtl-qa --dir <static-root> [options]',
+    '  arabic-rtl-qa --url <http://...>  [options]',
+    '  node workflow/browser-qa.mjs --dir <static-root> --arabic-rtl',
+    '',
+    'Options:',
+    '  --dir <path>                 Serve static build directory locally on ephemeral port',
+    '  --url <http(s)://...>        Inspect an already-running local or staging URL',
+    '  --arabic-rtl                 Enforce Arabic RTL layout checks (alias for --expect-rtl)',
+    '  --expect-rtl[=true|false]    Assert dir="rtl" and zero RTL layout/overflow defects',
+    '  --routes <r1,r2,...>         Comma-separated routes (default: /)',
+    '  --viewports <WxH,...>        Comma-separated viewports (default: 1440x900,390x844)',
+    '  --click <selector>           Click selector before asserting (repeatable)',
+    '  --assert-selector <sel>      Assert selector exists and is visible (repeatable)',
+    '  --assert-text <text>         Assert rendered text substring (repeatable)',
+    '  --ignore-url-pattern <regex> Ignore matching console/network URLs (repeatable)',
+    '  --browser <path>             Explicit Chromium/Chrome/Edge executable path',
+    '  --timeout-ms <ms>            Per-navigation timeout in ms (default: 15000)',
+    '  --json                       Emit structured JSON report to stdout',
+    '  --no-sandbox                 Pass --no-sandbox to Chromium',
+    '  --version, -v                Print tool version and exit',
+    '  --help, -h                   Print this help message and exit',
+  ].join('\n');
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,6 +84,9 @@ export function parseCliArgs(argv) {
     routes: [...DEFAULT_ROUTES],
     viewports: DEFAULT_VIEWPORTS.map(parseViewport),
     expectRtl: false,
+    arabicRtl: false,
+    help: false,
+    version: false,
     clicks: [],
     assertSelectors: [],
     assertTexts: [],
@@ -79,6 +112,14 @@ export function parseCliArgs(argv) {
 
   for (let i = 0; i < args.length; i++) {
     const raw = args[i];
+    if (raw === '-h' || raw === '--help') {
+      opts.help = true;
+      return opts;
+    }
+    if (raw === '-v' || raw === '--version') {
+      opts.version = true;
+      continue;
+    }
     if (!raw.startsWith('--')) {
       throw new Error(`Unexpected positional argument: ${raw}`);
     }
@@ -142,6 +183,14 @@ export function parseCliArgs(argv) {
         }
         break;
       }
+      case '--arabic-rtl': {
+        const enabled = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
+        opts.arabicRtl = enabled;
+        if (enabled) {
+          opts.expectRtl = true;
+        }
+        break;
+      }
       case '--click': {
         const res = takeValue(i, flag, inlineValue);
         if (!res.value) throw new Error('--click requires a non-empty selector.');
@@ -196,6 +245,10 @@ export function parseCliArgs(argv) {
       default:
         throw new Error(`Unknown CLI flag: ${flag}`);
     }
+  }
+
+  if (opts.help || opts.version) {
+    return opts;
   }
 
   if (Boolean(opts.url) === Boolean(opts.dir)) {
@@ -1347,6 +1400,10 @@ export async function runBrowserQa(rawOptions) {
     noSandbox: Boolean(rawOptions?.noSandbox || process.env.OPENCODE_BROWSER_NO_SANDBOX === 'true'),
   };
 
+  if (opts.help || opts.version) {
+    return opts;
+  }
+
   if (Boolean(opts.url) === Boolean(opts.dir)) {
     throw new Error('Specify exactly one of url or dir.');
   }
@@ -1453,6 +1510,20 @@ async function main() {
   try {
     const opts = parseCliArgs(process.argv.slice(2));
     wantsJson = opts.json;
+    if (opts.help) {
+      process.stdout.write(`${formatUsage()}\n`);
+      process.exitCode = 0;
+      return;
+    }
+    if (opts.version) {
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify({ name: 'arabic-rtl-qa', version: TOOL_VERSION })}\n`);
+      } else {
+        process.stdout.write(`arabic-rtl-qa ${TOOL_VERSION}\n`);
+      }
+      process.exitCode = 0;
+      return;
+    }
     const result = await runBrowserQa(opts);
     if (opts.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

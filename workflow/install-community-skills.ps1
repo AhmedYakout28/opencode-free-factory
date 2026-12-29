@@ -9,7 +9,7 @@ param(
     [string]$TargetSkillsRoot,
     [string[]]$ExistingSkillRoots,
     [string[]]$Skills,
-    [ValidateSet('All', 'CoreQuality', 'PlanningArch', 'DesignUI', 'ReactWeb', 'QADocs')]
+    [ValidateSet('All', 'CoreQuality', 'PlanningArch', 'DesignUI', 'ReactWeb', 'QADocs', 'Capability')]
     [string[]]$Pack,
     [switch]$Force,
     [switch]$List,
@@ -32,6 +32,9 @@ if (-not $ExistingSkillRoots -or $ExistingSkillRoots.Count -eq 0) {
         (Join-Path $homeForExisting '.config\opencode\skills'),
         (Join-Path $homeForExisting '.agents\skills'),
         (Join-Path $homeForExisting '.claude\skills'),
+        (Join-Path $homeForExisting '.gemini\config\skills'),
+        (Join-Path $homeForExisting '.gemini\config\plugins\obsidian\skills'),
+        (Join-Path $homeForExisting '.gemini\config\plugins\context7\skills'),
         (Join-Path (Split-Path -Parent $PSScriptRoot) 'skills')
     )
 }
@@ -210,14 +213,15 @@ $catalog = @(
         Note     = 'AST knowledge graph mapping before broad raw file scans'
     },
     [pscustomobject]@{
-        Id       = 'playwright-skill'
-        Name     = 'playwright-skill'
-        Repo     = 'lackeyjb/playwright-skill'
-        Branch   = 'main'
-        Subpath  = 'skills/playwright-skill'
-        Pack     = 'QADocs'
-        Category = 'QA'
-        Note     = 'Browser E2E automation beyond smoke checks'
+        Id         = 'playwright-skill'
+        Name       = 'playwright-skill'
+        Repo       = 'lackeyjb/playwright-skill'
+        Branch     = 'main'
+        Subpath    = 'skills/playwright-skill'
+        Pack       = 'QADocs'
+        AliasPacks = @('Capability')
+        Category   = 'QA'
+        Note       = 'Browser E2E automation beyond smoke checks (also in Capability pack)'
     },
     [pscustomobject]@{
         Id       = 'clean-code-guard'
@@ -258,18 +262,48 @@ $catalog = @(
         Pack     = 'QADocs'
         Category = 'Docs'
         Note     = 'Removes AI writing cliches and filler from docs and copy'
+    },
+    [pscustomobject]@{
+        Id       = 'agent-reach'
+        Name     = 'agent-reach'
+        Repo     = 'Panniantong/Agent-Reach'
+        Branch   = 'main'
+        Subpath  = 'agent_reach/skill'
+        Pack     = 'Capability'
+        Category = 'Research'
+        Note     = 'On-Demand: $0 web, X/Twitter, Reddit, YouTube, GitHub & RSS search CLI'
+    },
+    [pscustomobject]@{
+        Id       = 'defuddle'
+        Name     = 'defuddle'
+        Repo     = 'kepano/obsidian-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/defuddle'
+        Pack     = 'Capability'
+        Category = 'Research'
+        Note     = 'On-Demand: Clean HTML-to-Markdown extraction via Defuddle CLI'
+    },
+    [pscustomobject]@{
+        Id       = 'context7-mcp'
+        Name     = 'context7-mcp'
+        Repo     = 'upstash/context7'
+        Branch   = 'master'
+        Subpath  = 'skills/context7-mcp'
+        Pack     = 'Capability'
+        Category = 'Docs'
+        Note     = 'On-Demand: Live library & framework documentation lookup via Context7'
+    },
+    [pscustomobject]@{
+        Id       = 'context-mode'
+        Name     = 'context-mode'
+        Repo     = 'mksglu/context-mode'
+        Branch   = 'main'
+        Subpath  = 'skills/context-mode'
+        Pack     = 'Capability'
+        Category = 'Efficiency'
+        Note     = 'On-Demand: Sandbox execution and indexed search for bulky logs/JSON'
     }
 )
-
-if ($List) {
-    Write-Host "=== CURATED COMMUNITY SKILLS CATALOG ($($catalog.Count) VERIFIED SKILLS / 5 PACKS) ===" -ForegroundColor Cyan
-    Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f 'Folder Id', 'Pack', 'GitHub Repo', 'Notes')
-    Write-Host ('-' * 116)
-    foreach ($item in $catalog) {
-        Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f $item.Id, $item.Pack, $item.Repo, $item.Note)
-    }
-    exit 0
-}
 
 $selected = @($catalog)
 if ($Pack -and $Pack.Count -gt 0 -and -not ($Pack -contains 'All')) {
@@ -277,8 +311,25 @@ if ($Pack -and $Pack.Count -gt 0 -and -not ($Pack -contains 'All')) {
     foreach ($p in $Pack) {
         if (-not [string]::IsNullOrWhiteSpace($p)) { [void]$packSet.Add($p.Trim()) }
     }
-    $selected = @($selected | Where-Object { $packSet.Contains($_.Pack) })
+    $selected = @($selected | Where-Object {
+        $packSet.Contains($_.Pack) -or (
+            $_.PSObject.Properties['AliasPacks'] -and
+            @($_.AliasPacks | Where-Object { $packSet.Contains($_) }).Count -gt 0
+        )
+    })
 }
+
+if ($List) {
+    $listTarget = if ($Pack -and $Pack.Count -gt 0 -and -not ($Pack -contains 'All')) { $selected } else { $catalog }
+    Write-Host "=== CURATED COMMUNITY SKILLS CATALOG ($($listTarget.Count) VERIFIED SKILLS / 6 PACKS) ===" -ForegroundColor Cyan
+    Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f 'Folder Id', 'Pack', 'GitHub Repo', 'Notes')
+    Write-Host ('-' * 116)
+    foreach ($item in $listTarget) {
+        Write-Host ("{0,-24} | {1,-13} | {2,-36} | {3}" -f $item.Id, $item.Pack, $item.Repo, $item.Note)
+    }
+    exit 0
+}
+
 if ($Skills -and $Skills.Count -gt 0) {
     $filterSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($s in $Skills) {

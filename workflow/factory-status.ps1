@@ -9,6 +9,8 @@ param(
     [string]$ConfigRoot,
     [string]$ProjectDir = (Get-Location).Path,
     [int]$RecentEvents = 10,
+    [string]$SessionId = '',
+    [string]$Model = '',
     [switch]$Json,
     [switch]$OfflineCatalogOnly
 )
@@ -366,10 +368,16 @@ if (Test-Path $alPathForQuota) {
                 if ($pp.Value -and $pp.Value.PSObject.Properties['limits'] -and $pp.Value.limits) {
                     $lo = $pp.Value.limits
                     $entry = @{}
-                    if ($lo.PSObject.Properties['tokens_per_day']) { $entry.tpd = [int64]$lo.tokens_per_day }
-                    if ($lo.PSObject.Properties['requests_per_day']) { $entry.rpd = [int64]$lo.requests_per_day }
-                    if ($lo.PSObject.Properties['rpm']) { $entry.rpm = [int64]$lo.rpm }
-                    if ($lo.PSObject.Properties['rpm_per_model']) { $entry.rpm = [int64]$lo.rpm_per_model }
+                    if ($lo.PSObject.Properties['tokens_per_day'] -and $lo.tokens_per_day) { $entry.tpd = [int64]$lo.tokens_per_day }
+                    elseif ($lo.PSObject.Properties['tpd'] -and $lo.tpd) { $entry.tpd = [int64]$lo.tpd }
+                    if ($lo.PSObject.Properties['requests_per_day'] -and $lo.requests_per_day) { $entry.rpd = [int64]$lo.requests_per_day }
+                    elseif ($lo.PSObject.Properties['rpd'] -and $lo.rpd) { $entry.rpd = [int64]$lo.rpd }
+                    if ($lo.PSObject.Properties['rpm'] -and $lo.rpm) { $entry.rpm = [int64]$lo.rpm }
+                    elseif ($lo.PSObject.Properties['rpm_per_model'] -and $lo.rpm_per_model) { $entry.rpm = [int64]$lo.rpm_per_model }
+                    if ($lo.PSObject.Properties['monthly_request_cap'] -and $lo.monthly_request_cap) { $entry.monthlyRequestCap = [int64]$lo.monthly_request_cap }
+                    elseif ($lo.PSObject.Properties['monthlyRequestCap'] -and $lo.monthlyRequestCap) { $entry.monthlyRequestCap = [int64]$lo.monthlyRequestCap }
+                    if ($lo.PSObject.Properties['neurons_per_day'] -and $lo.neurons_per_day) { $entry.neuronsPerDay = [int64]$lo.neurons_per_day }
+                    elseif ($lo.PSObject.Properties['neuronsPerDay'] -and $lo.neuronsPerDay) { $entry.neuronsPerDay = [int64]$lo.neuronsPerDay }
                     if ($entry.Count -gt 0) { $docLimits[$pp.Name.ToLowerInvariant()] = $entry }
                 }
             }
@@ -383,6 +391,7 @@ $dailySteps = 0
 $dailyEstTok = [int64]0
 $dailySavedTok = [int64]0
 $coverageComplete = $true
+$allTelEvents = [System.Collections.Generic.List[object]]::new()
 $telDir = Split-Path -Parent $telemetryPath
 $telFiles = [System.Collections.Generic.List[object]]::new()
 for ($rot = 5; $rot -ge 1; $rot--) {
@@ -398,7 +407,9 @@ foreach ($tf in $telFiles) {
             if ([string]::IsNullOrWhiteSpace($ln)) { continue }
             try {
                 $qev = $ln | ConvertFrom-Json
-                if ($null -eq $qev -or $null -eq $qev.ts) { continue }
+                if ($null -eq $qev) { continue }
+                $allTelEvents.Add($qev)
+                if ($null -eq $qev.ts) { continue }
                 $evDay = ConvertTo-UtcDayString -Value $qev.ts
                 if (-not $evDay) { continue }
                 if ($null -eq $earliestDay -or $evDay -lt $earliestDay) { $earliestDay = $evDay }
@@ -490,6 +501,297 @@ $dailyQuota = [ordered]@{
     byProvider       = $dailyByProv
 }
 
+# 6d. Current Session Token Breakdown (Parent + Child Subagents) & Paid-Equivalent USD Estimate (v2.8)
+function Get-PaidEquivalentUsd {
+    param([hashtable]$TokTotals)
+    if ($null -eq $TokTotals) { return $null }
+    $rIn = 3.0; $rOut = 15.0; $rReas = 15.0; $rCr = 0.3; $rCw = 3.75
+    $inT = [double]$TokTotals.inputTokens
+    $outT = [double]$TokTotals.outputTokens
+    $reasT = [double]$TokTotals.reasoningTokens
+    $crT = [double]$TokTotals.cacheReadTokens
+    $cwT = [double]$TokTotals.cacheWriteTokens
+    $totT = [double]$TokTotals.totalTokens
+    $compSum = $inT + $outT + $reasT + $crT + $cwT
+    if ($compSum -le 0 -and $totT -le 0) { return $null }
+    if ($compSum -gt 0) {
+        $usd = ($inT * $rIn + $outT * $rOut + $reasT * $rReas + $crT * $rCr + $cwT * $rCw) / 1000000.0
+        $basis = 'exact_token_components'
+    } else {
+        $usd = ($totT * 0.75 * $rIn + $totT * 0.25 * $rOut) / 1000000.0
+        $basis = 'blended_total_fallback'
+    }
+    return [ordered]@{
+        estimatedUsd    = [Math]::Round($usd, 4)
+        actualDbCostUsd = 0
+        isEstimate      = $true
+        referenceTier   = 'frontier_sonnet_reference'
+        basis           = $basis
+        rates           = [ordered]@{
+            inputPer1M      = $rIn
+            outputPer1M     = $rOut
+            reasoningPer1M  = $rReas
+            cacheReadPer1M  = $rCr
+            cacheWritePer1M = $rCw
+        }
+    }
+}
+
+$routeOrStepNames = @('session_step_completed', 'auto_route', 'auto_route_inherited', 'fallback_dispatched', 'cooldown_preempt')
+$parentMap = @{}
+$childrenMap = @{}
+foreach ($ev in $allTelEvents) {
+    if (-not $ev.PSObject.Properties['correlation'] -or -not $ev.correlation) { continue }
+    $cSid = if ($ev.correlation.PSObject.Properties['sessionID'] -and $ev.correlation.sessionID) { ([string]$ev.correlation.sessionID).Trim() } else { '' }
+    $cPid = if ($ev.correlation.PSObject.Properties['parentSessionID'] -and $ev.correlation.parentSessionID) { ([string]$ev.correlation.parentSessionID).Trim() } else { '' }
+    if ($cSid -and $cPid -and $cSid -ne $cPid) {
+        if (-not $parentMap.ContainsKey($cSid)) { $parentMap[$cSid] = $cPid }
+        if (-not $childrenMap.ContainsKey($cPid)) { $childrenMap[$cPid] = [System.Collections.Generic.HashSet[string]]::new() }
+        [void]$childrenMap[$cPid].Add($cSid)
+    }
+}
+
+function Resolve-RootSessionId {
+    param([string]$StartId)
+    $cur = if ($StartId) { $StartId.Trim() } else { '' }
+    if (-not $cur) { return $null }
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    [void]$seen.Add($cur)
+    while ($parentMap.ContainsKey($cur)) {
+        $nxt = $parentMap[$cur]
+        if (-not $nxt -or $seen.Contains($nxt)) { break }
+        [void]$seen.Add($nxt)
+        $cur = $nxt
+    }
+    return $cur
+}
+
+$rootSid = $null
+if (-not [string]::IsNullOrWhiteSpace($SessionId)) {
+    $rootSid = Resolve-RootSessionId -StartId $SessionId
+} else {
+    for ($idx = $allTelEvents.Count - 1; $idx -ge 0; $idx--) {
+        $ev = $allTelEvents[$idx]
+        if ([string]$ev.event -notin $routeOrStepNames) { continue }
+        if ($ev.PSObject.Properties['correlation'] -and $ev.correlation -and $ev.correlation.PSObject.Properties['sessionID'] -and $ev.correlation.sessionID) {
+            $rootSid = Resolve-RootSessionId -StartId ([string]$ev.correlation.sessionID)
+            break
+        }
+    }
+}
+
+$sessIncluded = [System.Collections.Generic.HashSet[string]]::new()
+$sessIncludedList = [System.Collections.Generic.List[string]]::new()
+$sessByRole = [ordered]@{}
+$sessTotals = @{
+    steps            = 0
+    inputTokens      = [int64]0
+    outputTokens     = [int64]0
+    reasoningTokens  = [int64]0
+    cacheReadTokens  = [int64]0
+    cacheWriteTokens = [int64]0
+    totalTokens      = [int64]0
+}
+$sessActiveModel = $null
+$sessActiveProv = $null
+
+if ($rootSid) {
+    $q = [System.Collections.Generic.Queue[string]]::new()
+    [void]$sessIncluded.Add($rootSid)
+    $sessIncludedList.Add($rootSid)
+    $q.Enqueue($rootSid)
+    while ($q.Count -gt 0) {
+        $cur = $q.Dequeue()
+        if (-not $childrenMap.ContainsKey($cur)) { continue }
+        foreach ($kid in $childrenMap[$cur]) {
+            if ($sessIncluded.Add($kid)) {
+                $sessIncludedList.Add($kid)
+                $q.Enqueue($kid)
+            }
+        }
+    }
+
+    foreach ($ev in $allTelEvents) {
+        if (-not $ev.PSObject.Properties['correlation'] -or -not $ev.correlation -or -not $ev.correlation.PSObject.Properties['sessionID']) { continue }
+        $eSid = ([string]$ev.correlation.sessionID).Trim()
+        if (-not $sessIncluded.Contains($eSid)) { continue }
+        $eName = [string]$ev.event
+        $ed = if ($ev.PSObject.Properties['data'] -and $ev.data) { $ev.data } else { $null }
+
+        if ($eName -in $routeOrStepNames -and $ed) {
+            $mCand = $null
+            foreach ($mf in @('model', 'target', 'newModel')) {
+                if ($ed.PSObject.Properties[$mf] -and $ed.$mf) {
+                    $mCand = ([string]$ed.$mf).Trim()
+                    if ($mCand) { break }
+                }
+            }
+            if ($mCand) {
+                $hi = $mCand.IndexOf('#')
+                $sessActiveModel = if ($hi -ge 0) { $mCand.Substring(0, $hi).Trim() } else { $mCand }
+            }
+            if ($ed.PSObject.Properties['provider'] -and $ed.provider) {
+                $sessActiveProv = ([string]$ed.provider).Trim().ToLowerInvariant()
+            } elseif ($sessActiveModel -and $sessActiveModel.Contains('/')) {
+                $sessActiveProv = $sessActiveModel.Split('/')[0].Trim().ToLowerInvariant()
+            }
+        }
+
+        if ($eName -ne 'session_step_completed' -or -not $ed) { continue }
+        $rawRole = ''
+        if ($ed.PSObject.Properties['agent'] -and $ed.agent) { $rawRole = ([string]$ed.agent).Trim().ToLowerInvariant() }
+        elseif ($ed.PSObject.Properties['role'] -and $ed.role) { $rawRole = ([string]$ed.role).Trim().ToLowerInvariant() }
+        $roleKey = if ($rawRole -in @('maestro', 'plan')) { 'maestro' }
+            elseif ($rawRole -in @('executor', 'build')) { 'executor' }
+            elseif ($rawRole -eq 'auditor') { 'auditor' }
+            else { 'other' }
+        if (-not $sessByRole.Contains($roleKey)) {
+            $sessByRole[$roleKey] = @{
+                steps             = 0
+                inputTokens       = [int64]0
+                outputTokens      = [int64]0
+                reasoningTokens   = [int64]0
+                cacheReadTokens   = [int64]0
+                cacheWriteTokens  = [int64]0
+                totalTokens       = [int64]0
+                paidEquivalentUsd = $null
+            }
+        }
+        $iT = if ($ed.PSObject.Properties['inputTokens'] -and $ed.inputTokens -gt 0) { [int64]$ed.inputTokens } else { [int64]0 }
+        $oT = if ($ed.PSObject.Properties['outputTokens'] -and $ed.outputTokens -gt 0) { [int64]$ed.outputTokens } else { [int64]0 }
+        $rT = if ($ed.PSObject.Properties['reasoningTokens'] -and $ed.reasoningTokens -gt 0) { [int64]$ed.reasoningTokens } else { [int64]0 }
+        $crT = if ($ed.PSObject.Properties['cacheReadTokens'] -and $ed.cacheReadTokens -gt 0) { [int64]$ed.cacheReadTokens } else { [int64]0 }
+        $cwT = if ($ed.PSObject.Properties['cacheWriteTokens'] -and $ed.cacheWriteTokens -gt 0) { [int64]$ed.cacheWriteTokens } else { [int64]0 }
+        $rawTotT = if ($ed.PSObject.Properties['totalTokens'] -and $ed.totalTokens -gt 0) { [int64]$ed.totalTokens } else { [int64]0 }
+        $compSumT = $iT + $oT + $rT + $crT + $cwT
+        $totT = if ($rawTotT -gt 0) { $rawTotT } else { $compSumT }
+
+        $sessByRole[$roleKey].steps++
+        $sessByRole[$roleKey].inputTokens += $iT
+        $sessByRole[$roleKey].outputTokens += $oT
+        $sessByRole[$roleKey].reasoningTokens += $rT
+        $sessByRole[$roleKey].cacheReadTokens += $crT
+        $sessByRole[$roleKey].cacheWriteTokens += $cwT
+        $sessByRole[$roleKey].totalTokens += $totT
+
+        $sessTotals.steps++
+        $sessTotals.inputTokens += $iT
+        $sessTotals.outputTokens += $oT
+        $sessTotals.reasoningTokens += $rT
+        $sessTotals.cacheReadTokens += $crT
+        $sessTotals.cacheWriteTokens += $cwT
+        $sessTotals.totalTokens += $totT
+    }
+
+    foreach ($rk in @($sessByRole.Keys)) {
+        $estR = Get-PaidEquivalentUsd -TokTotals $sessByRole[$rk]
+        $sessByRole[$rk].paidEquivalentUsd = if ($estR) { $estR.estimatedUsd } else { $null }
+    }
+}
+
+$sessPaidEquiv = Get-PaidEquivalentUsd -TokTotals $sessTotals
+$sessionUsage = [ordered]@{
+    sessionID          = $rootSid
+    includedSessionIDs = @($sessIncludedList)
+    childSessionCount  = [Math]::Max(0, $sessIncludedList.Count - 1)
+    hasTokenData       = ($sessTotals.totalTokens -gt 0)
+    activeModel        = $sessActiveModel
+    activeProvider     = $sessActiveProv
+    byRole             = $sessByRole
+    totals             = [ordered]@{
+        steps            = $sessTotals.steps
+        inputTokens      = $sessTotals.inputTokens
+        outputTokens     = $sessTotals.outputTokens
+        reasoningTokens  = $sessTotals.reasoningTokens
+        cacheReadTokens  = $sessTotals.cacheReadTokens
+        cacheWriteTokens = $sessTotals.cacheWriteTokens
+        totalTokens      = $sessTotals.totalTokens
+    }
+    paidEquivalent     = $sessPaidEquiv
+    actualDbCostUsd    = 0
+    disclaimer         = 'Paid-equivalent USD is a reference-rate estimate (saved); actual local DB cost is $0.00.'
+}
+
+# 6e. Active Model & Provider Remaining Quota (v2.8)
+$aqModelRaw = if (-not [string]::IsNullOrWhiteSpace($Model)) {
+    $Model.Trim()
+} elseif ($sessActiveModel) {
+    $sessActiveModel
+} elseif ($primaries['executor']) {
+    [string]$primaries['executor']
+} elseif ($opencodeCfg -and $opencodeCfg.model) {
+    [string]$opencodeCfg.model
+} else {
+    $null
+}
+$aqModel = $null
+if ($aqModelRaw) {
+    $ahi = $aqModelRaw.IndexOf('#')
+    $aqModel = if ($ahi -ge 0) { $aqModelRaw.Substring(0, $ahi).Trim() } else { $aqModelRaw }
+}
+$aqProv = if ($aqModel -and $aqModel.Contains('/')) {
+    $aqModel.Split('/')[0].Trim().ToLowerInvariant()
+} elseif ($sessActiveProv) {
+    $sessActiveProv
+} else {
+    $null
+}
+$aqLimits = if ($aqProv -and $docLimits.ContainsKey($aqProv)) { $docLimits[$aqProv] } else { $null }
+$aqUsedReqs = [int64]0
+$aqUsedSteps = [int64]0
+$aqUsedTok = [int64]0
+if ($aqProv -and $dailyByProv.ContainsKey($aqProv)) {
+    $aqUsedReqs = [int64]$dailyByProv[$aqProv].requests
+    $aqUsedSteps = [int64]$dailyByProv[$aqProv].steps
+    $aqUsedTok = [int64]$dailyByProv[$aqProv].estimatedTokens
+}
+$aqRpd = if ($aqLimits -and $aqLimits.ContainsKey('rpd') -and $aqLimits.rpd -gt 0) { [int64]$aqLimits.rpd } else { $null }
+$aqTpd = if ($aqLimits -and $aqLimits.ContainsKey('tpd') -and $aqLimits.tpd -gt 0) { [int64]$aqLimits.tpd } else { $null }
+$aqRemReqs = if ($null -ne $aqRpd) { [Math]::Max([int64]0, $aqRpd - $aqUsedReqs) } else { $null }
+$aqPctRemReqs = if ($null -ne $aqRpd) { [Math]::Round(($aqRemReqs / $aqRpd) * 100, 1) } else { $null }
+$aqRemTok = if ($null -ne $aqTpd) { [Math]::Max([int64]0, $aqTpd - $aqUsedTok) } else { $null }
+$aqPctRemTok = if ($null -ne $aqTpd) { [Math]::Round(($aqRemTok / $aqTpd) * 100, 1) } else { $null }
+
+$aqInCd = $false
+$aqCdRemSec = 0
+$aqCdTarget = $null
+foreach ($cd in $activeCooldowns) {
+    if (($aqModelRaw -and $cd.target -eq $aqModelRaw) -or ($aqModel -and $cd.target -eq $aqModel) -or ($aqProv -and $cd.target -eq "provider:$aqProv")) {
+        if ($cd.remainingSeconds -gt $aqCdRemSec) {
+            $aqInCd = $true
+            $aqCdRemSec = [int]$cd.remainingSeconds
+            $aqCdTarget = [string]$cd.target
+        }
+    }
+}
+$aqNote = if ($null -ne $aqRpd -or $null -ne $aqTpd) {
+    'Client-side UTC daily estimate vs documented provider limits; verify authoritative quota on provider console.'
+} elseif ($aqLimits -and $aqLimits.ContainsKey('monthlyRequestCap') -and $aqLimits.monthlyRequestCap -gt 0) {
+    "Documented monthly cap (~$($aqLimits.monthlyRequestCap) req/mo); no daily cap documented. Client-side count today: $aqUsedReqs req / $aqUsedTok tok."
+} elseif ($aqLimits -and $aqLimits.ContainsKey('rpm') -and $aqLimits.rpm -gt 0) {
+    "Rate-limited ($($aqLimits.rpm) RPM); no daily cap documented. Client-side count today: $aqUsedReqs req / $aqUsedTok tok."
+} else {
+    $pvLbl = if ($aqProv) { $aqProv } else { 'unknown' }
+    "No documented daily cap for provider '$pvLbl'; client-side count today: $aqUsedReqs req / $aqUsedTok tok (verify provider console)."
+}
+$activeQuota = [ordered]@{
+    activeModel              = $aqModel
+    activeProvider           = $aqProv
+    usedRequestsToday        = $aqUsedReqs
+    usedStepsToday           = $aqUsedSteps
+    usedTokensToday          = $aqUsedTok
+    limits                   = $aqLimits
+    remainingRequests        = $aqRemReqs
+    pctRequestsRemaining     = $aqPctRemReqs
+    remainingTokens          = $aqRemTok
+    pctTokensRemaining       = $aqPctRemTok
+    inCooldown               = $aqInCd
+    cooldownRemainingSeconds = $aqCdRemSec
+    cooldownTarget           = $aqCdTarget
+    approximate              = $true
+    statusNote               = $aqNote
+}
+
 $overallStatus = 'HEALTHY'
 if (@($diagnostics | Where-Object { $_.severity -eq 'error' }).Count -gt 0) {
     $overallStatus = 'ERROR'
@@ -540,6 +842,8 @@ $report = [ordered]@{
         watchdogAlerts = $watchdogAlertsList
         compression    = $compression
         dailyQuota     = $dailyQuota
+        sessionUsage   = $sessionUsage
+        activeQuota    = $activeQuota
     }
     diagnostics   = @($diagnostics)
 }
@@ -569,6 +873,21 @@ if ($Json) {
     Write-Host ("Telemetry  : {0} sampled event(s) | fallbacks={1} | guardBlocks={2} | watchdogAlerts={3}" -f $parsedEvents.Count, $fallbackEvents, $guardBlocks, $watchdogAlertsList.Count)
     Write-Host ("Compression: {0} output(s) | ~{1} tokens saved (estimate) | {2:P0} smaller" -f $compression.events, $compression.tokens_saved_estimate, $compression.compression_ratio)
     Write-Host ("DailyQuota : {0} | reqs={1} | estTokens={2} | saved=~{3} tok (approx; verify provider consoles)" -f $dailyQuota.dayUtc, $dailyQuota.totals.requests, $dailyQuota.totals.estimatedTokens, $dailyQuota.totals.tokensSavedEstimate)
+    if ($sessionUsage.hasTokenData) {
+        $mTok = if ($sessionUsage.byRole.Contains('maestro')) { $sessionUsage.byRole['maestro'].totalTokens } else { 0 }
+        $eTok = if ($sessionUsage.byRole.Contains('executor')) { $sessionUsage.byRole['executor'].totalTokens } else { 0 }
+        $aTok = if ($sessionUsage.byRole.Contains('auditor')) { $sessionUsage.byRole['auditor'].totalTokens } else { 0 }
+        $oTok = if ($sessionUsage.byRole.Contains('other')) { $sessionUsage.byRole['other'].totalTokens } else { 0 }
+        Write-Host ("SessionTok : {0} | total={1} tok (maestro={2} executor={3} auditor={4} other={5} | children={6})" -f $sessionUsage.sessionID, $sessionUsage.totals.totalTokens, $mTok, $eTok, $aTok, $oTok, $sessionUsage.childSessionCount)
+        Write-Host ("PaidEquiv  : ~`${0:F4} est. saved ({1}) | `$0.0000 actual DB cost" -f $sessionUsage.paidEquivalent.estimatedUsd, $sessionUsage.paidEquivalent.referenceTier)
+    } else {
+        Write-Host ("SessionTok : {0} | n/a (no numeric token events)" -f $(if ($sessionUsage.sessionID) { $sessionUsage.sessionID } else { 'none' }))
+        Write-Host "PaidEquiv  : n/a (no numeric token events) | `$0.0000 actual DB cost"
+    }
+    $reqLeftLbl = if ($null -ne $activeQuota.remainingRequests -and $activeQuota.limits -and $activeQuota.limits.rpd) { "{0}/{1} ({2}%)" -f $activeQuota.remainingRequests, $activeQuota.limits.rpd, $activeQuota.pctRequestsRemaining } else { 'n/a' }
+    $tokLeftLbl = if ($null -ne $activeQuota.remainingTokens -and $activeQuota.limits -and $activeQuota.limits.tpd) { "{0}/{1} ({2}%)" -f $activeQuota.remainingTokens, $activeQuota.limits.tpd, $activeQuota.pctTokensRemaining } else { 'n/a' }
+    $cdLbl = if ($activeQuota.inCooldown) { "{0}s" -f $activeQuota.cooldownRemainingSeconds } else { 'none' }
+    Write-Host ("ActiveQuota: {0} ({1}) | reqLeft={2} | tokLeft={3} | cooldown={4} (client-side est.)" -f $(if ($activeQuota.activeModel) { $activeQuota.activeModel } else { 'n/a' }), $(if ($activeQuota.activeProvider) { $activeQuota.activeProvider } else { 'n/a' }), $reqLeftLbl, $tokLeftLbl, $cdLbl)
     if ($recentRoutesList.Count -gt 0) {
         $lastRt = $recentRoutesList[$recentRoutesList.Count - 1]
         $rtData = if ($lastRt.data) { $lastRt.data } else { $lastRt }
