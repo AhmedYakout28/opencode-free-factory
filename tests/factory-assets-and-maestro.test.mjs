@@ -212,3 +212,242 @@ test("v2.7.7 meganova is admitted with verified zero-billing model and excluded 
   assert.ok(mod, "Expected verified meganova model in allowlist.json");
   assert.equal(mod.cost_class, "zero_billing");
 });
+
+test("status-footer --full is allowlisted by workspace-guard while chaining and direct config reads stay blocked", () => {
+  const baseTmp = fs.existsSync("D:\\Projects\\AntigravitySkills\\tmp")
+    ? "D:\\Projects\\AntigravitySkills\\tmp"
+    : os.tmpdir();
+  const tmpBase = fs.mkdtempSync(path.join(baseTmp, "ocf-sf-guard-"));
+  const activeRoot = path.join(tmpBase, "project");
+  const cfgRoot = path.join(os.homedir(), ".config", "opencode");
+  fs.mkdirSync(activeRoot, { recursive: true });
+  try {
+    for (const command of [
+      'node "$HOME/.config/opencode/lib/status-footer.js" --full --config-root "$HOME/.config/opencode" --project-dir .',
+      'node "$HOME/.config/opencode/lib/status-footer.js" --full --config-root "$HOME/.config/opencode" --project-dir . --session ses_123',
+    ]) {
+      assert.doesNotThrow(() =>
+        evaluateShellWorkspaceAccess({
+          command,
+          launchDir: activeRoot,
+          activeRoot,
+          configRoot: cfgRoot,
+        })
+      );
+    }
+
+    for (const suffix of [" ; echo x", " && echo x", " | cat", " > out.txt"]) {
+      assert.throws(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command:
+              'node "$HOME/.config/opencode/lib/status-footer.js" --full --config-root "$HOME/.config/opencode" --project-dir .' +
+              suffix,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        (err) => err instanceof WorkspaceContainmentError
+      );
+    }
+
+    for (const badCmd of [
+      'cat "$HOME/.config/opencode/opencode-fallback.jsonc"',
+      'cat "$HOME/.config/opencode/service.json"',
+    ]) {
+      assert.throws(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command: badCmd,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        (err) => err instanceof WorkspaceContainmentError
+      );
+    }
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test("status-footer --full reports accurate preset, cooldown, lease, daily quota, session tokens, USD estimate, active quota, and degrades cleanly to n/a", () => {
+  const baseTmp = fs.existsSync("D:\\Projects\\AntigravitySkills\\tmp")
+    ? "D:\\Projects\\AntigravitySkills\\tmp"
+    : os.tmpdir();
+  const tmpBase = fs.mkdtempSync(path.join(baseTmp, "ocf-sf-full-"));
+  const cfgRoot = path.join(tmpBase, "cfg");
+  const projDir = path.join(tmpBase, "proj");
+  const helper = path.join(REPO_ROOT, "lib", "status-footer.js");
+  const today = new Date().toISOString().slice(0, 10);
+  const nowMs = Date.now();
+  try {
+    fs.mkdirSync(path.join(cfgRoot, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfgRoot, "telemetry"), { recursive: true });
+    fs.mkdirSync(projDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(cfgRoot, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        active_preset: "strict-free-no-copilot",
+        fallback_models: ["nvidia/demo-a", "openrouter/demo-b"],
+        agents: {
+          maestro: { fallback_models: ["nvidia/demo-a"] },
+          executor: { fallback_models: ["openrouter/demo-b"] },
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(cfgRoot, "workflow", "allowlist.json"),
+      JSON.stringify({
+        provider_policies: {
+          openrouter: { limits: { rpd: 50, tpd: 100000 } },
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(cfgRoot, "factory-auto-cooldown.state.json"),
+      JSON.stringify({
+        "opencode/flint-v1.1-free": nowMs + 600_000,
+      })
+    );
+    fs.writeFileSync(
+      path.join(cfgRoot, "factory-executor-lock.state.json"),
+      JSON.stringify({
+        leaseId: "lease-1",
+        pid: process.pid,
+        agent: "executor",
+        sessionID: "ses-child-exec",
+      })
+    );
+    const events = [
+      {
+        v: 1,
+        ts: `${today}T10:00:00.000Z`,
+        event: "auto_route",
+        category: "routing",
+        correlation: { sessionID: "ses-root", parentSessionID: null },
+        data: { role: "maestro", target: "openrouter/demo-b", provider: "openrouter", score: 88 },
+      },
+      {
+        v: 1,
+        ts: `${today}T10:01:00.000Z`,
+        event: "session_step_completed",
+        category: "session",
+        correlation: { sessionID: "ses-root", parentSessionID: null },
+        data: {
+          agent: "maestro",
+          provider: "openrouter",
+          model: "openrouter/demo-b",
+          inputTokens: 100_000,
+          outputTokens: 10_000,
+          totalTokens: 110_000,
+        },
+      },
+      {
+        v: 1,
+        ts: `${today}T10:02:00.000Z`,
+        event: "session_step_completed",
+        category: "session",
+        correlation: { sessionID: "ses-child-exec", parentSessionID: "ses-root" },
+        data: {
+          agent: "executor",
+          provider: "openrouter",
+          model: "openrouter/demo-b",
+          inputTokens: 200_000,
+          outputTokens: 20_000,
+          totalTokens: 220_000,
+        },
+      },
+      {
+        v: 1,
+        ts: `${today}T10:03:00.000Z`,
+        event: "session_step_completed",
+        category: "session",
+        correlation: { sessionID: "ses-child-aud", parentSessionID: "ses-root" },
+        data: {
+          agent: "auditor",
+          provider: "openrouter",
+          model: "openrouter/demo-b",
+          inputTokens: 50_000,
+          outputTokens: 5_000,
+          totalTokens: 55_000,
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cfgRoot, "telemetry", "events.jsonl"),
+      events.map((e) => JSON.stringify(e)).join("\n") + "\n"
+    );
+
+    const jsonRun = spawnSync(
+      process.execPath,
+      [helper, "--full", "--config-root", cfgRoot, "--project-dir", projDir, "--day", today, "--json"],
+      { encoding: "utf8" }
+    );
+    assert.equal(jsonRun.status, 0, jsonRun.stderr);
+    const report = JSON.parse(jsonRun.stdout);
+    assert.equal(report.routing.activePreset, "strict-free-no-copilot");
+    assert.equal(report.routing.globalChainLength, 2);
+    assert.equal(report.cooldowns.active.length, 1);
+    assert.equal(report.cooldowns.active[0].target, "opencode/flint-v1.1-free");
+    assert.equal(report.lease.active, true);
+    assert.equal(report.lease.agent, "executor");
+    assert.equal(report.dailyQuota.totals.requests, 1);
+    assert.equal(report.sessionTokens.sessionID, "ses-root");
+    assert.equal(report.sessionTokens.totals.totalTokens, 385_000);
+    assert.equal(report.sessionTokens.byRole.maestro.totalTokens, 110_000);
+    assert.equal(report.sessionTokens.byRole.executor.totalTokens, 220_000);
+    assert.equal(report.sessionTokens.byRole.auditor.totalTokens, 55_000);
+    assert.equal(report.sessionTokens.childSessionCount, 2);
+    assert.equal(report.sessionTokens.paidEquivalent.actualDbCostUsd, 0);
+    assert.ok(report.sessionTokens.paidEquivalent.estimatedUsd > 0);
+    assert.equal(report.activeQuota.activeProvider, "openrouter");
+    assert.equal(report.activeQuota.remainingRequests, 47);
+
+    const textRun = spawnSync(
+      process.execPath,
+      [helper, "--full", "--config-root", cfgRoot, "--project-dir", projDir, "--day", today],
+      { encoding: "utf8" }
+    );
+    assert.equal(textRun.status, 0, textRun.stderr);
+    assert.match(textRun.stdout, /Preset\s*:\s*strict-free-no-copilot/);
+    assert.match(textRun.stdout, /SessionTok\s*:\s*ses-root \| total=385000 tok/);
+    assert.match(textRun.stdout, /PaidEquiv\s*:.*\$0\.0000 actual DB cost/);
+    assert.match(textRun.stdout, /ActiveQuota:\s*openrouter\/demo-b \(openrouter\)/);
+
+    // Missing / corrupt telemetry degrades cleanly to n/a
+    fs.writeFileSync(path.join(cfgRoot, "telemetry", "events.jsonl"), "NOT_JSON\n");
+    const corruptRun = spawnSync(
+      process.execPath,
+      [helper, "--full", "--config-root", cfgRoot, "--project-dir", projDir, "--day", today],
+      { encoding: "utf8" }
+    );
+    assert.equal(corruptRun.status, 0, corruptRun.stderr);
+    assert.match(corruptRun.stdout, /Compression:\s*n\/a/);
+    assert.match(corruptRun.stdout, /SessionTok\s*:\s*n\/a/);
+    assert.match(corruptRun.stdout, /PaidEquiv\s*:\s*n\/a/);
+
+    fs.rmSync(path.join(cfgRoot, "telemetry"), { recursive: true, force: true });
+    const missingRun = spawnSync(
+      process.execPath,
+      [helper, "--full", "--config-root", cfgRoot, "--project-dir", projDir, "--day", today],
+      { encoding: "utf8" }
+    );
+    assert.equal(missingRun.status, 0, missingRun.stderr);
+    assert.match(missingRun.stdout, /Telemetry\s*:\s*n\/a/);
+    assert.match(missingRun.stdout, /SessionTok\s*:\s*n\/a/);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test("commands/factory-status.md uses installed status-footer.js --full helper without direct ~/.config/opencode reads", () => {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, "commands", "factory-status.md"), "utf8");
+  assert.ok(
+    raw.includes('node "$HOME/.config/opencode/lib/status-footer.js" --full --config-root "$HOME/.config/opencode" --project-dir .'),
+    "factory-status.md must invoke installed status-footer.js --full"
+  );
+  assert.doesNotMatch(raw, /node\s+~\/\.config\/opencode/);
+  assert.doesNotMatch(raw, /Check OpenCode factory runtime files under `~\/\.config\/opencode\/`/);
+});
