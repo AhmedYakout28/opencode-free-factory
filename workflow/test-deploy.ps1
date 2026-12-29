@@ -8021,9 +8021,13 @@ try {
   }
   assert.equal(`${admSwitches[0].model.providerID}/${admSwitches[0].model.id}`, "opencode/flint-v1.1-free");
 
-  // Verify model.request strips auth for ovhcloud
+  // Verify model.request strips auth AND fails closed for unadmitted candidate ovhcloud (v2.6.1 F1)
   const ovhEvt = { sessionID: "s-ovh", providerID: "ovhcloud", headers: { Authorization: "Bearer leak" } };
-  hooks["model.request"](ovhEvt);
+  assert.throws(
+    () => hooks["model.request"](ovhEvt),
+    (err) => err && err.code === "PROVIDER_NOT_ADMITTED",
+    "model.request must reject unadmitted candidate ovhcloud"
+  );
   assert.equal(ovhEvt.headers.Authorization, undefined, "model.request must strip Authorization for ovhcloud");
 
   // 5f. Real Maestro read-only declared-root access vs executor/auditor isolation via tool hooks
@@ -10259,9 +10263,11 @@ const empty = renderLiveStatusFooter({
 });
 assert.equal(empty.snapshot.activeModel, "unknown");
 assert.equal(empty.snapshot.activeSkillsCount, 0);
-assert.equal(empty.snapshot.dailyQuota.requests, 0);
+assert.equal(empty.snapshot.dailyQuota.available, false);
+assert.equal(empty.snapshot.dailyQuota.requests, null);
 assert.equal(empty.snapshot.compression.compressedEvents, 0);
 assert.equal(empty.snapshot.compression.compressionRatioPct, null);
+assert.ok(empty.footer.includes("quota(") && empty.footer.includes("): n/a"));
 assert.ok(empty.footer.includes("compression: n/a"));
 
 // CLI --json mode matches deterministic snapshot
@@ -10579,7 +10585,448 @@ console.log("PASS_50D");
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 51 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d), and v2.6 Phase-4 providers/docs/benchmark Suite 51 assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 52: v2.6.1 Codex Audit Remediation (F1-F9: 52a-52i) ===' -ForegroundColor Cyan
+    $s52Root = Join-Path $tempRoot ('s52-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s52Root -Force | Out-Null
+    $juncPath52 = $null
+    try {
+        $s52Repo = Join-Path $s52Root 'repo52'
+        $s52Sub = Join-Path $s52Repo 'packages\app'
+        $s52Ext = Join-Path $s52Root 'ext52'
+        $s52Work = Join-Path $s52Repo '.opencode\work\demo52'
+        New-Item -ItemType Directory -Path $s52Sub, $s52Ext, $s52Work -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s52Ext 'keep-ext.txt') -Content 'EXT_SAFE_52'
+        git -C $s52Repo init | Out-Null
+        git -C $s52Repo config user.name 'Test' | Out-Null
+        git -C $s52Repo config user.email 'test@example.invalid' | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'a.txt') -Content 'A_HEAD'
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'b.txt') -Content 'B_HEAD'
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'c.txt') -Content 'C_HEAD'
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'dirty.txt') -Content 'DIRTY_HEAD'
+        Write-Utf8NoBom -Path (Join-Path $s52Sub 'sub.txt') -Content 'SUB_HEAD'
+        git -C $s52Repo add . | Out-Null
+        git -C $s52Repo commit -m 'init52' | Out-Null
+        $nm52 = Join-Path $s52Repo 'node_modules\x'
+        New-Item -ItemType Directory -Path $nm52 -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $nm52 'index.js') -Content 'module.exports=1;'
+        $juncPath52 = Join-Path $s52Repo 'junc52'
+        cmd /c "mklink /J `"$juncPath52`" `"$s52Ext`"" | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'dirty.txt') -Content 'DIRTY_PRE_PHASE'
+        Write-Utf8NoBom -Path (Join-Path $s52Repo 'pre-untracked.txt') -Content 'UNTRACKED_PRE_PHASE'
+
+        $s52MjsPath = Join-Path $s52Root 'suite52.mjs'
+        $s52Mjs = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+const SRC = __SRC__;
+const S52 = __S52__;
+const REPO52 = __REPO52__;
+const SUB52 = __SUB52__;
+const EXT52 = __EXT52__;
+const WORK52 = __WORK52__;
+
+const cfMod = await import(__CF_URL__);
+const plugMod = await import(__PLUG_URL__);
+const recMod = await import(__REC_URL__);
+const snapMod = await import(__SNAP_URL__);
+const sfMod = await import(__SF_URL__);
+const benchMod = await import(__BENCH_URL__);
+
+const results = [];
+const runTest = async (id, fn) => {
+  try {
+    await fn();
+    results.push({ id, ok: true });
+    console.log("PASS_" + id);
+  } catch (err) {
+    results.push({ id, ok: false, error: err && err.message ? err.message : String(err) });
+    console.log("FAIL_" + id + ": " + (err && err.message ? err.message : String(err)).replace(/\r?\n/g, " "));
+  }
+};
+
+// ===== 52a (F1): OPENCODE_PRIVACY_MODE=true enforces on static-pinned prompt, model.request, compaction, subagent =====
+await runTest("52A", async () => {
+  const cfg = path.join(S52, "52a-cfg");
+  const proj = path.join(S52, "52a-proj");
+  fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+  fs.mkdirSync(proj, { recursive: true });
+  fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+  fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+  const al = {
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+    },
+    models: {
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 80 } },
+      "nvidia/demo-safe": { cost_class: "zero_billing", tier: 1, family: "nv", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+    },
+  };
+  fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+  fs.writeFileSync(path.join(cfg, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30,
+    max_fallback_attempts: 4, max_total_fallback_seconds: 30, retry_on_errors: [429],
+    fallback_models: ["nvidia/demo-safe"],
+  }), "utf8");
+
+  const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+  const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_PRIVACY_MODE = "true";
+  process.env.OPENCODE_CONFIG_DIR = cfg;
+  const hooks = {};
+  const switched = [];
+  const sess = { "pin1": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } } };
+  const origSubagentExec = async () => { subCalled++; return "ok"; };
+  let subagentExec = null;
+  let subCalled = 0;
+  let switchError = null;
+  try {
+    const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=52a");
+    const disp = await iso.default.setup({
+      location: { directory: proj },
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sess[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => {
+          if (switchError) throw switchError;
+          switched.push({ sessionID, model });
+          sess[sessionID].model = model;
+        },
+        prompt: async () => {},
+      },
+      tool: {
+        transform: async (fn) => {
+          const toolRec = { id: "subagent", name: "subagent", execute: origSubagentExec };
+          fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+          subagentExec = toolRec.execute;
+          return { dispose() {} };
+        },
+      },
+    });
+    try {
+      // Static-pinned prompt on unknown-privacy model MUST switch to nvidia/demo-safe
+      await hooks.prompt({ sessionID: "pin1", prompt: { text: "hello" } });
+      assert.equal(sess["pin1"].model.providerID, "nvidia", "static-pinned prompt must switch away from unknown-privacy opencode");
+      // Direct model.request on opencode/flint-v1.1-free MUST throw AdmissionBlockedError
+      assert.throws(
+        () => hooks["model.request"]({ sessionID: "pin1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      // Provider-only model.request with cached admitted session model MUST still validate event.providerID
+      const provOnlyEvt = { sessionID: "pin1", providerID: "opencode", headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](provOnlyEvt),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+        "provider-only model.request must NOT inherit cached nvidia model and allow opencode"
+      );
+      assert.equal(provOnlyEvt.headers.Authorization, undefined, "provider-only blocked request must strip Authorization");
+      // Conflicting providerID vs model.providerID MUST throw MODEL_PROVIDER_MISMATCH
+      const conflictEvt = { sessionID: "pin1", providerID: "nvidia", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](conflictEvt),
+        (err) => err && err.code === "MODEL_PROVIDER_MISMATCH",
+        "conflicting providerID and model.providerID must throw MODEL_PROVIDER_MISMATCH"
+      );
+      assert.equal(conflictEvt.headers.Authorization, undefined, "conflicting blocked request must strip Authorization");
+      // Missing both model and providerID MUST throw MISSING_MODEL_IDENTITY
+      const missingEvt = { sessionID: "pin1", headers: { Authorization: "Bearer x" } };
+      assert.throws(
+        () => hooks["model.request"](missingEvt),
+        (err) => err && err.code === "MISSING_MODEL_IDENTITY",
+        "model.request missing model and providerID must fail closed"
+      );
+      assert.equal(missingEvt.headers.Authorization, undefined, "missing-identity blocked request must strip Authorization");
+      // Compaction with unknown-privacy model MUST switch or throw
+      sess["comp1"] = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } };
+      await hooks.compaction({ sessionID: "comp1", model: { providerID: "opencode", id: "flint-v1.1-free" } });
+      assert.equal(sess["comp1"].model.providerID, "nvidia", "compaction must preempt unknown-privacy model");
+      // Compaction switchModel error on privacy-blocked model MUST reject with AdmissionBlockedError
+      sess["comp-err"] = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } };
+      switchError = new Error("switch failed");
+      await assert.rejects(
+        () => hooks.compaction({ sessionID: "comp-err", model: { providerID: "opencode", id: "flint-v1.1-free" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+        "compaction must throw AdmissionBlockedError if switchModel fails on blocked model"
+      );
+      switchError = null;
+      // Subagent wrapper MUST be registered and block unknown-privacy model unconditionally
+      assert.equal(typeof subagentExec, "function", "subagent wrapper must be captured");
+      assert.notEqual(subagentExec, origSubagentExec, "subagent execute must be wrapped by plugin");
+      await assert.rejects(
+        () => subagentExec({ agent: "executor", model: "opencode/flint-v1.1-free", prompt: "do work" }, { sessionID: "pin1" }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      assert.equal(subCalled, 0);
+      // If NO privacy-safe provider exists, prompt MUST throw PRIVACY_MODE_BLOCKED
+      delete al.provider_policies.nvidia;
+      delete al.models["nvidia/demo-safe"];
+      fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+      sess["pin2"] = { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } };
+      await assert.rejects(
+        () => hooks.prompt({ sessionID: "pin2", prompt: { text: "hello" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+    } finally {
+      if (disp && disp.dispose) disp.dispose();
+    }
+  } finally {
+    if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE; else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+  }
+});
+
+// ===== 52b (F2): Clamp agent budget > global ceiling (shipped opencode-fallback.jsonc) =====
+await runTest("52B", () => {
+  const repoAllow = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  const shipped = cfMod.readFallbackConfig(SRC, null);
+  assert.ok(shipped.agents.maestro.max_total_fallback_seconds > 0, "shipped maestro budget must NOT be zeroed");
+  assert.ok(shipped.agents.plan.max_total_fallback_seconds > 0, "shipped plan budget must NOT be zeroed");
+  assert.ok(shipped.agents.maestro.max_total_fallback_seconds <= shipped.max_total_fallback_seconds, "maestro budget must be <= global ceiling");
+  assert.ok(shipped.agents.plan.max_total_fallback_seconds <= shipped.max_total_fallback_seconds, "plan budget must be <= global ceiling");
+  const fbM = cfMod.planUnifiedFallback({ currentModel: "opencode/deepseek-v4.1-flash-free", agent: "maestro", fallbackConfig: shipped, allowlist: repoAllow });
+  assert.equal(fbM.success, true, "shipped maestro fallback must succeed (got " + fbM.reason + ")");
+  const fbP = cfMod.planUnifiedFallback({ currentModel: "opencode/deepseek-v4.1-flash-free", agent: "plan", fallbackConfig: shipped, allowlist: repoAllow });
+  assert.equal(fbP.success, true, "shipped plan fallback must succeed (got " + fbP.reason + ")");
+
+  // Synthetic 240 > global 210 clamps to 210; invalid values remain fail-closed 0
+  const gDir = path.join(S52, "52b-g");
+  fs.mkdirSync(gDir, { recursive: true });
+  fs.writeFileSync(path.join(gDir, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", max_fallback_attempts: 5, max_total_fallback_seconds: 210, timeout_seconds: 60,
+    agents: {
+      maestro: { max_total_fallback_seconds: 240, max_fallback_attempts: 9, timeout_seconds: 90 },
+      badstr: { max_total_fallback_seconds: "240" },
+      badzero: { max_total_fallback_seconds: 0 },
+      badneg: { max_total_fallback_seconds: -5 },
+    },
+  }), "utf8");
+  const syn = cfMod.readFallbackConfig(gDir, null);
+  assert.equal(syn.agents.maestro.max_total_fallback_seconds, 210, "240 > global 210 must clamp to 210");
+  assert.equal(syn.agents.maestro.max_fallback_attempts, 5, "9 > global 5 must clamp to 5");
+  assert.equal(syn.agents.maestro.timeout_seconds, 60, "90 > global 60 must clamp to 60");
+  assert.equal(syn.agents.badstr.max_total_fallback_seconds, 0, "string budget must stay fail-closed 0");
+  assert.equal(syn.agents.badzero.max_total_fallback_seconds, 0, "zero budget must stay fail-closed 0");
+  assert.equal(syn.agents.badneg.max_total_fallback_seconds, 0, "negative budget must stay fail-closed 0");
+});
+
+// ===== 52c (F3): Strict exitCode type check in verification-receipt.js =====
+await runTest("52C", () => {
+  for (const bad of [null, "", false, "0", undefined, 0.5, Number.NaN, {}]) {
+    const r = recMod.renderVerificationReceipt({ slug: "f3", diffStat: "1 file", commandsRun: [{ command: "cmd", exitCode: bad }], dbCostUsd: 0 });
+    assert.equal(r.allCommandsPassed, false, `exitCode=${JSON.stringify(bad)} must NOT pass`);
+    assert.ok(r.markdown.includes("**UNKNOWN**"), `exitCode=${JSON.stringify(bad)} must render UNKNOWN`);
+  }
+  const ok = recMod.renderVerificationReceipt({ slug: "f3ok", diffStat: "1 file", commandsRun: [{ command: "cmd", exitCode: 0 }], dbCostUsd: 0 });
+  assert.equal(ok.allCommandsPassed, true);
+  assert.ok(ok.markdown.includes("**PASS**"));
+});
+
+// ===== 52d (F4): workspace-snapshot handles staged, commit, git mv, git rm, subdir, mode, baseline untracked, preflight abort =====
+await runTest("52D", () => {
+  // Stage executable bit on a.txt BEFORE snapshot (must survive rollback)
+  execFileSync("git", ["-C", REPO52, "update-index", "--chmod=+x", "a.txt"]);
+  const stageBefore = execFileSync("git", ["-C", REPO52, "ls-files", "--stage", "--", "a.txt"], { encoding: "utf8" }).trim();
+  assert.ok(stageBefore.startsWith("100755 "), "precondition: a.txt index mode must be 100755 (got: " + stageBefore + ")");
+
+  const snap = snapMod.createPhaseSnapshot({ repoDir: SUB52, workDir: WORK52, phaseId: "f4" });
+  const headBefore = execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+  // Simulate phase: staged edit, git mv, git rm, commit pre-untracked.txt, new commit, subdir edit, new untracked file
+  fs.writeFileSync(path.join(REPO52, "a.txt"), "A_STAGED_PHASE", "utf8");
+  execFileSync("git", ["-C", REPO52, "add", "a.txt"]);
+  execFileSync("git", ["-C", REPO52, "mv", "b.txt", "b-moved.txt"]);
+  execFileSync("git", ["-C", REPO52, "rm", "c.txt"]);
+  fs.writeFileSync(path.join(REPO52, "pre-untracked.txt"), "UNTRACKED_PHASE_COMMITTED", "utf8");
+  execFileSync("git", ["-C", REPO52, "add", "pre-untracked.txt"]);
+  fs.writeFileSync(path.join(SUB52, "sub.txt"), "SUB_MODIFIED", "utf8");
+  fs.writeFileSync(path.join(REPO52, "new-phase.txt"), "NEW_PHASE", "utf8");
+  execFileSync("git", ["-C", REPO52, "add", "packages/app/sub.txt"]);
+  execFileSync("git", ["-C", REPO52, "commit", "-m", "phase-commit"]);
+  fs.writeFileSync(path.join(REPO52, "dirty.txt"), "DIRTY_CLOBBERED", "utf8");
+
+  // Preflight abort test 1: corrupt a backup blob, rollback must fail WITHOUT mutating HEAD/files
+  const dirtyMeta = snap.manifest.dirtyTrackedBlobs["dirty.txt"];
+  assert.ok(dirtyMeta && dirtyMeta.blob, "dirty.txt blob must exist");
+  const blobPath = path.join(snap.snapshotDir, "blobs", dirtyMeta.blob);
+  const origBlob = fs.readFileSync(blobPath);
+  fs.writeFileSync(blobPath, "CORRUPTED", "utf8");
+  assert.throws(() => snapMod.rollbackPhaseSnapshot({ repoDir: SUB52, snapshotDir: snap.snapshotDir }));
+  assert.equal(fs.readFileSync(path.join(REPO52, "dirty.txt"), "utf8"), "DIRTY_CLOBBERED", "preflight abort must not mutate working tree");
+  fs.writeFileSync(blobPath, origBlob);
+
+  // Preflight abort test 2: tampered manifest (trackedFiles: []) MUST abort BEFORE mutating HEAD or deleting a.txt
+  const manifestPath = path.join(snap.snapshotDir, "manifest.json");
+  const origManifestText = fs.readFileSync(manifestPath, "utf8");
+  const tamperedManifest = JSON.parse(origManifestText);
+  tamperedManifest.trackedFiles = [];
+  const headBeforeTamper = execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  fs.writeFileSync(manifestPath, JSON.stringify(tamperedManifest, null, 2), "utf8");
+  assert.throws(
+    () => snapMod.rollbackPhaseSnapshot({ repoDir: SUB52, snapshotDir: snap.snapshotDir }),
+    "tampered manifest must throw during preflight"
+  );
+  assert.equal(execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), headBeforeTamper, "tampered manifest must NOT move HEAD");
+  assert.equal(fs.readFileSync(path.join(REPO52, "a.txt"), "utf8"), "A_STAGED_PHASE", "tampered manifest must NOT delete or modify a.txt");
+  fs.writeFileSync(manifestPath, origManifestText, "utf8");
+
+  // Full rollback from subdirectory repoDir
+  const rb = snapMod.rollbackPhaseSnapshot({ repoDir: SUB52, snapshotDir: snap.snapshotDir });
+  assert.equal(rb.ok, true);
+  assert.equal(execFileSync("git", ["-C", REPO52, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), headBefore, "HEAD must restore to snapshot SHA");
+  assert.equal(fs.readFileSync(path.join(REPO52, "a.txt"), "utf8"), "A_HEAD");
+  const stageAfter = execFileSync("git", ["-C", REPO52, "ls-files", "--stage", "--", "a.txt"], { encoding: "utf8" }).trim();
+  assert.ok(stageAfter.startsWith("100755 "), "rollback must preserve 100755 index mode on a.txt (got: " + stageAfter + ")");
+  assert.equal(fs.readFileSync(path.join(REPO52, "b.txt"), "utf8"), "B_HEAD");
+  assert.equal(fs.existsSync(path.join(REPO52, "b-moved.txt")), false, "git mv dest must be removed");
+  assert.equal(fs.readFileSync(path.join(REPO52, "c.txt"), "utf8"), "C_HEAD", "git rm file must be restored");
+  assert.equal(fs.readFileSync(path.join(SUB52, "sub.txt"), "utf8"), "SUB_HEAD");
+  assert.equal(fs.existsSync(path.join(REPO52, "new-phase.txt")), false);
+  assert.equal(fs.readFileSync(path.join(REPO52, "dirty.txt"), "utf8"), "DIRTY_PRE_PHASE");
+  assert.equal(fs.existsSync(path.join(REPO52, "pre-untracked.txt")), true, "baseline untracked file committed during phase must NOT be deleted");
+  assert.equal(fs.readFileSync(path.join(REPO52, "pre-untracked.txt"), "utf8"), "UNTRACKED_PRE_PHASE", "baseline untracked file must restore exact pre-phase bytes");
+  assert.equal(fs.readFileSync(path.join(REPO52, "node_modules", "x", "index.js"), "utf8"), "module.exports=1;");
+  assert.equal(fs.readFileSync(path.join(EXT52, "keep-ext.txt"), "utf8"), "EXT_SAFE_52");
+});
+
+// ===== 52e (F5) & 52f (F6): Missing telemetry prints n/a; maestro/build wire installed absolute paths =====
+await runTest("52E_52F", () => {
+  const emptyCfg = path.join(S52, "52e-empty-cfg");
+  fs.mkdirSync(emptyCfg, { recursive: true });
+  const out = sfMod.renderLiveStatusFooter({ configRoot: emptyCfg, activeModel: "nvidia/demo", activeSkillsCount: 2, dayUtc: "2026-12-29" });
+  assert.equal(out.snapshot.dailyQuota.available, false, "missing telemetry must mark dailyQuota.available=false");
+  assert.equal(out.snapshot.dailyQuota.requests, null, "missing telemetry requests must be null, not 0");
+  assert.ok(out.footer.includes("quota(2026-12-29): n/a"), "missing telemetry footer must print n/a (got: " + out.footer + ")");
+
+  const corruptCfg = path.join(S52, "52e-corrupt-cfg");
+  fs.mkdirSync(path.join(corruptCfg, "telemetry"), { recursive: true });
+  fs.writeFileSync(path.join(corruptCfg, "telemetry", "events.jsonl"), "BROKEN\n", "utf8");
+  const outCorrupt = sfMod.renderLiveStatusFooter({ configRoot: corruptCfg, activeModel: "nvidia/demo", activeSkillsCount: 2, dayUtc: "2026-12-29" });
+  assert.equal(outCorrupt.snapshot.dailyQuota.available, false, "all-corrupt telemetry must mark dailyQuota.available=false");
+  assert.equal(outCorrupt.snapshot.dailyQuota.requests, null, "all-corrupt telemetry requests must be null, not 0");
+  assert.ok(outCorrupt.footer.includes("quota(2026-12-29): n/a"), "all-corrupt telemetry footer must print n/a (got: " + outCorrupt.footer + ")");
+  assert.ok(!outCorrupt.footer.includes("0 req"), "all-corrupt telemetry footer must NOT print 0 req");
+
+  const maestro = fs.readFileSync(path.join(SRC, "agents", "maestro.md"), "utf8");
+  const build = fs.readFileSync(path.join(SRC, "commands", "build.md"), "utf8");
+  for (const [name, txt] of [["maestro.md", maestro], ["build.md", build]]) {
+    assert.ok(txt.includes("$HOME/.config/opencode/lib/status-footer.js"), `${name} must use installed path for status-footer.js`);
+    assert.ok(txt.includes("--work-dir") && txt.includes("--config-root") && txt.includes("--model"), `${name} must pass --work-dir/--config-root/--model`);
+    assert.ok(txt.includes("$HOME/.config/opencode/lib/workspace-snapshot.js"), `${name} must wire workspace-snapshot.js`);
+    assert.ok(txt.includes("$HOME/.config/opencode/lib/verification-receipt.js"), `${name} must wire verification-receipt.js`);
+  }
+});
+
+// ===== 52g (F7): Cohere Trial cap applied AFTER measured_scores in JS =====
+await runTest("52G", () => {
+  const repoAllow = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  const coMeta = repoAllow.models["cohere/north-mini-code-1.0"];
+  const coPol = repoAllow.provider_policies.cohere;
+  const mScore = plugMod.getModelRoleScore(coMeta, "maestro", coPol);
+  assert.ok(mScore <= 69, `cohere/north-mini-code-1.0 maestro score must be capped <= 69 (got ${mScore})`);
+  const ranked = Object.entries(repoAllow.models)
+    .filter(([, m]) => m.cost_class === "zero_billing")
+    .map(([id, m]) => ({ id, s: plugMod.getModelRoleScore(m, "maestro", repoAllow.provider_policies[id.split("/")[0]]) }))
+    .sort((a, b) => b.s - a.s);
+  const coRank = ranked.findIndex((x) => x.id === "cohere/north-mini-code-1.0");
+  assert.ok(coRank >= 5, `cohere/north-mini-code-1.0 must NOT be top-5 for maestro (got rank #${coRank + 1})`);
+});
+
+// ===== 52h (F8): hasEgyCue rejects pure MSA words (bisur'a / lamma / al-muzawid) =====
+await runTest("52H", () => {
+  const base = {
+    en_summary: "Measuring p95 latency prevents slow endpoints from blocking tasks while retry_on_errors separates HTTP 401 and HTTP 402 from transient limits.",
+    ar_msa: "\u064a\u062c\u0628 \u0642\u064a\u0627\u0633 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 p95 \u0648\u0641\u0635\u0644 HTTP 401 \u0648 HTTP 402 \u0641\u064a retry_on_errors \u0639\u0646 \u0623\u062e\u0637\u0627\u0621 \u0627\u0644\u0634\u0628\u0643\u0629.",
+  };
+  const msaWithOldCues = benchMod.scoreWritingResponse(JSON.stringify({
+    ...base,
+    ar_egyptian: "\u064a\u062a\u0648\u0642\u0641 \u0627\u0644\u0645\u0632\u0648\u062f \u0628\u0633\u0631\u0639\u0629 \u0644\u0645\u0627 \u064a\u0638\u0647\u0631 429 \u0641\u064a \u0627\u0644\u062e\u0627\u062f\u0645",
+  }));
+  assert.equal(msaWithOldCues.score, 88, `pure MSA with old cue words must score 88 (got ${msaWithOldCues.score})`);
+  const msaSubstringTrap = benchMod.scoreWritingResponse(JSON.stringify({
+    ...base,
+    ar_egyptian: "\u0625\u0646 \u0627\u0646\u0634\u063a\u0627\u0644 \u0627\u0644\u062e\u0627\u062f\u0645 \u064a\u0624\u062f\u064a \u0625\u0644\u0649 \u0638\u0647\u0648\u0631 429",
+  }));
+  assert.equal(msaSubstringTrap.score, 88, `MSA containing substring 'shaghal' inside 'inshighal' must score 88 (got ${msaSubstringTrap.score})`);
+  const trueEgy = benchMod.scoreWritingResponse(JSON.stringify({
+    ...base,
+    ar_egyptian: "\u0627\u0644\u0633\u064a\u0633\u062a\u0645 \u0628\u064a\u062d\u0648\u0644 \u0639\u0644\u0649 \u0637\u0648\u0644 \u0639\u0644\u0634\u0627\u0646 429",
+  }));
+  assert.equal(trueEgy.score, 100, `genuine Egyptian Arabic must score 100 (got ${trueEgy.score})`);
+});
+
+// ===== 52i (F9): collectGitDiffStat includes staged + unstaged + untracked + UNKNOWN on git error =====
+await runTest("52I", () => {
+  const r9 = path.join(S52, "52i-repo");
+  const nonGit = path.join(S52, "52i-nongit");
+  fs.mkdirSync(r9, { recursive: true });
+  fs.mkdirSync(nonGit, { recursive: true });
+  execFileSync("git", ["-C", r9, "init"]);
+  execFileSync("git", ["-C", r9, "config", "user.name", "Test"]);
+  execFileSync("git", ["-C", r9, "config", "user.email", "test@example.invalid"]);
+  fs.writeFileSync(path.join(r9, "s.txt"), "S0", "utf8");
+  fs.writeFileSync(path.join(r9, "u.txt"), "U0", "utf8");
+  execFileSync("git", ["-C", r9, "add", "."]);
+  execFileSync("git", ["-C", r9, "commit", "-m", "c0"]);
+
+  const cleanRec = recMod.renderVerificationReceipt({ slug: "clean", repoDir: r9, dbCostUsd: 0 });
+  assert.ok(cleanRec.markdown.includes("(clean working tree / no diff)"));
+
+  fs.writeFileSync(path.join(r9, "s.txt"), "S1_STAGED", "utf8");
+  execFileSync("git", ["-C", r9, "add", "s.txt"]);
+  fs.writeFileSync(path.join(r9, "u.txt"), "U1_UNSTAGED", "utf8");
+  fs.writeFileSync(path.join(r9, "new-untracked.txt"), "NT", "utf8");
+  const mixRec = recMod.renderVerificationReceipt({ slug: "mix", repoDir: r9, dbCostUsd: 0 });
+  assert.ok(mixRec.markdown.includes("s.txt"), "staged file s.txt must appear");
+  assert.ok(mixRec.markdown.includes("u.txt"), "unstaged file u.txt must appear");
+  assert.ok(mixRec.markdown.includes("new-untracked.txt"), "untracked file must appear");
+
+  const subNested = path.join(r9, "sub", "nested");
+  fs.mkdirSync(subNested, { recursive: true });
+  const subDiff = recMod.collectGitDiffStat(subNested);
+  assert.equal(subDiff.ok, true, "collectGitDiffStat from subdir must succeed");
+  assert.ok(subDiff.stat.includes("new-untracked.txt"), "collectGitDiffStat from subdir must include root untracked file (got: " + subDiff.stat + ")");
+
+  const errRec = recMod.renderVerificationReceipt({ slug: "err", repoDir: nonGit, dbCostUsd: 0 });
+  assert.ok(errRec.markdown.includes("UNKNOWN"), "non-git dir must print UNKNOWN, not clean");
+  assert.ok(!errRec.markdown.includes("(clean working tree / no diff)"), "non-git dir must NOT claim clean");
+});
+
+const failed = results.filter((r) => !r.ok);
+if (failed.length > 0) {
+  console.error("SUITE52_FAILURES=" + failed.map((f) => f.id).join(","));
+  process.exit(1);
+}
+console.log("PASS_52_ALL");
+'@
+        $s52Mjs = $s52Mjs.Replace('__SRC__', ($SourceRoot | ConvertTo-Json -Compress)).Replace('__S52__', ($s52Root | ConvertTo-Json -Compress)).Replace('__REPO52__', ($s52Repo | ConvertTo-Json -Compress)).Replace('__SUB52__', ($s52Sub | ConvertTo-Json -Compress)).Replace('__EXT52__', ($s52Ext | ConvertTo-Json -Compress)).Replace('__WORK52__', ($s52Work | ConvertTo-Json -Compress)).Replace('__CF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\cooldown-fallback.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__PLUG_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__REC_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\verification-receipt.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SNAP_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\workspace-snapshot.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\status-footer.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__BENCH_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'workflow\model-benchmark.mjs')).AbsoluteUri | ConvertTo-Json -Compress))
+        Write-Utf8NoBom -Path $s52MjsPath -Content $s52Mjs
+        $s52Out = & node $s52MjsPath 2>&1
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s52Out -join "`n") -match 'PASS_52_ALL')) ("Suite 52a-52i JS/runtime tests passed ($($s52Out -join ' | '))")
+
+        # 52g PS parity: Get-ModelRoleScore caps cohere Trial score <= 69 even with benchmark_evidence
+        $repoAl52 = Get-Allowlist -ConfigRoot $SourceRoot
+        $coMeta52 = $repoAl52.models.PSObject.Properties['cohere/north-mini-code-1.0'].Value
+        $coPol52 = $repoAl52.provider_policies.PSObject.Properties['cohere'].Value
+        $psCoScore52 = Get-ModelRoleScore -ModelMeta $coMeta52 -Role 'maestro' -ProviderPolicy $coPol52
+        Assert-True ($psCoScore52 -le 69) "Suite 52g PS Get-ModelRoleScore caps cohere/north-mini-code-1.0 maestro <= 69 (got $psCoScore52)"
+    } finally {
+        if ($juncPath52 -and (Test-Path $juncPath52)) {
+            cmd /c "rmdir `"$juncPath52`"" | Out-Null
+        }
+        Remove-Item -Path $s52Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 52 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d), v2.6 Phase-4 providers/docs/benchmark Suite 51, and v2.6.1 Codex remediation Suite 52 (52a-52i) assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -325,7 +325,8 @@ export function scoreWritingResponse(text) {
 
   const hasArabicEgy = /[\u0600-\u06FF]{6,}/.test(egy);
   const keeps429 = /429/.test(egy);
-  const hasEgyCue = /(?:\u0628\u064a\u062d\u0648\u0644|\u0628\u064a\u0628\u062f\u0644|\u0628\u0633\u0631\u0639\u0629|\u0644\u0645\u0627|\u0639\u0634\u0627\u0646|\u0639\u0644\u0634\u0627\u0646|\u0627\u0644\u0633\u064a\u0633\u062a\u0645|\u0627\u0644\u0645\u0632\u0648\u062f)/.test(egy);
+  // Strictly Egyptian Arabic dialect cues (MSA words bisur'a, lamma, al-muzawid removed).
+  const hasEgyCue = /(?<![\u0600-\u06FF])(?:\u0628\u064a\u062d\u0648\u0644|\u0628\u064a\u0628\u062f\u0644|\u0639\u0634\u0627\u0646|\u0639\u0644\u0634\u0627\u0646|\u0627\u0644\u0633\u064a\u0633\u062a\u0645|\u062a\u0627\u0646\u064a|\u064a\u0642\u0641\u0634|\u0634\u063a\u0627\u0644|\u0643\u062f\u0647|\u062f\u0644\u0648\u0642\u062a\u064a|\u0645\u0641\u064a\u0634)(?![\u0600-\u06FF])/.test(egy);
   if (hasArabicEgy && keeps429 && hasEgyCue) score += 30;
   else if (hasArabicEgy && keeps429) score += 18;
 
