@@ -74,19 +74,8 @@ $providerCatalog = @(
         EnvName     = 'AIHUBMIX_API_KEY'
         PrefixHint  = 'sk-'
         KeyUrl      = 'https://aihubmix.com/'
-        SampleModel = 'aihubmix/qwen3.8-max-free'
-        Hint        = 'Log in -> Console / Dashboard -> API Keys -> Create New Secret Key (15 *-free models).'
-    },
-    [pscustomobject]@{
-        Order       = 5
-        Id          = 'modelscope'
-        Label       = 'ModelScope'
-        CostClass   = 'zero_billing'
-        EnvName     = 'MODELSCOPE_API_KEY'
-        PrefixHint  = 'ms-'
-        KeyUrl      = 'https://modelscope.cn/my/myaccesstoken'
-        SampleModel = 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct'
-        Hint        = 'Use modelscope.cn (not .ai) + link Alibaba Cloud account -> copy ms-... SDK Token (press Enter to skip if not linked).'
+        SampleModel = 'aihubmix/coding-glm-5.3-free'
+        Hint        = 'Log in -> Console / Dashboard -> API Keys -> Create New Secret Key (live-verified coding-glm-5.3/5.2-free).'
     },
     [pscustomobject]@{
         Order       = 6
@@ -288,6 +277,66 @@ $providerCatalog = @(
         KeyUrl      = 'https://dash.cloudflare.com/'
         SampleModel = 'cloudflare-ai/default'
         Hint        = 'OPTIONAL zero-card candidate (10K Neurons/day hard-stop; excludes the 7 Workers-Paid-only models). Requires -ProbeLive and hard_stop_verified before admission.'
+    },
+    [pscustomobject]@{
+        Order       = 25
+        Id          = 'tokenrouter'
+        Label       = 'TokenRouter (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'TOKENROUTER_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://tokenrouter.com/'
+        SampleModel = 'tokenrouter/z-ai/glm-5.3-free'
+        Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-5.3-free $0/0 tool-call). Requires -ProbeLive and hard_stop_verified before admission.'
+    },
+    [pscustomobject]@{
+        Order       = 26
+        Id          = 'kenari'
+        Label       = 'Kenari (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'KENARI_API_KEY'
+        PrefixHint  = 'kn-'
+        KeyUrl      = 'https://kenari.id/'
+        SampleModel = 'kenari/glm-4-7-flash:free'
+        Hint        = 'OPTIONAL zero-card candidate (~50 RPD, kn- prefix, :free models: nemotron-3-ultra-550b-a55b:free, glm-4-7-flash:free). Requires -ProbeLive and hard_stop_verified.'
+    },
+    [pscustomobject]@{
+        Order       = 27
+        Id          = 'zenmux'
+        Label       = 'ZenMux (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'ZENMUX_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://zenmux.ai/'
+        SampleModel = 'zenmux/z-ai/glm-4.7-flash-free'
+        Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free). Requires -ProbeLive and hard_stop_verified.'
+    },
+    [pscustomobject]@{
+        Order       = 28
+        Id          = 'bothub'
+        Label       = 'Bothub (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'BOTHUB_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://bothub.chat/'
+        SampleModel = 'bothub/gemma-4-31b-it:free'
+        Hint        = 'OPTIONAL zero-card :free candidate (gemma-4-31b-it:free, nemotron-3-ultra-550b-a55b:free). Requires -ProbeLive and hard_stop_verified.'
+    },
+    [pscustomobject]@{
+        Order       = 29
+        Id          = 'requesty'
+        Label       = 'Requesty (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'REQUESTY_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://app.requesty.ai/api-keys'
+        SampleModel = 'requesty/gemma-4-31b-it'
+        Hint        = 'OPTIONAL unified gateway candidate (nemotron-3-ultra-550b-a55b, gemma-4-31b-it). Requires -ProbeLive and hard_stop_verified.'
     }
 )
 

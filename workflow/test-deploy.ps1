@@ -8690,10 +8690,12 @@ console.log("S46_NODE_OK=1");
 
         # 53d PS parity + probe isolation checks
         $al53 = Get-Allowlist -ConfigRoot $SourceRoot
-        foreach ($p53 in @('aihubmix', 'modelscope', 'orcarouter', 'unorouter')) {
+        foreach ($p53 in @('aihubmix', 'orcarouter', 'unorouter')) {
             $psNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider $p53
             Assert-True ($psNorm53.Status -eq 'Admitted') "Suite 53d PS admits '$p53' in normal mode"
         }
+        $psMsNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider 'modelscope'
+        Assert-True ($psMsNorm53.Status -ne 'Admitted') "Suite 53d PS excludes 'modelscope' in normal mode (Mainland China KYC)"
         $prevPriv53 = $env:OPENCODE_PRIVACY_MODE
         try {
             $env:OPENCODE_PRIVACY_MODE = 'true'

@@ -1938,14 +1938,13 @@
     },
     "modelscope": {
       "classification": "free_daily_quota",
-      "notes": "Zero-card free tier via modelscope.cn linked Alibaba Cloud account ($0/0 models only; excluded under /private).",
+      "notes": "Excluded: OpenCode uses api-inference.modelscope.cn/v1 which requires Mainland China Alibaba Cloud real-name KYC (overseas accounts cannot unlock API inference).",
       "card_required": false,
       "billing_required": false,
-      "admission": "admitted",
-      "tos_policy": "allowed",
-      "hard_stop_verified": true,
-      "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "admission": "excluded",
+      "tos_policy": "avoid",
+      "hard_stop_verified": false,
+      "trains_on_data": "unknown"
     },
     "orcarouter": {
       "classification": "free_daily_quota",
@@ -2122,23 +2121,23 @@
       "trains_on_data": "unknown"
     },
     "requesty": {
-      "classification": "unverified",
-      "admission": "pending",
-      "tos_policy": "unverified",
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
-      "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission.",
+      "notes": "Optional Requesty (requesty.ai): unified gateway candidate (nemotron-3-ultra-550b-a55b, gemma-4-31b-it, nemotron-3.5-lightning-30b-a3b). Requires -ProbeLive and hard_stop_verified before admission.",
       "trains_on_data": "unknown"
     },
     "kenari": {
-      "classification": "unverified",
-      "admission": "pending",
-      "tos_policy": "unverified",
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
-      "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission.",
+      "notes": "Optional Kenari (kenari.id): zero-card free tier (~50 RPD, kn- keys); nemotron-3-ultra-550b-a55b:free, glm-4-7-flash:free, glm-4-6v-flash:free. Requires -ProbeLive and hard_stop_verified before admission.",
       "trains_on_data": "unknown"
     },
     "empiriolabs": {
@@ -2172,13 +2171,13 @@
       "trains_on_data": "unknown"
     },
     "zenmux": {
-      "classification": "unverified",
-      "admission": "pending",
-      "tos_policy": "unverified",
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
-      "notes": "Not visible in the local live catalog; terms, limits and hard stop UNVERIFIED. Needs -ProbeLive with a real key plus hard_stop_verified before admission.",
+      "notes": "Optional ZenMux (zenmux.ai): email-only zero-card signup; z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free. Requires -ProbeLive and hard_stop_verified before admission.",
       "trains_on_data": "unknown"
     },
     "opencode-go": {
@@ -2314,6 +2313,26 @@
       "trains_on_data": true,
       "notes": "Optional Agnes AI zero-card provider; live-verified 2026-12-29 via --standalone PONG (cost=0). Marked trains_on_data=true so /private and OPENCODE_PRIVACY_MODE=true automatically exclude it.",
       "quota_tier": "high"
+    },
+    "tokenrouter": {
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "notes": "Optional TokenRouter (tokenrouter.com): email-only zero-card signup; offers z-ai/glm-5.3-free ($0/0 tool-call). Requires -ProbeLive and hard_stop_verified before admission."
+    },
+    "bothub": {
+      "classification": "free_daily_quota",
+      "admission": "candidate",
+      "tos_policy": "allowed",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "notes": "Optional Bothub (bothub.chat): zero-card :free models (gemma-4-31b-it:free, nemotron-3-ultra-550b-a55b:free). Requires -ProbeLive and hard_stop_verified before admission."
     }
   }
 }
