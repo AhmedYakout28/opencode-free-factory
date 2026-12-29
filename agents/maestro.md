@@ -21,6 +21,15 @@ permissions:
   - action: shell
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "node *workspace-snapshot.js*"
+    effect: allow
+  - action: shell
+    resource: "node *verification-receipt.js*"
+    effect: allow
+  - action: shell
+    resource: "node *status-footer.js*"
+    effect: allow
   - action: prune
     resource: "*"
     effect: allow

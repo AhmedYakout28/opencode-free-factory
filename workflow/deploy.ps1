@@ -51,6 +51,7 @@ $managedFiles = @(
     'commands\brainstorm.md',
     'commands\factory-status.md',
     'commands\private.md',
+    'commands\stop.md',
     'workflow\allowlist.json',
     'workflow\browser-qa.mjs',
     'workflow\compression-benchmark.mjs',

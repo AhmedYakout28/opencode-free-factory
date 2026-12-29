@@ -91,7 +91,8 @@
                                    "opencode/subq-savant-1.4-free":  "Retired / removed from upstream OpenCode live catalog (2026-12-29)",
                                    "amd-tokenlab/MiniCPM-V-4.7-1B":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
                                    "amd-tokenlab/MiniCPM5-2B":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
-                                   "kilo/liquid/lfm-3-1.7b:free":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)"
+                                   "kilo/liquid/lfm-3-1.7b:free":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
+                                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  "Excluded in v2.6.9: NVIDIA NIM returns HTTP 404 Function Not found for account; use nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b or inferall/openrouter equivalents"
                                },
     "presets":  {
                     "strict-free-no-copilot":  {
@@ -764,48 +765,6 @@
                                                                                        },
                                                                   "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1641ms)"
                                                               },
-                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  {
-                                                                    "cost_class":  "zero_billing",
-                                                                    "tier":  2,
-                                                                    "family":  "nemotron",
-                                                                    "efficiency":  "medium",
-                                                                    "role_scores":  {
-                                                                                        "maestro":  93,
-                                                                                        "executor":  88,
-                                                                                        "auditor":  94
-                                                                                    },
-                                                                    "score_provenance":  {
-                                                                                             "type":  "published_benchmark_plus_heuristic",
-                                                                                             "published_benchmark":  "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-                                                                                             "live_probe":  "v2.3.5 Benchmark 8 runs: pass=100%, tool=100%, p50=21114ms, p95=55591ms",
-                                                                                             "role_score_basis":  "evidence_backed_when_sample_count_ge_5_else_heuristic"
-                                                                                         },
-                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (1890ms)",
-                                                                    "benchmark_evidence":  {
-                                                                                               "sample_count":  8,
-                                                                                               "confidence":  "high",
-                                                                                               "stage2_quota_blocked":  false,
-                                                                                               "measured_scores":  {
-                                                                                                                       "maestro_score":  89,
-                                                                                                                       "executor_score":  87,
-                                                                                                                       "auditor_score":  93,
-                                                                                                                       "writing_score":  100,
-                                                                                                                       "sample_count":  8,
-                                                                                                                       "confidence":  "high"
-                                                                                                                   },
-                                                                                               "latency_ms":  {
-                                                                                                                  "ttft_p50":  6963,
-                                                                                                                  "p50":  21114,
-                                                                                                                  "p95":  55591,
-                                                                                                                  "tokens_per_sec":  17.24
-                                                                                                              },
-                                                                                               "task_pass_rate":  1,
-                                                                                               "tool_call_success_rate":  1,
-                                                                                               "reliability_rate":  1,
-                                                                                               "benchmark_date_utc":  "2026-12-13T20:27:26.066Z",
-                                                                                               "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
-                                                                                           }
-                                                                },
                    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b":  {
                                                                          "cost_class":  "zero_billing",
                                                                          "tier":  2,

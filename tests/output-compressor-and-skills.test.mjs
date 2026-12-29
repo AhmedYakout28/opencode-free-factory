@@ -283,3 +283,49 @@ test("44-skills: skill-router routes design-hillclimb and anthropic-hillclimb cl
   const evalPick = selectSkillsForTask({ role: "auditor", taskText: "anthropic eval hillclimb cost grader optimization", installedSkills: skills, maxSkills: 3 });
   assert.ok(evalPick.recommended.some((s) => s.name === "anthropic-hillclimb"), "skill-router must select anthropic-hillclimb");
 });
+
+test("56c: compressToolResult supports multi-shape shell outputs and classifies rg/pwsh test commands", () => {
+  assert.equal(classifyCommand("rg foo src/"), "list");
+  assert.equal(classifyCommand("select-string -path a.ps1 -pattern bar"), "list");
+  assert.equal(classifyCommand("pwsh -NoProfile -File workflow/test-deploy.ps1"), "test");
+  assert.equal(classifyCommand("echo hi"), "other");
+  assert.equal(classifyCommand("rm -rf x"), "other");
+
+  const noisyPass =
+    Array.from({ length: 220 }, (_, i) => `    \u2713 case ${i} (1 ms)`).join("\n") +
+    "\nerror: keep-this-exact-line at src/a.js:12:3\nTests: 220 passed";
+
+  // 1. { output: { stdout, stderr }, metadata }
+  const rObjOut = compressToolResult(
+    { output: { stdout: noisyPass, stderr: "" }, metadata: { exitCode: 0, keep: 7 } },
+    { command: "npm test" }
+  );
+  assert.ok(rObjOut.stats && rObjOut.stats.compressed);
+  assert.ok(rObjOut.result.output.stdout.includes("error: keep-this-exact-line at src/a.js:12:3"));
+  assert.equal(rObjOut.result.metadata.keep, 7);
+
+  // 2. { stdout, metadata }
+  const rStdout = compressToolResult({ stdout: noisyPass, metadata: { exit: 0 } }, { command: "npm test" });
+  assert.ok(rStdout.stats && rStdout.stats.compressed);
+  assert.ok(rStdout.result.stdout.includes("error: keep-this-exact-line at src/a.js:12:3"));
+
+  // 3. { content: string, metadata }
+  const rContentStr = compressToolResult({ content: noisyPass, metadata: { exit: 0 } }, { command: "npm test" });
+  assert.ok(rContentStr.stats && rContentStr.stats.compressed);
+  assert.ok(rContentStr.result.content.includes("error: keep-this-exact-line at src/a.js:12:3"));
+
+  // 4. { content: Array<{ type: "text", text }> }
+  const rContentArr = compressToolResult(
+    {
+      content: [
+        { type: "image", data: "keep" },
+        { type: "text", text: noisyPass },
+      ],
+      metadata: { exit: 0 },
+    },
+    { command: "npm test" }
+  );
+  assert.ok(rContentArr.stats && rContentArr.stats.compressed);
+  assert.deepEqual(rContentArr.result.content[0], { type: "image", data: "keep" });
+  assert.ok(rContentArr.result.content[1].text.includes("error: keep-this-exact-line at src/a.js:12:3"));
+});
