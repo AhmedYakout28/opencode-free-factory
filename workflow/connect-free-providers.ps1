@@ -325,6 +325,18 @@ $providerCatalog = @(
         KeyUrl      = 'https://app.requesty.ai/api-keys'
         SampleModel = 'requesty/gemma-4-31b-it'
         Hint        = 'OPTIONAL unified gateway candidate (nemotron-3-ultra-550b-a55b, gemma-4-31b-it). Requires -ProbeLive and hard_stop_verified.'
+    },
+    [pscustomobject]@{
+        Order       = 30
+        Id          = 'meganova'
+        Label       = 'MegaNova (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'MEGANOVA_API_KEY'
+        PrefixHint  = 'sk-'
+        KeyUrl      = 'https://meganova.ai/'
+        SampleModel = 'meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506'
+        Hint        = 'OPTIONAL zero-card Tier-1 free open-weight models (<100B, $0/0 models only). Requires -ProbeLive and hard_stop_verified.'
     }
 )
 
