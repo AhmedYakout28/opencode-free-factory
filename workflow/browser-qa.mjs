@@ -1450,7 +1450,9 @@ export async function launchFirstWorkingBrowser(
   }
   const errors = [];
   for (const candidate of list) {
-    for (const headlessFlag of ['--headless=new', '--headless']) {
+    const isHeadlessShell = /(?:^|[\\/])chrome-headless-shell(?:\.exe)?$/i.test(candidate);
+    const flags = isHeadlessShell ? ['--headless'] : ['--headless=new', '--headless'];
+    for (const headlessFlag of flags) {
       const userDataDir = createTempDir();
       try {
         const launched = await launcher(candidate, userDataDir, headlessFlag, timeoutMs, noSandbox);

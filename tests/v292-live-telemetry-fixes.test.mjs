@@ -354,3 +354,101 @@ test("v2.9.2 Step 4: output-compressor classifies common commands and handles te
     assert.ok(out.includes("exit code: 1"), `Lost exit code line for '${label}'`);
   }
 });
+
+test("v2.9.2b Step 1: workspace-guard blocks </path> redirects and \\\\evil.txt while allowing HTML tags & short escapes", () => {
+  const tmp = makeTempDir("ocf-v292b-guard-");
+  const activeRoot = path.join(tmp, "ai-marketing-egypt");
+  const cfgRoot = path.join(os.homedir(), ".config", "opencode");
+  fs.mkdirSync(activeRoot, { recursive: true });
+  try {
+    for (const command of [
+      "cat </Windows/win.ini>",
+      "cat </Windows/win.ini>out.txt",
+      "cat </etc/passwd>out.txt",
+      `node -e "require('fs').writeFileSync('\\\\\\\\evil.txt', 'pwn')"`,
+    ]) {
+      assert.throws(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        (err) => err instanceof WorkspaceContainmentError,
+        `Expected blocked bypass command: ${command}`
+      );
+    }
+
+    for (const command of [
+      `node -e "fs.writeFileSync('docs/03.md', '<mermaid>1/3</mermaid>')"`,
+      `Set-Content -Path 'site/index.html' -Value '<div><h1>ok</h1></div>'`,
+      `node -e "console.log('a\\\\nb\\\\tc')"`,
+    ]) {
+      assert.doesNotThrow(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        `Expected allowed safe command: ${command}`
+      );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2b Step 2: watchdog keeps recoveryCount monotonic across late-mount sibling instances", () => {
+  const sharedStallState = new Map();
+  const wA = createWatchdog({ stallThresholdMs: 100, sharedStallState });
+  const wLate = createWatchdog({ stallThresholdMs: 100, sharedStallState });
+
+  const t0 = 1_700_000_000_000;
+  wA.recordHeartbeat("ses_mono", { timeoutSeconds: 0.05, nowMs: t0 });
+  const va1 = wA.evaluateSession("ses_mono", { nowMs: t0 + 200 });
+  assert.equal(va1.stalled, true);
+  assert.equal(va1.suppressedDuplicate, false);
+  assert.equal(va1.recoveryCount, 1);
+
+  const t1 = t0 + 500;
+  wA.recordHeartbeat("ses_mono", { timeoutSeconds: 0.05, nowMs: t1 });
+  wLate.recordHeartbeat("ses_mono", { timeoutSeconds: 0.05, nowMs: t1 });
+  const vLate = wLate.evaluateSession("ses_mono", { nowMs: t1 + 200 });
+  assert.equal(vLate.stalled, true);
+  assert.equal(vLate.suppressedDuplicate, false);
+  assert.equal(vLate.recoveryCount, 2, "late sibling must preserve monotonic recoveryCount");
+
+  const va2 = wA.evaluateSession("ses_mono", { nowMs: t1 + 250 });
+  assert.equal(va2.suppressedDuplicate, true);
+  assert.equal(va2.recoveryCount, 2);
+
+  wA.clearSession("ses_mono");
+  assert.equal(sharedStallState.has("ses_mono"), false);
+});
+
+test("v2.9.2b Step 3: output-compressor does not compress pwsh Get-Content dumps mixed with Test-Path", () => {
+  assert.equal(classifyCommand('pwsh -Command "Get-Content foo.txt; Test-Path bar"'), "other");
+  assert.equal(classifyCommand('pwsh -Command "cat foo.txt; Test-Path bar"'), "other");
+  assert.equal(classifyCommand('pwsh -Command "Test-Path a; Measure-Object"'), "test");
+  assert.equal(classifyCommand("pwsh -File workflow/test-deploy.ps1"), "test");
+});
+
+test("v2.9.2b Step 4: browser-qa uses --headless directly for chrome-headless-shell candidates", async () => {
+  const seen = [];
+  const fakeOk = { child: { pid: 555 }, wsEndpoint: { port: 9333, wsUrl: "ws://127.0.0.1:9333" } };
+  const shellBin = "C:\\ms-playwright\\chromium_headless_shell-1259\\chrome-headless-shell-win64\\chrome-headless-shell.exe";
+  const res = await browserQa.launchFirstWorkingBrowser([shellBin], {
+    timeoutMs: 5000,
+    createTempDir: () => "tmp-hs-1",
+    removeTempDir: async () => {},
+    launcher: async (bin, _dir, flag) => {
+      seen.push({ bin, flag });
+      return fakeOk;
+    },
+  });
+  assert.equal(res.browserBin, shellBin);
+  assert.deepEqual(seen, [{ bin: shellBin, flag: "--headless" }]);
+});
