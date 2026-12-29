@@ -152,5 +152,19 @@ test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implie
   );
   assert.notEqual(badRun.status, 0, "Expected non-zero exit for unknown provider ID");
   assert.match(badRun.stdout, /Unknown provider\(s\): nonexistent_xyz/);
-  assert.match(badRun.stdout, /Valid IDs:.*modelscope.*unorouter/);
+  assert.match(badRun.stdout, /Valid IDs:.*unorouter.*tokenrouter/);
+});
+
+test("v2.7.5 wizard excludes modelscope and includes tokenrouter, kenari, zenmux, bothub, requesty", () => {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
+  assert.doesNotMatch(raw, /Id\s*=\s*'modelscope'/);
+  for (const id of ["tokenrouter", "kenari", "zenmux", "bothub", "requesty"]) {
+    assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected candidate '${id}' in connect-free-providers.ps1`);
+  }
+  const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
+  assert.equal(al.provider_policies.modelscope.admission, "excluded");
+  for (const id of ["tokenrouter", "kenari", "zenmux", "bothub", "requesty"]) {
+    assert.equal(al.provider_policies[id].admission, "candidate");
+    assert.equal(al.provider_policies[id].card_required, false);
+  }
 });

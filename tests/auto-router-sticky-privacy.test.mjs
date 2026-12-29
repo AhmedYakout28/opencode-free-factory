@@ -393,14 +393,18 @@ test("53b: 17 bundled skills, private-mode opt-in, grilling for maestro, guards 
   assert.ok(audGuards.recommended.some((s) => s.name === "clean-code-guard"));
 });
 
-test("53d: 4 newly admitted zero-card free gateways enforce normal vs privacy parity in JS", () => {
+test("53d: zero-card free gateways enforce normal vs privacy parity and modelscope stays excluded in JS", () => {
   const al = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
-  for (const prov of ["aihubmix", "modelscope", "orcarouter", "unorouter"]) {
+  for (const prov of ["aihubmix", "orcarouter", "unorouter"]) {
     const norm = cfMod.evaluateProviderAdmission(al, prov, { env: {}, checkEnv: true });
     assert.equal(norm.status, "Admitted", `${prov} must be Admitted in normal mode`);
     const priv = cfMod.evaluateProviderAdmission(al, prov, { env: { OPENCODE_PRIVACY_MODE: "true" }, checkEnv: true });
     assert.notEqual(priv.status, "Admitted", `${prov} (trains_on_data=unknown) must be blocked in /private mode`);
   }
+  const msNorm = cfMod.evaluateProviderAdmission(al, "modelscope", { env: {}, checkEnv: true });
+  assert.notEqual(msNorm.status, "Admitted", "modelscope must be excluded in normal mode (Mainland China KYC)");
+  const msPriv = cfMod.evaluateProviderAdmission(al, "modelscope", { env: { OPENCODE_PRIVACY_MODE: "true" }, checkEnv: true });
+  assert.notEqual(msPriv.status, "Admitted", "modelscope must be blocked in /private mode");
 });
 
 test("53e: v2.7.0 opencode/auto schema, sticky restore, agent-switch guard, expanded /private & multi-instance race", () =>
