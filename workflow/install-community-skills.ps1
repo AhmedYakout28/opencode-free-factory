@@ -427,7 +427,7 @@ try {
                     $candMd = Join-Path $candDir 'SKILL.md'
                     if (Test-Path $candMd) {
                         $candMeta = Get-SkillFrontmatterMetadata -SkillFilePath $candMd
-                        if ($candMeta.Valid) {
+                        if ($candMeta.Valid -and ($candMeta.Name -ieq $item.Name -or $candMeta.Name -ieq $item.Id)) {
                             $foundExistingDir = $candDir
                             break
                         }
@@ -437,7 +437,9 @@ try {
             }
             if ($foundExistingDir) {
                 if (Test-Path $destDir) {
-                    Remove-Item -Path $destDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Write-Host "[SKIP] Destination '$destDir' already exists without -Force; leaving existing files untouched." -ForegroundColor Yellow
+                    $skippedCount++
+                    continue
                 }
                 $linkedOk = $false
                 if ($env:OS -eq 'Windows_NT') {
@@ -502,6 +504,11 @@ try {
             foreach ($item in $grp.Group) {
                 $destDir = Join-Path $TargetSkillsRoot $item.Id
                 $destMd = Join-Path $destDir 'SKILL.md'
+                if (-not $Force -and (Test-Path $destDir)) {
+                    Write-Host "[SKIP] Destination '$destDir' already exists without -Force; leaving existing files untouched." -ForegroundColor Yellow
+                    $skippedCount++
+                    continue
+                }
                 $srcRel = $item.Subpath.Replace('/', '\')
                 $srcDir = Join-Path $cloneDir $srcRel
                 $stageDir = Join-Path $tempWork ("stage-$($item.Id)")

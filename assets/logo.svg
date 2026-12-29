@@ -69,12 +69,10 @@
 
     <!-- Upper & side cluster edges -->
     <g stroke-width="0.95" opacity="0.65">
-      <!-- Coral/red cluster (top-center, small sub-node pointing LEFT) -->
+      <!-- Coral/red cluster (top-center) -->
       <line x1="118" y1="114" x2="102" y2="56" stroke="#FB7185"/>
       <line x1="102" y1="56" x2="82" y2="42" stroke="#FB7185"/>
       <line x1="102" y1="56" x2="114" y2="34" stroke="#FB7185"/>
-      <line x1="102" y1="56" x2="72" y2="60" stroke="#FB7185"/>
-      <line x1="82" y1="42" x2="72" y2="60" stroke="#FB7185" opacity="0.6"/>
       <line x1="82" y1="42" x2="114" y2="34" stroke="#FB7185"/>
       <!-- Sky cluster (left side) -->
       <line x1="118" y1="114" x2="62" y2="98" stroke="#38BDF8"/>
@@ -121,11 +119,10 @@
 
     <!-- Outer colored cluster nodes -->
     <g>
-      <!-- Coral/red (top-center, small sub-node pointing LEFT) -->
+      <!-- Coral/red (top-center) -->
       <circle cx="102" cy="56" r="3.6" fill="#FB7185"/>
       <circle cx="82" cy="42" r="2.1" fill="#FDA4AF"/>
       <circle cx="114" cy="34" r="2.2" fill="#FDA4AF"/>
-      <circle cx="72" cy="60" r="2.0" fill="#FB7185"/>
       <!-- Sky (left side) -->
       <circle cx="62" cy="98" r="3.4" fill="#38BDF8"/>
       <circle cx="44" cy="86" r="2.0" fill="#7DD3FC"/>

@@ -131,28 +131,46 @@ test("v2.7.2 isolated probes pass --standalone immediately after run", () => {
 
 test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implies reconnect, and rejects unknown IDs", () => {
   const script = path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1");
-  const okRun = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nvidia,kilo", "-WhatIf"],
-    { encoding: "utf8", timeout: 25000 }
-  );
-  assert.equal(okRun.status, 0, `Expected exit 0 for valid -Providers list, got ${okRun.status}: ${okRun.stdout}\n${okRun.stderr}`);
-  assert.match(okRun.stdout, /Target Group: All \(2 providers\)/);
-  assert.match(okRun.stdout, /\[1\/\d+\] Provider: nvidia /);
-  assert.match(okRun.stdout, /\[3\/\d+\] Provider: kilo /);
-  assert.match(okRun.stdout, /Reconnecting 'nvidia'/);
-  assert.match(okRun.stdout, /Reconnecting 'kilo'/);
-  assert.doesNotMatch(okRun.stdout, /\[SKIP\].*nvidia/);
-  assert.doesNotMatch(okRun.stdout, /\[SKIP\].*kilo/);
+  const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), "ocf-v273-cli-"));
+  try {
+    const mockCmd = path.join(tmpBin, "opencode-mock.cmd");
+    fs.writeFileSync(
+      mockCmd,
+      [
+        "@echo off",
+        "if \"%1\"==\"auth\" if \"%2\"==\"export\" (",
+        "  echo [{\"id\":\"k1\",\"integrationID\":\"nvidia\",\"value\":{\"type\":\"api\"}},{\"id\":\"k2\",\"integrationID\":\"kilo\",\"value\":{\"type\":\"api\"}}]",
+        "  exit /b 0",
+        ")",
+        "exit /b 0",
+      ].join("\r\n"),
+      "utf8"
+    );
+    const okRun = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nvidia,kilo", "-CliPath", mockCmd, "-WhatIf"],
+      { encoding: "utf8", timeout: 25000 }
+    );
+    assert.equal(okRun.status, 0, `Expected exit 0 for valid -Providers list, got ${okRun.status}: ${okRun.stdout}\n${okRun.stderr}`);
+    assert.match(okRun.stdout, /Target Group: All \(2 providers\)/);
+    assert.match(okRun.stdout, /\[1\/\d+\] Provider: nvidia /);
+    assert.match(okRun.stdout, /\[3\/\d+\] Provider: kilo /);
+    assert.match(okRun.stdout, /Reconnecting 'nvidia'/);
+    assert.match(okRun.stdout, /Reconnecting 'kilo'/);
+    assert.doesNotMatch(okRun.stdout, /\[SKIP\].*nvidia/);
+    assert.doesNotMatch(okRun.stdout, /\[SKIP\].*kilo/);
 
-  const badRun = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nonexistent_xyz", "-WhatIf"],
-    { encoding: "utf8", timeout: 25000 }
-  );
-  assert.notEqual(badRun.status, 0, "Expected non-zero exit for unknown provider ID");
-  assert.match(badRun.stdout, /Unknown provider\(s\): nonexistent_xyz/);
-  assert.match(badRun.stdout, /Valid IDs:.*unorouter.*tokenrouter/);
+    const badRun = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Providers", "nonexistent_xyz", "-CliPath", mockCmd, "-WhatIf"],
+      { encoding: "utf8", timeout: 25000 }
+    );
+    assert.notEqual(badRun.status, 0, "Expected non-zero exit for unknown provider ID");
+    assert.match(badRun.stdout, /Unknown provider\(s\): nonexistent_xyz/);
+    assert.match(badRun.stdout, /Valid IDs:.*unorouter.*tokenrouter/);
+  } finally {
+    fs.rmSync(tmpBin, { recursive: true, force: true });
+  }
 });
 
 test("v2.7.6 wizard excludes modelscope/bothub, admits requesty/kenari, and keeps tokenrouter/zenmux candidate", () => {

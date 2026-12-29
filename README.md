@@ -122,8 +122,8 @@ flowchart TD
 
 | Verification Layer | Measured Coverage & Observed Result | Evidence Source |
 |---|---|---|
-| **Automated Regression Suite (`v2.7`)** | **`53` isolated PowerShell suites + `47` Node unit tests** (`67` managed files verified on **PS 5.1** & **PS 7** across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, output compression, provider admission gates, `/private`, `opencode/auto`, `/stop`, scarce-quota protection, read-only maestro, helper assets, and `--standalone` probing). | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
-| **Factory Config Health Check** | **`PASS=12 WARN=1 FAIL=0`** (13 total checks; non-failing `12b-CatalogDrift` warning when live OpenCode catalog expands beyond the pinned snapshot): strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
+| **Automated Regression Suite (`v2.9.1`)** | **`53` isolated PowerShell suites + `61+` Node unit tests** (`67` managed files verified on **PS 5.1** & **PS 7** across install, rollback, guards, telemetry, checkpoint, watchdog, skill-router, task-graph DAG, adaptive A/B, output compression, provider admission gates, `/private`, `opencode/auto`, `/stop`, scarce-quota protection, read-only maestro, helper assets, and `--standalone` probing). | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Factory Config Health Check** | **`PASS=14 WARN=0 FAIL=0`** (14 total checks including live `12b-CatalogDrift` match on `1,941` models): strict-free contract, allowlist compliance (`104` model refs), cross-family diversity, round-robin interleaving, secret & portability scan, and live OpenCode CLI catalog match | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
 | **Real-Workload Model Benchmarks (`v2.3.5` baseline)** | **`152` live runs** captured during `v2.3.5` across **`24` model-provider routes** (Stage 1 screening + Stage 2 identical coding/planning/auditing/Arabic-writing tasks, tracking TTFT, `p50`, `p95`, tool calls, and reliability) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
 | **Independent Cross-Family Debate Reviews** | **5 multi-round PR reviews** (`PR #13`, `#16`, `#17`, `#18`, `#19`) run via `DeepSeek` + `Nemotron`/`Cohere`, hardening concurrency, cleanup, timeout, and adaptive safeguards before each release | [Round 007 Plan](./ai-collab/rounds/007/plan.md) · [Decisions](./ai-collab/rounds/007/decision.md) |
 | **Production Stress Tests (#1 – #4)** | **4 full-stack / bilingual web apps** built end-to-end at `$0.0000` DB cost (`24/24` Vitest + `22/22` Playwright on `noor-dental`; `36/36` automated checks + `0` budget exhaustions on external local run `safa-care-portal`) | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) · [Test Suites 32–33](./workflow/test-deploy.ps1#L4477-L5053) |
@@ -131,7 +131,7 @@ flowchart TD
 
 ### Verified Provider & Model Inventory (Extracted from `workflow/allowlist.json` & `connect-free-providers.ps1`)
 
-> Headline snapshot: **`~50` audited provider policies (`49` exact) · `26` wizard entries · `1,400+` pinned catalog models (`1,407` exact snapshot, `70` allowlisted)**
+> Headline snapshot: **`~50` audited provider policies (`49` exact) · `26` wizard entries · `1,941` pinned catalog models (`70` allowlisted)**
 
 | Metric | Exact Count | Breakdown |
 |---|---:|---|
