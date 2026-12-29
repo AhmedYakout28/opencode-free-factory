@@ -1157,11 +1157,6 @@ export default {
     const wdToolMs = Number(ctx && ctx.watchdogToolGraceMs);
     const wdPollMsRaw = Number((ctx && ctx.watchdogPollIntervalMs) ?? process.env.OPENCODE_WATCHDOG_POLL_MS);
     const watchdogPollMs = Number.isFinite(wdPollMsRaw) && wdPollMsRaw >= 10 ? Math.round(wdPollMsRaw) : 15000;
-    const watchdog = createWatchdog({
-      configRoot,
-      ...(Number.isFinite(wdStallMs) && wdStallMs > 0 ? { stallThresholdMs: wdStallMs } : {}),
-      ...(Number.isFinite(wdToolMs) && wdToolMs > 0 ? { toolGraceMs: wdToolMs } : {}),
-    });
     const backgroundExecutorLeases = new Map();
     if (!globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__) {
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__ = new Map();
@@ -1181,6 +1176,8 @@ export default {
         pendingSubagentSpawns: new Map(),
         childToParentSession: new Map(),
         sessionRoleFamilies: new Map(),
+        watchdogEmittedStalls: new Map(),
+        loggedWatchdogRecoveries: new Map(),
       };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
     } else {
@@ -1193,7 +1190,15 @@ export default {
       if (!sharedDedup.pendingSubagentSpawns) sharedDedup.pendingSubagentSpawns = new Map();
       if (!sharedDedup.childToParentSession) sharedDedup.childToParentSession = new Map();
       if (!sharedDedup.sessionRoleFamilies) sharedDedup.sessionRoleFamilies = new Map();
+      if (!sharedDedup.watchdogEmittedStalls) sharedDedup.watchdogEmittedStalls = new Map();
+      if (!sharedDedup.loggedWatchdogRecoveries) sharedDedup.loggedWatchdogRecoveries = new Map();
     }
+    const watchdog = createWatchdog({
+      configRoot,
+      sharedStallState: sharedDedup.watchdogEmittedStalls,
+      ...(Number.isFinite(wdStallMs) && wdStallMs > 0 ? { stallThresholdMs: wdStallMs } : {}),
+      ...(Number.isFinite(wdToolMs) && wdToolMs > 0 ? { toolGraceMs: wdToolMs } : {}),
+    });
     const recentCooldownRecords = sharedDedup.recentCooldownRecords;
     const recentDispatches = sharedDedup.recentDispatches;
     const recentStepCompletions = sharedDedup.recentStepCompletions;
@@ -1205,6 +1210,7 @@ export default {
     const pendingSubagentSpawns = sharedDedup.pendingSubagentSpawns;
     const childToParentSession = sharedDedup.childToParentSession;
     const sessionRoleFamilies = sharedDedup.sessionRoleFamilies;
+    const loggedWatchdogRecoveries = sharedDedup.loggedWatchdogRecoveries;
     const privacyStatePath = path.join(configRoot, "factory-privacy.state.json");
     let privacyStateCorrupt = false;
     let lastPrivacyStat = { exists: false, mtimeMs: 0, size: 0 };
@@ -1389,7 +1395,6 @@ export default {
     const sessionSelectedKeys = new Map();
     const providerKeyCursor = new Map();
     const sessionGeneration = new Map();
-    const loggedWatchdogRecoveries = new Map();
 
     const getSessionGeneration = (sessionID) => sessionGeneration.get(sessionID) || 0;
     const bumpSessionGeneration = (sessionID) => {
@@ -1831,7 +1836,7 @@ export default {
       } catch {}
       const report = watchdog.inspectAll({ cooldownMap, nowMs });
       for (const verdict of report.sessions) {
-        if (!verdict || !verdict.stalled) continue;
+        if (!verdict || !verdict.stalled || verdict.suppressedDuplicate === true) continue;
         if (loggedWatchdogRecoveries.get(verdict.sessionID) === verdict.recoveryCount) continue;
         loggedWatchdogRecoveries.set(verdict.sessionID, verdict.recoveryCount);
         appendAutoLog(configRoot, {
@@ -5232,7 +5237,6 @@ export default {
       if (watchdogTimer) {
         clearInterval(watchdogTimer);
       }
-      loggedWatchdogRecoveries.clear();
       if (instanceRegistry.get(instanceKey) === cleanup) {
         instanceRegistry.delete(instanceKey);
       }

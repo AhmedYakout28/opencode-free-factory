@@ -321,6 +321,25 @@ function findPlaywrightChromium(platform = process.platform) {
           }
         }
       }
+      const shellDirs = entries
+        .filter((e) => e.isDirectory() && e.name.startsWith('chromium_headless_shell-'))
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      for (const dirName of shellDirs) {
+        const base = path.join(pwRoot, dirName);
+        let subEntries = [];
+        try {
+          subEntries = fs.readdirSync(base, { withFileTypes: true });
+        } catch {
+          subEntries = [];
+        }
+        for (const sub of subEntries) {
+          if (sub.isDirectory() && sub.name.startsWith('chrome-headless-shell-win')) {
+            candidates.push(path.join(base, sub.name, 'chrome-headless-shell.exe'));
+          }
+        }
+      }
     }
   } else {
     const cacheRoots = [path.join(os.homedir(), '.cache', 'ms-playwright')];
@@ -360,26 +379,56 @@ function findPlaywrightChromium(platform = process.platform) {
           }
         }
       }
+      const shellDirs = entries
+        .filter((e) => e.isDirectory() && e.name.startsWith('chromium_headless_shell-'))
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      for (const dirName of shellDirs) {
+        const base = path.join(pwRoot, dirName);
+        let subEntries = [];
+        try {
+          subEntries = fs.readdirSync(base, { withFileTypes: true });
+        } catch {
+          subEntries = [];
+        }
+        for (const sub of subEntries) {
+          if (!sub.isDirectory()) continue;
+          if (sub.name.startsWith('chrome-headless-shell-')) {
+            candidates.push(path.join(base, sub.name, 'chrome-headless-shell'));
+          }
+        }
+      }
     }
   }
   return candidates;
 }
 
-export function discoverBrowserBinary(cliBrowserPath) {
+export function discoverBrowserCandidates(cliBrowserPath = null) {
   if (cliBrowserPath) {
     const resolved = path.resolve(cliBrowserPath);
     if (isExecutableFile(resolved)) {
-      return resolved;
+      return [resolved];
     }
     throw new Error(`Specified --browser binary not found or not executable: ${cliBrowserPath}`);
   }
 
+  const found = [];
+  const seen = new Set();
+  const addIfUsable = (candidate) => {
+    if (!candidate) return;
+    const resolved = path.resolve(candidate);
+    if (!isExecutableFile(resolved)) return;
+    const real = resolveRealPathSafe(resolved);
+    const key = process.platform === 'win32' ? real.toLowerCase() : real;
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(resolved);
+  };
+
   const envCandidates = [process.env.OPENCODE_BROWSER_BIN, process.env.CHROME_PATH].filter(Boolean);
   for (const candidate of envCandidates) {
-    const resolved = path.resolve(candidate);
-    if (isExecutableFile(resolved)) {
-      return resolved;
-    }
+    addIfUsable(candidate);
   }
 
   const platform = process.platform;
@@ -419,9 +468,7 @@ export function discoverBrowserBinary(cliBrowserPath) {
   standardPaths.push(...findPlaywrightChromium(platform));
 
   for (const candidate of standardPaths) {
-    if (isExecutableFile(candidate)) {
-      return candidate;
-    }
+    addIfUsable(candidate);
   }
 
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -431,16 +478,20 @@ export function discoverBrowserBinary(cliBrowserPath) {
       : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge'];
   for (const dir of pathDirs) {
     for (const exe of exeNames) {
-      const candidate = path.join(dir, exe);
-      if (isExecutableFile(candidate)) {
-        return candidate;
-      }
+      addIfUsable(path.join(dir, exe));
     }
   }
 
-  throw new Error(
-    'No Chrome, Edge, or Chromium browser binary found. Pass --browser <path> or set OPENCODE_BROWSER_BIN / CHROME_PATH.'
-  );
+  if (found.length === 0) {
+    throw new Error(
+      'No Chrome, Edge, or Chromium browser binary found. Pass --browser <path> or set OPENCODE_BROWSER_BIN / CHROME_PATH.'
+    );
+  }
+  return found;
+}
+
+export function discoverBrowserBinary(cliBrowserPath) {
+  return discoverBrowserCandidates(cliBrowserPath)[0];
 }
 
 export function isPathInsideRoot(rootDir, targetPath) {
@@ -1381,6 +1432,38 @@ async function runSingleCheck(cdp, targetUrl, viewport, options, compiledIgnoreR
   return check;
 }
 
+export async function launchFirstWorkingBrowser(
+  candidates,
+  {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    noSandbox = false,
+    launcher = launchHeadlessBrowser,
+    createTempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-')),
+    removeTempDir = removeDirWithRetry,
+  } = {}
+) {
+  const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+  if (list.length === 0) {
+    throw new Error(
+      'No Chrome, Edge, or Chromium browser binary found. Pass --browser <path> or set OPENCODE_BROWSER_BIN / CHROME_PATH.'
+    );
+  }
+  const errors = [];
+  for (const candidate of list) {
+    for (const headlessFlag of ['--headless=new', '--headless']) {
+      const userDataDir = createTempDir();
+      try {
+        const launched = await launcher(candidate, userDataDir, headlessFlag, timeoutMs, noSandbox);
+        return { browserBin: candidate, launched, tempUserDataDir: userDataDir };
+      } catch (err) {
+        errors.push(`${candidate} (${headlessFlag}): ${err && err.message ? err.message : String(err)}`);
+        await removeTempDir(userDataDir);
+      }
+    }
+  }
+  throw new Error(`All browser candidates failed to launch:\n- ${errors.join('\n- ')}`);
+}
+
 export async function runBrowserQa(rawOptions) {
   const opts = {
     url: rawOptions?.url || null,
@@ -1409,7 +1492,8 @@ export async function runBrowserQa(rawOptions) {
   }
 
   const compiledIgnoreRegexes = opts.ignoreUrlPatterns.map((p) => new RegExp(p));
-  const browserBin = discoverBrowserBinary(opts.browser);
+  const browserCandidates = discoverBrowserCandidates(opts.browser);
+  let browserBin = browserCandidates[0];
 
   let staticServer = null;
   let tempUserDataDir = null;
@@ -1423,20 +1507,13 @@ export async function runBrowserQa(rawOptions) {
       baseUrl = staticServer.url;
     }
 
-    tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-'));
-
-    let launched;
-    try {
-      launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless=new', opts.timeoutMs, opts.noSandbox);
-    } catch (firstErr) {
-      await removeDirWithRetry(tempUserDataDir);
-      tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-'));
-      try {
-        launched = await launchHeadlessBrowser(browserBin, tempUserDataDir, '--headless', opts.timeoutMs, opts.noSandbox);
-      } catch (secondErr) {
-        throw new Error(`${firstErr.message}; fallback --headless failed: ${secondErr.message}`);
-      }
-    }
+    const launchRes = await launchFirstWorkingBrowser(browserCandidates, {
+      timeoutMs: opts.timeoutMs,
+      noSandbox: opts.noSandbox,
+    });
+    browserBin = launchRes.browserBin;
+    tempUserDataDir = launchRes.tempUserDataDir;
+    const launched = launchRes.launched;
 
     browserProc = launched.child;
     const pageWsUrl = await acquirePageWebSocketUrl(launched.wsEndpoint.port, opts.timeoutMs);

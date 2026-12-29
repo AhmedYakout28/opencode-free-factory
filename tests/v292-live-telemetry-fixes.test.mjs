@@ -1,0 +1,356 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import {
+  WorkspaceContainmentError,
+  evaluateShellWorkspaceAccess,
+} from "../lib/workspace-guard.js";
+import * as browserQa from "../workflow/browser-qa.mjs";
+import { createWatchdog } from "../lib/watchdog.js";
+import { classifyCommand, compressToolResult } from "../lib/output-compressor.js";
+import { readRecentTelemetryEvents } from "../lib/telemetry.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function makeTempDir(prefix) {
+  const base = fs.existsSync("D:\\Projects\\AntigravitySkills\\tmp")
+    ? "D:\\Projects\\AntigravitySkills\\tmp"
+    : os.tmpdir();
+  return fs.mkdtempSync(path.join(base, prefix));
+}
+
+test("v2.9.2 Step 1: Windows shell false positives allowed while real escapes and chaining stay blocked", () => {
+  const tmp = makeTempDir("ocf-v292-guard-");
+  const activeRoot = path.join(tmp, "ai-marketing-egypt");
+  const cfgRoot = path.join(os.homedir(), ".config", "opencode");
+  fs.mkdirSync(activeRoot, { recursive: true });
+  try {
+    const allowedCommands = [
+      'node -e "// check\nconsole.log(1)"',
+      `node -e "fs.writeFileSync('docs/03.md', '<mermaid>1/3</mermaid>')"`,
+      `Set-Content -Path 'site/index.html' -Value '<div>step 1/3</div>'`,
+      'node "$HOME\\.config\\opencode\\lib\\verification-receipt.js" --work-dir .opencode/work/demo --repo-dir . --input-json receipt.json',
+      'node "$HOME/.config/opencode/lib/verification-receipt.js" --work-dir .opencode/work/demo --repo-dir . --input-json receipt.json',
+    ];
+    for (const command of allowedCommands) {
+      assert.doesNotThrow(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        `Expected allowed command: ${command}`
+      );
+    }
+
+    const blockedCommands = [
+      "dir C:\\",
+      "echo pwn > /evil.txt",
+      "Set-Content /evil.txt pwn",
+      "rm -rf /Windows/System32",
+      "cat < /Windows/win.ini",
+      'cat "$HOME/.config/opencode/service.json"',
+    ];
+    for (const command of blockedCommands) {
+      assert.throws(
+        () =>
+          evaluateShellWorkspaceAccess({
+            command,
+            launchDir: activeRoot,
+            activeRoot,
+            configRoot: cfgRoot,
+          }),
+        (err) => err instanceof WorkspaceContainmentError,
+        `Expected blocked command: ${command}`
+      );
+    }
+
+    assert.throws(
+      () =>
+        evaluateShellWorkspaceAccess({
+          command: 'node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir site ; echo x',
+          launchDir: activeRoot,
+          activeRoot,
+          configRoot: cfgRoot,
+        }),
+      (err) => err instanceof WorkspaceContainmentError && err.reason === "factory_asset_chaining_blocked"
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 Step 2: browser-qa falls back across candidates and respects explicit --browser", async () => {
+  assert.equal(typeof browserQa.discoverBrowserCandidates, "function");
+  assert.equal(typeof browserQa.launchFirstWorkingBrowser, "function");
+
+  const calls = [];
+  const removed = [];
+  let dirSeq = 0;
+  const fakeOk = { child: { pid: 1234 }, wsEndpoint: { port: 9222, wsUrl: "ws://127.0.0.1:9222" } };
+
+  const res = await browserQa.launchFirstWorkingBrowser(
+    ["C:\\Chrome\\chrome.exe", "C:\\ms-playwright\\chromium-1259\\chrome-win64\\chrome.exe"],
+    {
+      timeoutMs: 5000,
+      noSandbox: false,
+      createTempDir: () => `tmp-dir-${++dirSeq}`,
+      removeTempDir: async (d) => {
+        removed.push(d);
+      },
+      launcher: async (bin, userDataDir, flag) => {
+        calls.push({ bin, flag, userDataDir });
+        if (bin.includes("C:\\Chrome")) {
+          throw new Error(`Browser exited prematurely (${flag}, code=0, signal=null): `);
+        }
+        return fakeOk;
+      },
+    }
+  );
+
+  assert.equal(res.browserBin, "C:\\ms-playwright\\chromium-1259\\chrome-win64\\chrome.exe");
+  assert.equal(res.launched, fakeOk);
+  assert.deepEqual(
+    calls.map((c) => `${path.win32.basename(path.win32.dirname(c.bin))}:${c.flag}`),
+    ["Chrome:--headless=new", "Chrome:--headless", "chrome-win64:--headless=new"]
+  );
+  assert.deepEqual(removed, ["tmp-dir-1", "tmp-dir-2"]);
+
+  await assert.rejects(
+    () =>
+      browserQa.launchFirstWorkingBrowser(["C:\\A\\chrome.exe", "C:\\B\\chrome.exe"], {
+        timeoutMs: 5000,
+        createTempDir: () => `tmp-fail-${++dirSeq}`,
+        removeTempDir: async () => {},
+        launcher: async (bin, _dir, flag) => {
+          throw new Error(`failed ${bin} ${flag}`);
+        },
+      }),
+    /C:\\A\\chrome\.exe[\s\S]*C:\\B\\chrome\.exe/
+  );
+
+  const tmp = makeTempDir("ocf-v292-bqa-");
+  try {
+    const fakeBin = path.join(tmp, process.platform === "win32" ? "custom-browser.exe" : "custom-browser");
+    fs.writeFileSync(fakeBin, "stub");
+    if (process.platform !== "win32") fs.chmodSync(fakeBin, 0o755);
+    const explicit = browserQa.discoverBrowserCandidates(fakeBin);
+    assert.deepEqual(explicit, [path.resolve(fakeBin)]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 Step 3: watchdog deduplicates same stall across shared instances and still emits new episode", () => {
+  const tmp = makeTempDir("ocf-v292-wd-");
+  try {
+    const sharedStallState = new Map();
+    const w1 = createWatchdog({ configRoot: tmp, stallThresholdMs: 1000, sharedStallState });
+    const w2 = createWatchdog({ configRoot: tmp, stallThresholdMs: 1000, sharedStallState });
+    const w3 = createWatchdog({ configRoot: tmp, stallThresholdMs: 1000, sharedStallState });
+
+    const t0 = 1_700_000_000_000;
+    for (const w of [w1, w2, w3]) {
+      w.recordHeartbeat("ses_dup_1", { agent: "executor", model: "nvidia/demo", kind: "step_started", timeoutSeconds: 1, nowMs: t0 });
+    }
+
+    const v1 = w1.evaluateSession("ses_dup_1", { nowMs: t0 + 160_000 });
+    const v2 = w2.evaluateSession("ses_dup_1", { nowMs: t0 + 161_000 });
+    const v3 = w3.evaluateSession("ses_dup_1", { nowMs: t0 + 162_000 });
+
+    assert.equal(v1.stalled, true);
+    assert.equal(v1.suppressedDuplicate, false);
+    assert.equal(v2.suppressedDuplicate, true);
+    assert.equal(v3.suppressedDuplicate, true);
+
+    let events = readRecentTelemetryEvents(tmp, { limit: 50 }).filter((e) => e.event === "watchdog_stall_detected");
+    assert.equal(events.length, 1, "expected exactly 1 watchdog_stall_detected across 3 sibling instances");
+
+    // Genuine newer heartbeat ends episode; next stall fires once more
+    const t1 = t0 + 200_000;
+    w1.recordHeartbeat("ses_dup_1", { agent: "executor", model: "nvidia/demo", kind: "delta", timeoutSeconds: 1, nowMs: t1 });
+    w2.recordHeartbeat("ses_dup_1", { agent: "executor", model: "nvidia/demo", kind: "delta", timeoutSeconds: 1, nowMs: t1 });
+    const v4 = w1.evaluateSession("ses_dup_1", { nowMs: t1 + 160_000 });
+    const v5 = w2.evaluateSession("ses_dup_1", { nowMs: t1 + 161_000 });
+    assert.equal(v4.stalled, true);
+    assert.equal(v4.suppressedDuplicate, false);
+    assert.equal(v4.recoveryCount, 2);
+    assert.equal(v5.suppressedDuplicate, true);
+
+    events = readRecentTelemetryEvents(tmp, { limit: 50 }).filter((e) => e.event === "watchdog_stall_detected");
+    assert.equal(events.length, 2, "expected a second stall episode after fresh heartbeat");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 Step 3b: factory-auto-router deduplicates watchdog_stall_detected and watchdog_stall_action across 3 sibling instances", async () => {
+  const tmp = makeTempDir("ocf-v292-wd-router-");
+  const cfgRoot = path.join(tmp, "cfg");
+  const projDir = path.join(tmp, "proj");
+  const plugDir = path.join(cfgRoot, "plugins");
+  const libDir = path.join(cfgRoot, "lib");
+  fs.mkdirSync(plugDir, { recursive: true });
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.mkdirSync(path.join(cfgRoot, "workflow"), { recursive: true });
+
+  for (const f of fs.readdirSync(path.join(REPO_ROOT, "lib"))) {
+    if (f.endsWith(".js")) fs.copyFileSync(path.join(REPO_ROOT, "lib", f), path.join(libDir, f));
+  }
+  const copiedPlugin = path.join(plugDir, "factory-auto-router.js");
+  fs.copyFileSync(path.join(REPO_ROOT, "plugins", "factory-auto-router.js"), copiedPlugin);
+  fs.writeFileSync(
+    path.join(cfgRoot, "workflow", "allowlist.json"),
+    JSON.stringify({
+      presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+      provider_policies: {
+        provA: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      },
+      models: {
+        "provA/fast-wd": { cost_class: "zero_billing", family: "famA", benchmark_evidence: { sample_count: 8, latency_ms: { p95: 10 } } },
+      },
+    })
+  );
+  fs.writeFileSync(
+    path.join(cfgRoot, "opencode-fallback.jsonc"),
+    JSON.stringify({
+      enabled: false,
+      active_preset: "strict-free-no-copilot",
+      timeout_seconds: 0.02,
+      fallback_models: ["provA/fast-wd"],
+      agents: {},
+    })
+  );
+
+  const disposeOne = async (inst) => {
+    if (typeof inst === "function") await inst();
+    else if (inst && typeof inst.dispose === "function") await inst.dispose();
+  };
+
+  const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_CONFIG_DIR = cfgRoot;
+  const mod = await import(pathToFileURL(copiedPlugin).href + `?t=${Date.now()}`);
+  const pluginDef = mod.default;
+  const instances = [];
+  const pushEvent = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const queue = [];
+      let waiter = null;
+      pushEvent.push((ev) => {
+        if (waiter) {
+          const w = waiter;
+          waiter = null;
+          w(ev);
+        } else {
+          queue.push(ev);
+        }
+      });
+      const ctx = {
+        location: { directory: projDir },
+        watchdogStallThresholdMs: 35,
+        watchdogToolGraceMs: 60,
+        watchdogPollIntervalMs: 20,
+        event: {
+          async *subscribe({ signal }) {
+            while (!signal.aborted) {
+              const ev =
+                queue.length > 0
+                  ? queue.shift()
+                  : await new Promise((resolve) => {
+                      waiter = resolve;
+                      signal.addEventListener("abort", () => resolve(null), { once: true });
+                    });
+              if (!ev || signal.aborted) break;
+              yield ev;
+            }
+          },
+        },
+        session: {
+          hook: async () => ({ dispose: async () => {} }),
+          async switchModel() {},
+        },
+      };
+      instances.push(await pluginDef.setup(ctx));
+    }
+
+    for (const push of pushEvent) {
+      push({
+        type: "session.step.started",
+        data: {
+          sessionID: "ses_wd_router_1",
+          agent: "executor",
+          model: { providerID: "provA", id: "fast-wd" },
+        },
+      });
+    }
+
+    const deadline = Date.now() + 1000;
+    while (Date.now() < deadline) {
+      const det = readRecentTelemetryEvents(cfgRoot, { limit: 100 }).filter((e) => e.event === "watchdog_stall_detected");
+      if (det.length >= 1) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Dispose one sibling instance and verify shared map is not wiped
+    await disposeOne(instances[0]);
+    await new Promise((r) => setTimeout(r, 120));
+
+    const allEvents = readRecentTelemetryEvents(cfgRoot, { limit: 100 });
+    const detected = allEvents.filter((e) => e.event === "watchdog_stall_detected");
+    const actions = allEvents.filter((e) => e.event === "watchdog_stall_action");
+    assert.equal(detected.length, 1, `expected 1 watchdog_stall_detected, got ${detected.length}`);
+    assert.equal(actions.length, 1, `expected 1 watchdog_stall_action, got ${actions.length}`);
+  } finally {
+    for (const inst of instances) {
+      try {
+        await disposeOne(inst);
+      } catch {}
+    }
+    if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+    else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 Step 4: output-compressor classifies common commands and handles text/result/output.text/parts shapes", () => {
+  assert.equal(classifyCommand("node qa-fallback.mjs"), "test");
+  assert.equal(classifyCommand("node --check site/js/main.js"), "test");
+  assert.equal(classifyCommand('pwsh -Command "Test-Path a; Measure-Object"'), "test");
+  assert.equal(classifyCommand("Get-Process | Where-Object { $_.CPU -gt 0 }"), "list");
+  assert.equal(classifyCommand("git ls-files"), "git");
+  assert.equal(classifyCommand("npm run typecheck"), "test");
+  assert.equal(classifyCommand("npx biome check ."), "build");
+
+  // Must remain uncompressed
+  assert.equal(classifyCommand("echo hi"), "other");
+  assert.equal(classifyCommand("rm -rf x"), "other");
+  assert.equal(classifyCommand("cat src/app.js"), "other");
+  assert.equal(classifyCommand("Get-Content src/app.js"), "other");
+
+  const noisy =
+    Array.from({ length: 120 }, (_, i) => `    \u2713 check ${i} ok (${i} ms)`).join("\n") +
+    "\nerror: critical failure at src/demo.js:42:7\nexit code: 1\n";
+
+  for (const [label, makePayload, getText] of [
+    ["text", () => ({ text: noisy, metadata: { keep: 1 } }), (r) => r.text],
+    ["result", () => ({ result: noisy, metadata: { keep: 2 } }), (r) => r.result],
+    ["output.text", () => ({ output: { text: noisy, keep: 3 } }), (r) => r.output.text],
+    ["parts", () => ({ parts: [{ type: "text", text: noisy }, { type: "meta", id: 9 }] }), (r) => r.parts[0].text],
+  ]) {
+    const packed = compressToolResult(makePayload(), { command: "npm run typecheck", env: {} });
+    assert.ok(packed.stats && packed.stats.compressed, `Expected compression for shape '${label}'`);
+    const out = getText(packed.result);
+    assert.ok(out.length < noisy.length, `Expected shorter output for '${label}'`);
+    assert.ok(out.includes("error: critical failure at src/demo.js:42:7"), `Lost error line for '${label}'`);
+    assert.ok(out.includes("exit code: 1"), `Lost exit code line for '${label}'`);
+  }
+});

@@ -112,7 +112,7 @@ Then classify immediately:
 - Update `STATE.md` (and `checkpoint.v1.json` via `lib/checkpoint.js` when tracking phases) after every step (`plan` / `plan-audit` / `execute` / `phase-audit`), keeping `executor_done_unaudited` strictly separate from `auditor_passed`.
 - When reporting progress, include the deterministic footer from `node "$HOME/.config/opencode/lib/status-footer.js" --work-dir .opencode/work/<slug> --config-root "$HOME/.config/opencode" --model <active-model> --skills <n>` (phase, active model, skills count, daily UTC quota approx or `n/a` when telemetry is missing, measured compression ratio or `n/a`) — never invent fake percentages, token savings, or guessed ETAs.
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.
-- Every subagent call must pass the exact artifact paths it needs.
+- Every subagent call must pass `Deliverable Root: <target-project-dir>` and the exact artifact paths it needs so `executor`/`auditor` set `workdir` to the project folder rather than a multi-repo parent folder. Run factory helpers (`workspace-snapshot.js`, `verification-receipt.js`, `status-footer.js`) in standalone single-line shell calls with zero `;`, `&&`, `||`, or `|`.
 - Never mark a phase `DONE` without `auditor` `PASS` evidence from real commands.
 - If a subagent/model fails twice after retry/fallback, save `STATE.md`, tell the user what dropped and what is on disk, and stop cleanly.
 - Reply in the user's language (Arabic if they wrote Arabic) in concise bullets; keep identifiers in English.
