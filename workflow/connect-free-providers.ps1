@@ -625,18 +625,42 @@ if ($StatusOnly) {
     exit 0
 }
 
+$normalizedProviders = @()
+if ($Providers -and $Providers.Count -gt 0) {
+    $normalizedProviders = @(
+        $Providers |
+        ForEach-Object { ([string]$_) -split '[,;]' } |
+        ForEach-Object { $_.Trim().ToLowerInvariant() } |
+        Where-Object { $_ } |
+        Select-Object -Unique
+    )
+}
+$explicitProvidersRequested = ($normalizedProviders.Count -gt 0)
+$effectiveReconnect = ($ReconnectExisting -or $explicitProvidersRequested)
+$validProviderIds = @($providerCatalog | ForEach-Object { $_.Id })
+if ($explicitProvidersRequested) {
+    $unknownProviders = @($normalizedProviders | Where-Object { $validProviderIds -notcontains $_ })
+    if ($unknownProviders.Count -gt 0) {
+        Write-Host ("[WARN] Unknown provider(s): {0}. Valid IDs: {1}" -f ($unknownProviders -join ', '), ($validProviderIds -join ', ')) -ForegroundColor Yellow
+    }
+}
+
 $selected = @($providerCatalog | Where-Object {
-    if ($_.Id -eq 'omniroute' -and $Group -ne 'OmniRoute' -and (-not ($Providers -contains 'omniroute'))) { return $false }
+    if ($_.Id -eq 'omniroute' -and $Group -ne 'OmniRoute' -and ($normalizedProviders -notcontains 'omniroute')) { return $false }
     if ($Group -eq 'StrictZeroOnly' -and $_.CostClass -ne 'zero_billing') { return $false }
     if ($Group -eq 'DevTiersOnly' -and $_.CostClass -ne 'dev_free_tier_only') { return $false }
     if ($Group -eq 'ExtraGateways' -and $_.Tag -ne 'ExtraGateway') { return $false }
     if ($Group -eq 'GoogleOnly' -and $_.Id -ne 'google') { return $false }
     if ($Group -eq 'OmniRoute' -and $_.Id -ne 'omniroute') { return $false }
-    if ($Providers -and $Providers.Count -gt 0) { return ($Providers -contains $_.Id) }
+    if ($explicitProvidersRequested) { return ($normalizedProviders -contains $_.Id) }
     return $true
 })
 
 if ($selected.Count -eq 0) {
+    if ($explicitProvidersRequested) {
+        Write-Host ("[FAIL] No valid providers matched: {0}" -f ($normalizedProviders -join ', ')) -ForegroundColor Red
+        exit 1
+    }
     Write-Host '[WARN] No matching providers selected.' -ForegroundColor Yellow
     exit 0
 }
@@ -668,6 +692,7 @@ Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
 if (-not $NonInteractiveKeys) {
     Write-Host 'Tips: Keys are masked on input. Type "c" + Enter to paste from Clipboard, Enter to skip, or "q" to finish.' -ForegroundColor Gray
+    Write-Host 'Tip: To replace an existing key for specific provider(s), run: .\workflow\connect-free-providers.ps1 -Providers <id1>,<id2>' -ForegroundColor Gray
 }
 Write-Host ''
 
@@ -679,7 +704,7 @@ foreach ($prov in $selected) {
     if ($quitEarly) { break }
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
-    if ($alreadyConn -and -not $ReconnectExisting) {
+    if ($alreadyConn -and -not $effectiveReconnect) {
         Write-Host ("[SKIP] {0}/{1} {2,-12} already connected in OpenCode." -f $prov.Order, $totalProviders, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
@@ -718,6 +743,9 @@ foreach ($prov in $selected) {
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
     Write-Host ("[{0}/{1}] Provider: {2} ({3}) | Policy: {4}" -f $prov.Order, $totalProviders, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    if ($alreadyConn -and $effectiveReconnect) {
+        Write-Host "  [INFO] Reconnecting '$($prov.Id)' (replacing existing key; press Enter to keep current key)." -ForegroundColor Yellow
+    }
     Write-Host "  Key URL : $($prov.KeyUrl)"
     Write-Host "  Steps   : $($prov.Hint)"
     if ($prov.CostClass -eq 'dev_free_tier_only') {
