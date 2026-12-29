@@ -53,12 +53,12 @@
                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                             "unorouter/glm-4.5-flash:free",
                             "zai/glm-4.5-flash",
+                            "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                             "aihubmix/coding-glm-5.3-flash-free",
                             "inferx/Qwen3-Coder-Next-FP8",
                             "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "amd-tokenlab/Gemma-4-31B-IT",
                             "tokenharbor/deepseek-v4-flash:free",
-                            "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "opencode/hy4-flash-free",
                             "aihubmix/coding-glm-5.2-free"
                         ],
@@ -78,9 +78,9 @@
                                                            "agnes/agnes-3.0-flash",
                                                            "unorouter/glm-4.5-flash:free",
                                                            "zai/glm-4.5-flash",
+                                                           "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                            "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                            "aihubmix/coding-glm-5.3-flash-free",
-                                                           "tokenharbor/deepseek-v4-flash:free",
                                                            "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                            "aihubmix/coding-glm-5.2-free"
                                                        ]
@@ -99,10 +99,10 @@
                                                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                             "unorouter/glm-4.5-flash:free",
+                                                            "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                             "zai/glm-4.5-flash",
                                                             "opencode/iceman-free",
                                                             "amd-tokenlab/DeepSeek-V4.1-Flash",
-                                                            "tokenharbor/mimo-v2.5:free",
                                                             "aihubmix/coding-glm-5.2-free",
                                                             "requesty/nemotron-3-nano-omni-30b-a3b-reasoning"
                                                         ]
@@ -122,10 +122,10 @@
                                                            "agnes/agnes-3.0-flash",
                                                            "unorouter/glm-4.5-flash:free",
                                                            "zai/glm-4.5-flash",
+                                                           "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                            "aihubmix/coding-glm-5.3-flash-free",
                                                            "tokenharbor/mimo-v2.5:free",
                                                            "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
-                                                           "inferx/gemma-4-31B-it-fp8",
                                                            "aihubmix/coding-glm-5.2-free"
                                                        ]
                                },
@@ -143,10 +143,10 @@
                                                          "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                          "unorouter/glm-4.5-flash:free",
+                                                         "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                          "zai/glm-4.5-flash",
                                                          "opencode/mimo-v2.6-flash-free",
                                                          "amd-tokenlab/DeepSeek-V4.1-Flash",
-                                                         "tokenharbor/mimo-v2.5:free",
                                                          "aihubmix/coding-glm-5.2-free",
                                                          "requesty/nemotron-3-nano-omni-30b-a3b-reasoning"
                                                      ]
@@ -166,9 +166,9 @@
                                                         "agnes/agnes-3.0-flash",
                                                         "unorouter/glm-4.5-flash:free",
                                                         "zai/glm-4.5-flash",
+                                                        "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                         "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                         "aihubmix/coding-glm-5.3-flash-free",
-                                                        "tokenharbor/deepseek-v4-flash:free",
                                                         "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                         "aihubmix/coding-glm-5.2-free"
                                                     ]

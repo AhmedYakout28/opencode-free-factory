@@ -40,7 +40,7 @@
   - Zero-dependency Node >= 22 Chrome DevTools Protocol (CDP) runner (`--dir <dist-or-root>` ephemeral `127.0.0.1` server or `--url <local-url>`) verifying console/runtime errors, HTTP >= 400 / failed requests, broken `<img>` tags, horizontal overflow, optional `--expect-rtl`, and `--click` / `--assert-selector` / `--assert-text` checks.
 - **Context Pruning (`opencode.json`)**:
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
-- **25-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
+- **26-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
   - Safely imports API keys without printing secrets (including **Google AI Studio** opt-in behind explicit free-tier & billing-disabled confirmation), probes candidate models live before admission (`pending_unverified_candidates` isolation), classifies policies accurately (`free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.), and ranks chains per role.
 - **Role-Mapped Selective Skill Router + 17 Bundled Core Skills + Zero-Duplicate Community Bridge (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
   - Bundles **17** lean core skills directly inside `skills/` (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`, `private-mode`, `grilling`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`, `anthropic-hillclimb`, `design-hillclimb`, `rtk`, `caveman`, `graphify`, `superpowers`), automatically links already-installed local skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate re-downloads), selects `1–4` role-appropriate skills at runtime, and supports `/private` for opt-in per-session privacy (`trains_on_data: false` providers only; normal sessions use all admitted `$0` free providers).
@@ -210,7 +210,7 @@ Set-Location .\opencode-free-factory
 ### Optional Next Steps
 
 ```powershell
-# Optional: Connect additional free external providers (25-provider wizard, including Google AI Studio opt-in)
+# Optional: Connect additional free external providers (26-provider wizard, including Google AI Studio opt-in)
 .\workflow\connect-free-providers.ps1
 
 # Optional: Re-enter or replace keys for specific already-connected provider(s)

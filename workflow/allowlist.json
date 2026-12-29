@@ -1891,6 +1891,24 @@
         "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
       },
       "notes": "Nemotron 3 Nano Omni reasoning via Kenari (~50 RPD scarce reserve, 13.8s PONG, cost=0; excluded under /private)."
+    },
+    "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "mistral",
+      "efficiency": "high",
+      "quota_tier": "high",
+      "role_scores": {
+        "maestro": 78,
+        "executor": 80,
+        "auditor": 79
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.7 --standalone PONG verified 2026-12-29 (5083ms, cost=0, exit=0, 32K ctx, tool_call=true)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "MegaNova Tier-1 free Mistral Small 3.2 24B (5.1s PONG, cost=0, 32K ctx; excluded under /private)."
     }
   },
   "provider_policies": {
@@ -2429,6 +2447,17 @@
       "billing_required": false,
       "trains_on_data": "unknown",
       "notes": "Excluded: requires prepaid credits."
+    },
+    "meganova": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "quota_tier": "high",
+      "trains_on_data": "unknown",
+      "notes": "Zero-card Tier-1 free open-weight models (<100B, $0/0 only); Mistral-Small-3.2-24B-Instruct-2506 live-verified 2026-12-29 via --standalone PONG cost=0 (5083ms); excluded under /private."
     }
   }
 }

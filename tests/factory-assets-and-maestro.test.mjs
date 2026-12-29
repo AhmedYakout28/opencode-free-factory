@@ -181,3 +181,16 @@ test("v2.7.6 wizard excludes modelscope/bothub, admits requesty/kenari, and keep
     assert.equal(al.models[id].cost_class, "zero_billing");
   }
 });
+
+test("v2.7.7 meganova is admitted with verified zero-billing model and excluded under /private", () => {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
+  assert.match(raw, /Id\s*=\s*'meganova'/);
+  const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
+  assert.equal(al.provider_policies.meganova.admission, "admitted");
+  assert.equal(al.provider_policies.meganova.hard_stop_verified, true);
+  assert.equal(al.provider_policies.meganova.card_required, false);
+  assert.equal(al.provider_policies.meganova.trains_on_data, "unknown");
+  const mod = al.models["meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506"];
+  assert.ok(mod, "Expected verified meganova model in allowlist.json");
+  assert.equal(mod.cost_class, "zero_billing");
+});
