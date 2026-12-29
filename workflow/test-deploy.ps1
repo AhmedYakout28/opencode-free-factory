@@ -10297,7 +10297,126 @@ console.log("PASS_48");
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 48 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), and v2.6 Phase-1 transparency/status-footer Suite 48 assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 49: v2.6 Phase 2 Verification Receipt & Safe Snapshot Rollback (49a-49b) ===' -ForegroundColor Cyan
+    $s49Root = Join-Path $tempRoot ('s49-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s49Root -Force | Out-Null
+    $juncPath49 = $null
+    try {
+        $s49Repo = Join-Path $s49Root 'repo'
+        $s49Ext = Join-Path $s49Root 'ext-junction-target'
+        $s49Work = Join-Path $s49Repo '.opencode\work\demo-slug'
+        New-Item -ItemType Directory -Path $s49Repo, $s49Ext, $s49Work -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s49Ext 'precious.txt') -Content 'DO_NOT_DELETE_EXT'
+
+        git -C $s49Repo init | Out-Null
+        git -C $s49Repo config user.name 'Test' | Out-Null
+        git -C $s49Repo config user.email 'test@example.invalid' | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s49Repo 'clean.txt') -Content 'HEAD_CLEAN'
+        Write-Utf8NoBom -Path (Join-Path $s49Repo 'dirty.txt') -Content 'HEAD_DIRTY'
+        Write-Utf8NoBom -Path (Join-Path $s49Repo 'del.txt') -Content 'HEAD_DEL'
+        git -C $s49Repo add clean.txt dirty.txt del.txt | Out-Null
+        git -C $s49Repo commit -m 'init' | Out-Null
+
+        # Pre-existing node_modules, NTFS junction, baseline untracked, and pre-dirty tracked file
+        $nmDir49 = Join-Path $s49Repo 'node_modules\pkg'
+        New-Item -ItemType Directory -Path $nmDir49 -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $nmDir49 'index.js') -Content 'module.exports = 42;'
+        $juncPath49 = Join-Path $s49Repo 'linked-dir'
+        cmd /c "mklink /J `"$juncPath49`" `"$s49Ext`"" | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $s49Repo 'keep-me.txt') -Content 'USER_PREEXISTING'
+        Write-Utf8NoBom -Path (Join-Path $s49Repo 'dirty.txt') -Content 'PRE_PHASE_DIRTY'
+
+        $s49MjsPath = Join-Path $s49Root 'suite49.mjs'
+        $s49ReceiptUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\verification-receipt.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s49SnapUrl = ([System.Uri]::new((Join-Path $SourceRoot 'lib\workspace-snapshot.js')).AbsoluteUri | ConvertTo-Json -Compress)
+        $s49Mjs = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const REPO = __REPO__;
+const WORK = __WORK__;
+const EXT = __EXT__;
+const { writeVerificationReceipt, renderVerificationReceipt } = await import(__REC_URL__);
+const { createPhaseSnapshot, rollbackPhaseSnapshot, listPhaseSnapshots } = await import(__SNAP_URL__);
+
+// ===== 49a: Verification Receipt =====
+const passRec = writeVerificationReceipt({
+  workDir: WORK,
+  repoDir: REPO,
+  slug: "demo-slug",
+  commandsRun: [
+    { command: "node --check app.js", exitCode: 0, durationMs: 120 },
+    { command: "npm test", exitCode: 0, durationMs: 2450 },
+  ],
+  browserQaResult: { passed: true, rtlOk: true, overflowCount: 0, summary: "Clean RTL layout" },
+  auditorVerdict: "PASS",
+  auditorNotes: "Verified real diff and tests.",
+  dbCostUsd: 0,
+});
+assert.equal(passRec.allCommandsPassed, true);
+assert.equal(passRec.zeroCostVerified, true);
+assert.ok(fs.existsSync(passRec.path));
+assert.ok(passRec.markdown.includes("dirty.txt"));
+assert.ok(passRec.markdown.includes("`$0.00` verified"));
+assert.ok(passRec.markdown.includes("## Browser QA"));
+assert.ok(passRec.markdown.includes("ALL_PASS"));
+
+const failRec = renderVerificationReceipt({
+  slug: "fail-case",
+  diffStat: "1 file changed",
+  commandsRun: [{ command: "npm test", exitCode: 1, durationMs: 500 }],
+  auditorVerdict: "FIX",
+  dbCostUsd: 0.05,
+});
+assert.equal(failRec.allCommandsPassed, false);
+assert.equal(failRec.zeroCostVerified, false);
+assert.ok(failRec.markdown.includes("**FAIL**"));
+assert.ok(failRec.markdown.includes("ALERT: NON-ZERO COST"));
+
+const unvRec = renderVerificationReceipt({ slug: "unv", commandsRun: [], dbCostUsd: null });
+assert.equal(unvRec.zeroCostVerified, false);
+assert.ok(unvRec.markdown.includes("UNVERIFIED"));
+console.log("PASS_49A");
+
+// ===== 49b: Safe File Snapshot Rollback (no git worktree) =====
+const snap = createPhaseSnapshot({ repoDir: REPO, workDir: WORK, phaseId: "phase-2" });
+assert.ok(fs.existsSync(path.join(snap.snapshotDir, "manifest.json")));
+assert.equal(listPhaseSnapshots({ workDir: WORK }).length, 1);
+
+// Simulate a failed phase
+fs.writeFileSync(path.join(REPO, "clean.txt"), "BROKEN_PHASE_CLEAN", "utf8");
+fs.writeFileSync(path.join(REPO, "dirty.txt"), "BROKEN_PHASE_DIRTY", "utf8");
+fs.unlinkSync(path.join(REPO, "del.txt"));
+fs.mkdirSync(path.join(REPO, "sub", "newdir"), { recursive: true });
+fs.writeFileSync(path.join(REPO, "sub", "newdir", "new-phase-file.js"), "bad", "utf8");
+
+const rb = rollbackPhaseSnapshot({ repoDir: REPO, snapshotDir: snap.snapshotDir });
+assert.equal(rb.ok, true);
+assert.equal(fs.readFileSync(path.join(REPO, "clean.txt"), "utf8"), "HEAD_CLEAN", "clean.txt must restore to HEAD");
+assert.equal(fs.readFileSync(path.join(REPO, "del.txt"), "utf8"), "HEAD_DEL", "deleted tracked file must restore to HEAD");
+assert.equal(fs.readFileSync(path.join(REPO, "dirty.txt"), "utf8"), "PRE_PHASE_DIRTY", "pre-dirty tracked file must restore exact pre-phase bytes");
+assert.equal(fs.existsSync(path.join(REPO, "sub", "newdir", "new-phase-file.js")), false, "new phase untracked file must be deleted");
+assert.equal(fs.existsSync(path.join(REPO, "sub")), false, "empty new subdir should be removed cleanly");
+assert.equal(fs.readFileSync(path.join(REPO, "keep-me.txt"), "utf8"), "USER_PREEXISTING", "baseline untracked file must be preserved");
+assert.equal(fs.readFileSync(path.join(REPO, "node_modules", "pkg", "index.js"), "utf8"), "module.exports = 42;", "node_modules must stay untouched");
+assert.equal(fs.readFileSync(path.join(EXT, "precious.txt"), "utf8"), "DO_NOT_DELETE_EXT", "NTFS junction target must stay untouched");
+assert.ok(fs.existsSync(path.join(WORK, "verification-receipt.md")), ".opencode/work artifact must stay untouched");
+console.log("PASS_49B");
+'@
+        $s49Mjs = $s49Mjs.Replace('__REPO__', ($s49Repo | ConvertTo-Json -Compress)).Replace('__WORK__', ($s49Work | ConvertTo-Json -Compress)).Replace('__EXT__', ($s49Ext | ConvertTo-Json -Compress)).Replace('__REC_URL__', $s49ReceiptUrl).Replace('__SNAP_URL__', $s49SnapUrl)
+        Write-Utf8NoBom -Path $s49MjsPath -Content $s49Mjs
+        $s49Out = & node $s49MjsPath 2>&1
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s49Out -join "`n") -match 'PASS_49A') -and (($s49Out -join "`n") -match 'PASS_49B')) ("Suite 49a/49b receipt & safe snapshot rollback passed ($($s49Out -join ' | '))")
+    } finally {
+        if ($juncPath49 -and (Test-Path $juncPath49)) {
+            cmd /c "rmdir `"$juncPath49`"" | Out-Null
+        }
+        Remove-Item -Path $s49Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 49 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, and v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b) assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
