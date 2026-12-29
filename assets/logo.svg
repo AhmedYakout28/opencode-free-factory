@@ -92,7 +92,7 @@
       <line x1="178" y1="116" x2="202" y2="126" stroke="#A78BFA"/>
       <line x1="178" y1="116" x2="188" y2="138" stroke="#A78BFA"/>
       <!-- Cross-cluster Obsidian-style bridges -->
-      <line x1="102" y1="56" x2="62" y2="98" stroke="#94A3B8" opacity="0.45"/>
+      <line x1="82" y1="42" x2="62" y2="98" stroke="#94A3B8" opacity="0.45"/>
       <line x1="114" y1="34" x2="166" y2="72" stroke="#94A3B8" opacity="0.45"/>
       <line x1="180" y1="92" x2="178" y2="116" stroke="#94A3B8" opacity="0.45"/>
     </g>

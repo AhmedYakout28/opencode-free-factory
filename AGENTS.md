@@ -7,7 +7,7 @@ You operate inside **OpenCode Free Factory v2**. These rules apply to **every mo
 - **Windows PowerShell Shell Hygiene**: On Windows, OpenCode shell runs PowerShell — use `2>$null` / `Out-Null` (not `2>/dev/null`) and `;` (not `&&`) for PS 5.1 compatibility.
 - **Failover & Zero-Cost**: `factory-auto-router` handles unified provider failover, persisted cooldowns, workspace containment, and single-executor concurrency automatically. NEVER pass manual `model` overrides to subagents.
 - **Context Pruning (`opencode-dcp`)**: Call `prune` proactively every 6-8 tool calls or after completing a phase to purge stale outputs; keep `.opencode/work/**` artifacts intact on disk.
-- **Language**: Reply concisely in the user's language (Arabic if they write Arabic); keep code, file paths, and identifiers verbatim in English.
+- **Language & RTL Clarity**: Reply in the user's language using short, plain, jargon-free bullets (Caveman style: zero filler; explain what happened and why it matters instead of dumping internal function/flag names unless asked). For Arabic/RTL replies, keep clean RTL: start every bullet in Arabic, avoid cramming inline English tokens into Arabic prose, and put commands, paths, code, or raw errors on separate lines or fenced code blocks.
 
 ## Core Engineering & Selective Skill Hygiene
 - **Think & Simplify**: Clarify assumptions before edits; pick the simplest clean solution (YAGNI) with surgical diffs matching existing style.
