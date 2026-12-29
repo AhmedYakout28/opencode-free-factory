@@ -23,6 +23,7 @@ import {
   PERMANENTLY_EXCLUDED_PROVIDERS,
   loadDefaultAllowlist,
   resolveCanonicalAllowlistModel,
+  getProviderPolicyEntry,
   evaluateProviderAdmission,
   validateRuntimeModelAdmission,
   isKeyScopedFailure,
@@ -120,6 +121,7 @@ export {
   PERMANENTLY_EXCLUDED_PROVIDERS,
   loadDefaultAllowlist,
   resolveCanonicalAllowlistModel,
+  getProviderPolicyEntry,
   evaluateProviderAdmission,
   validateRuntimeModelAdmission,
   isKeyScopedFailure,
@@ -383,7 +385,9 @@ export function resolveAdaptiveExecutorEffort({
   };
 }
 
-export function getModelRoleScore(meta, role) {
+export function getModelRoleScore(meta, role, providerPolicy = null) {
+  let score = 70;
+  let resolved = false;
   const be = meta && meta.benchmark_evidence;
   const sc = be && Number.isFinite(Number(be.sample_count)) ? Number(be.sample_count) : 0;
   const blocked = Boolean(be && be.stage2_quota_blocked);
@@ -391,28 +395,45 @@ export function getModelRoleScore(meta, role) {
   if (sc >= 5 && !blocked && ms) {
     if (role === "maestro" || role === "executor" || role === "auditor") {
       const mVal = Number(ms[`${role}_score`]);
-      if (Number.isFinite(mVal)) return Math.round(mVal);
+      if (Number.isFinite(mVal)) {
+        score = Math.round(mVal);
+        resolved = true;
+      }
     } else {
       const m = Number(ms.maestro_score);
       const e = Number(ms.executor_score);
       const a = Number(ms.auditor_score);
       const nums = [m, e, a].filter((n) => Number.isFinite(n));
       if (nums.length > 0) {
-        return Math.round(nums.reduce((s, n) => s + n, 0) / nums.length);
+        score = Math.round(nums.reduce((s, n) => s + n, 0) / nums.length);
+        resolved = true;
       }
     }
   }
 
-  const rs = meta && meta.role_scores;
-  if (!rs) return 70;
-  if (role === "maestro" || role === "executor" || role === "auditor") {
-    const val = Number(rs[role]);
-    return Number.isFinite(val) ? val : 70;
+  if (!resolved) {
+    const rs = meta && meta.role_scores;
+    if (rs) {
+      if (role === "maestro" || role === "executor" || role === "auditor") {
+        const val = Number(rs[role]);
+        score = Number.isFinite(val) ? val : 70;
+      } else {
+        const m = Number.isFinite(Number(rs.maestro)) ? Number(rs.maestro) : 70;
+        const e = Number.isFinite(Number(rs.executor)) ? Number(rs.executor) : 70;
+        const a = Number.isFinite(Number(rs.auditor)) ? Number(rs.auditor) : 70;
+        score = Math.round((m + e + a) / 3);
+      }
+    }
   }
-  const m = Number.isFinite(Number(rs.maestro)) ? Number(rs.maestro) : 70;
-  const e = Number.isFinite(Number(rs.executor)) ? Number(rs.executor) : 70;
-  const a = Number.isFinite(Number(rs.auditor)) ? Number(rs.auditor) : 70;
-  return Math.round((m + e + a) / 3);
+
+  // Enforce explicit model & non-commercial Trial caps AFTER measured_scores
+  if (meta && meta.max_role_score !== undefined && meta.max_role_score !== null && Number.isFinite(Number(meta.max_role_score))) {
+    score = Math.min(score, Math.round(Number(meta.max_role_score)));
+  }
+  if (providerPolicy && providerPolicy.non_commercial_trial === true) {
+    score = Math.min(score, 69);
+  }
+  return score;
 }
 
 export function getModelLatencyP95(meta) {
@@ -636,7 +657,10 @@ export function selectOptimalRoute({
       continue;
     }
 
-    const baseScore = getModelRoleScore(meta, role);
+    const provIdForScore = String(baseId).split("/")[0];
+    const provPolForScore =
+      allowlist && allowlist.provider_policies ? allowlist.provider_policies[provIdForScore] || null : null;
+    const baseScore = getModelRoleScore(meta, role, provPolForScore);
     let effectiveScore = baseScore;
     let adaptiveInfo = {
       enabled: adaptiveEnabled,
@@ -2602,6 +2626,97 @@ export default {
 
           if (!isExplicitAuto && !isStickyAuto && !isInheritedAuto && !isCooledPreempt) {
             autoSessions.delete(input.sessionID);
+            if (curBase) {
+              const curModelStrForAdm = curModel ? formatModelRef(curModel) : curBase;
+              const admState = readFactoryState(configRoot, projectDir);
+              const curAdm = validateRuntimeModelAdmission(curModelStrForAdm, {
+                allowlist: admState.allowlist,
+                activePreset: admState.activePreset,
+                env: process.env,
+                isPrimary: true,
+                availableModels: availableModels.size > 0 ? availableModels : null,
+              });
+              if (!curAdm.valid) {
+                if (curAdm.code !== "PRIVACY_MODE_BLOCKED") {
+                  appendAutoLog(configRoot, {
+                    event: "route_admission_blocked",
+                    phase: "prompt_static",
+                    sessionID: input.sessionID,
+                    model: curModelStrForAdm,
+                    code: curAdm.code,
+                    error: curAdm.reason,
+                  });
+                  throw new AdmissionBlockedError(curAdm.code, curAdm.reason, {
+                    phase: "prompt_static",
+                    model: curModelStrForAdm,
+                  });
+                }
+                const activeAgentAdm = (session && session.agent) || "build";
+                const { text: admText, fileCount: admFiles } = extractPromptText(input.prompt);
+                const admKeyPools = buildSafeKeyPoolMap(admState.allowlist);
+                let replacement;
+                try {
+                  replacement = selectOptimalRoute({
+                    agent: activeAgentAdm,
+                    promptText: admText,
+                    fileCount: admFiles,
+                    allowlist: admState.allowlist,
+                    activePreset: admState.activePreset,
+                    env: process.env,
+                    availableModels: availableModels.size > 0 ? availableModels : null,
+                    cooldownMap,
+                    nowMs,
+                    isPreempt: true,
+                    keyPoolByProvider: admKeyPools,
+                    keyCursorByProvider: providerKeyCursor,
+                  });
+                } catch {
+                  appendAutoLog(configRoot, {
+                    event: "route_admission_blocked",
+                    phase: "prompt_static",
+                    sessionID: input.sessionID,
+                    model: curModelStrForAdm,
+                    code: curAdm.code,
+                    error: curAdm.reason,
+                  });
+                  throw new AdmissionBlockedError(curAdm.code, curAdm.reason, {
+                    phase: "prompt_static",
+                    model: curModelStrForAdm,
+                  });
+                }
+                const repTarget = replacement.variant
+                  ? { providerID: replacement.providerID, id: replacement.id, variant: replacement.variant }
+                  : { providerID: replacement.providerID, id: replacement.id };
+                const repPoolLen = (admKeyPools.get(replacement.providerID) || []).length;
+                if (replacement.selectedKeyId && repPoolLen > 1 && Number.isFinite(Number(replacement.selectedKeyIndex))) {
+                  providerKeyCursor.set(replacement.providerID, (Number(replacement.selectedKeyIndex) + 1) % repPoolLen);
+                }
+                await safeSwitchModel({
+                  sessionID: input.sessionID,
+                  model: repTarget,
+                  phase: "admission_preempt",
+                  isPrimary: true,
+                  selectedKey: replacement.selectedKeyId
+                    ? { keyId: replacement.selectedKeyId, keyIndex: replacement.selectedKeyIndex, poolLen: repPoolLen, advanceCursor: false }
+                    : null,
+                  clearKeyIfUnpooled: replacement.selectedKeyId ? false : "always",
+                  throwOnBlock: true,
+                });
+                if (st) {
+                  st.currentModel = replacement.variant ? `${replacement.baseId}#${replacement.variant}` : replacement.baseId;
+                }
+                appendAutoLog(configRoot, {
+                  event: "admission_preempt",
+                  sessionID: input.sessionID,
+                  agent: activeAgentAdm,
+                  provider: replacement.providerID,
+                  from: curModelStrForAdm,
+                  target: replacement.variant ? `${replacement.baseId}#${replacement.variant}` : replacement.baseId,
+                  reason: curAdm.code,
+                });
+                return;
+              }
+            }
             const { text, fileCount } = extractPromptText(input.prompt);
             const supportedVariants = curBase ? availableModels.get(curBase) : null;
             const adaptive = resolveAdaptiveExecutorEffort({
@@ -2845,8 +2960,74 @@ export default {
     registrations.push(
       await ctx.session.hook("model.request", (event) => {
         if (disposed || !event || !event.sessionID) return;
+        const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
+        const stForReq = fallbackSessions.get(event.sessionID);
+        let reqModelRef = "";
+        if (event.model && typeof event.model === "string") {
+          reqModelRef = event.model.trim();
+        } else if (event.model && typeof event.model === "object" && event.model.providerID && event.model.id) {
+          reqModelRef = formatModelRef(event.model);
+        } else if (stForReq && stForReq.currentModel) {
+          reqModelRef = String(stForReq.currentModel).trim();
+        }
+        const reqProvider =
+          (typeof event.providerID === "string" && event.providerID.trim()) ||
+          (reqModelRef.includes("/") ? reqModelRef.split("/")[0].trim() : "");
+        if (reqModelRef) {
+          const adm = validateRuntimeModelAdmission(reqModelRef, {
+            allowlist,
+            activePreset,
+            env: process.env,
+            isPrimary: false,
+            availableModels: availableModels.size > 0 ? availableModels : null,
+          });
+          if (!adm.valid) {
+            if (event.headers && typeof event.headers === "object") {
+              delete event.headers.Authorization;
+              delete event.headers.authorization;
+            }
+            appendAutoLog(configRoot, {
+              event: "model_request_admission_blocked",
+              phase: "model_request",
+              sessionID: event.sessionID,
+              model: reqModelRef,
+              code: adm.code,
+              error: adm.reason,
+            });
+            throw new AdmissionBlockedError(adm.code, adm.reason, {
+              phase: "model_request",
+              model: reqModelRef,
+            });
+          }
+        } else if (reqProvider) {
+          const pCheck = evaluateProviderAdmission(allowlist, reqProvider, { env: process.env, checkEnv: true });
+          const privOn = String(process.env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
+          const pPol = getProviderPolicyEntry(allowlist, reqProvider);
+          const privBad = privOn && (!pPol || pPol.trains_on_data !== false);
+          if (pCheck.status !== "Admitted" || privBad) {
+            const code = privBad ? "PRIVACY_MODE_BLOCKED" : "PROVIDER_NOT_ADMITTED";
+            const reason = privBad
+              ? `provider '${reqProvider}' blocked by OPENCODE_PRIVACY_MODE=true`
+              : pCheck.reason;
+            if (event.headers && typeof event.headers === "object") {
+              delete event.headers.Authorization;
+              delete event.headers.authorization;
+            }
+            appendAutoLog(configRoot, {
+              event: "model_request_admission_blocked",
+              phase: "model_request",
+              sessionID: event.sessionID,
+              provider: reqProvider,
+              code,
+              error: reason,
+            });
+            throw new AdmissionBlockedError(code, reason, {
+              phase: "model_request",
+              provider: reqProvider,
+            });
+          }
+        }
         try {
-          const { allowlist } = readFactoryState(configRoot, projectDir);
           applyRequestScopedAuth(event, { allowlist, sessionSelectedKeys, env: process.env });
         } catch {}
         const st = fallbackSessions.get(event.sessionID);
@@ -2875,12 +3056,22 @@ export default {
           throw err;
         }
         const curModelStr = event.model ? formatModelRef(event.model) : "";
-        if (!curModelStr || !isModelInActiveCooldown(curModelStr, cooldownMap, nowMs)) return;
+        if (!curModelStr) return;
+
+        const { allowlist, activePreset, fallbackConfig } = readFactoryState(configRoot, projectDir);
+        const compAdm = validateRuntimeModelAdmission(curModelStr, {
+          allowlist,
+          activePreset,
+          env: process.env,
+          isPrimary: false,
+          availableModels: availableModels.size > 0 ? availableModels : null,
+        });
+        const isCooled = isModelInActiveCooldown(curModelStr, cooldownMap, nowMs);
+        if (compAdm.valid && !isCooled) return;
 
         try {
-          const { allowlist, activePreset, fallbackConfig } = readFactoryState(configRoot, projectDir);
           const compKeyPools = buildSafeKeyPoolMap(allowlist);
-          const plan = planUnifiedFallback({
+          let plan = planUnifiedFallback({
             currentModel: curModelStr,
             agent: "compaction",
             fallbackConfig,
@@ -2893,6 +3084,32 @@ export default {
             keyPoolByProvider: compKeyPools,
             keyCursorByProvider: providerKeyCursor,
           });
+          if (!plan.success && !compAdm.valid) {
+            try {
+              const route = selectOptimalRoute({
+                agent: "compaction",
+                promptText: "",
+                allowlist,
+                activePreset,
+                env: process.env,
+                availableModels: availableModels.size > 0 ? availableModels : null,
+                cooldownMap,
+                nowMs,
+                isPreempt: true,
+                keyPoolByProvider: compKeyPools,
+                keyCursorByProvider: providerKeyCursor,
+              });
+              plan = {
+                success: true,
+                providerID: route.providerID,
+                id: route.id,
+                variant: route.variant,
+                newModel: route.variant ? `${route.baseId}#${route.variant}` : route.baseId,
+                selectedKeyId: route.selectedKeyId,
+                selectedKeyIndex: route.selectedKeyIndex,
+              };
+            } catch {}
+          }
           if (plan.success && ctx.session && typeof ctx.session.switchModel === "function") {
             const target = plan.variant
               ? { providerID: plan.providerID, id: plan.id, variant: plan.variant }
@@ -2907,9 +3124,17 @@ export default {
                 ? { keyId: plan.selectedKeyId, keyIndex: plan.selectedKeyIndex, poolLen: compPoolLen }
                 : null,
               clearKeyIfUnpooled: plan.selectedKeyId ? false : "always",
-              throwOnBlock: false,
+              throwOnBlock: !compAdm.valid,
             });
-            if (!compSwitch || !compSwitch.switched) return;
+            if (!compSwitch || !compSwitch.switched) {
+              if (!compAdm.valid) {
+                throw new AdmissionBlockedError(compAdm.code, compAdm.reason, {
+                  phase: "compaction",
+                  model: curModelStr,
+                });
+              }
+              return;
+            }
             appendAutoLog(configRoot, {
               event: "compaction_preempt",
               sessionID: event.sessionID,
@@ -2918,8 +3143,21 @@ export default {
               target: plan.newModel,
               ...(plan.selectedKeyId ? { keyId: plan.selectedKeyId } : {}),
             });
+          } else if (!compAdm.valid) {
+            appendAutoLog(configRoot, {
+              event: "compaction_admission_blocked",
+              sessionID: event.sessionID,
+              model: curModelStr,
+              code: compAdm.code,
+              error: compAdm.reason,
+            });
+            throw new AdmissionBlockedError(compAdm.code, compAdm.reason, {
+              phase: "compaction",
+              model: curModelStr,
+            });
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof AdmissionBlockedError) throw err;
           // Never crash compaction hook on non-fatal switch failure
         }
       })
@@ -3469,6 +3707,31 @@ export default {
                   const sessId = context && context.sessionID ? context.sessionID : "";
                   const rawAgent = input && typeof input.agent === "string" ? input.agent.trim() : "";
                   const effectiveAgent = rawAgent || (input && input.readOnly === true ? "readonly" : "build");
+                  const rawSubModel = input && typeof input.model === "string" ? input.model.trim() : "";
+                  if (rawSubModel && rawSubModel !== `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`) {
+                    const subAdmState = readFactoryState(configRoot, projectDir);
+                    const subAdm = validateRuntimeModelAdmission(rawSubModel, {
+                      allowlist: subAdmState.allowlist,
+                      activePreset: subAdmState.activePreset,
+                      env: process.env,
+                      isPrimary: true,
+                      availableModels: availableModels.size > 0 ? availableModels : null,
+                    });
+                    if (!subAdm.valid) {
+                      appendAutoLog(configRoot, {
+                        event: "subagent_admission_blocked",
+                        sessionID: sessId || undefined,
+                        agent: effectiveAgent,
+                        model: rawSubModel,
+                        code: subAdm.code,
+                        error: subAdm.reason,
+                      });
+                      throw new AdmissionBlockedError(subAdm.code, subAdm.reason, {
+                        phase: "subagent",
+                        model: rawSubModel,
+                      });
+                    }
+                  }
                   const requestedChildId =
                     input && typeof input.sessionID === "string" ? input.sessionID.trim() : "";
                   const subScope = resolveSessionScope(sessId, "subagent", input);

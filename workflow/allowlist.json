@@ -666,7 +666,8 @@
         "live_probe": "PONG verified (1560ms, cost=0)",
         "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
       },
-      "notes": "Non-commercial Trial key capped at 1,000 req/month; demoted to Tier 3 overflow backup so default primary routing does not drain monthly quota."
+      "notes": "Non-commercial Trial key capped at 1,000 req/month; demoted to Tier 3 overflow backup so default primary routing does not drain monthly quota.",
+      "max_role_score": 69
     },
     "cohere/north-mini-code-1.0": {
       "cost_class": "zero_billing",
@@ -710,7 +711,8 @@
         "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING",
         "multi_turn_burst_limited": true,
         "notes": "Stress Test #4 observed 7/7 multi-turn Executor burst failures within 23-90s on Cohere Trial key; capped executor_score to 78 as fast backup behind sustained zero-error routes."
-      }
+      },
+      "max_role_score": 69
     },
     "kilo/nvidia/nemotron-3-ultra-550b-a55b:free": {
       "cost_class": "zero_billing",

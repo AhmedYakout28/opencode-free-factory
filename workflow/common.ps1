@@ -1157,8 +1157,11 @@ function Get-ConfiguredPluginPackages {
 function Get-ModelRoleScore {
     param(
         [Parameter(Mandatory = $true)]$ModelMeta,
-        [string]$Role = 'global'
+        [string]$Role = 'global',
+        $ProviderPolicy = $null
     )
+    $score = 70
+    $resolved = $false
     # Prefer measured benchmark_evidence scores once sample threshold (>= 5) is met
     $be = $null
     if ($ModelMeta -is [System.Collections.IDictionary]) {
@@ -1187,7 +1190,7 @@ function Get-ModelRoleScore {
                 } else {
                     $p = $ms.PSObject.Properties[$rKey]; if ($p) { $p.Value } else { $null }
                 }
-                if ($null -ne $rv) { return [int][Math]::Round([double]$rv) }
+                if ($null -ne $rv) { $score = [int][Math]::Round([double]$rv); $resolved = $true }
             } else {
                 $vals = @()
                 foreach ($rk in @('maestro_score', 'executor_score', 'auditor_score')) {
@@ -1199,45 +1202,66 @@ function Get-ModelRoleScore {
                     if ($null -ne $v) { $vals += [double]$v }
                 }
                 if ($vals.Count -gt 0) {
-                    return [int][Math]::Round((($vals | Measure-Object -Average).Average))
+                    $score = [int][Math]::Round((($vals | Measure-Object -Average).Average))
+                    $resolved = $true
                 }
             }
         }
     }
 
-    $rs = $null
-    if ($ModelMeta -is [System.Collections.IDictionary]) {
-        if ($ModelMeta.Contains('role_scores')) { $rs = $ModelMeta['role_scores'] }
-    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores']) {
-        $rs = $ModelMeta.role_scores
-    }
-    if ($rs) {
-        if ($rs -is [System.Collections.IDictionary]) {
-            if ($Role -in @('maestro', 'executor', 'auditor')) {
-                if ($rs.Contains($Role) -and $null -ne $rs[$Role]) {
-                    return [int]$rs[$Role]
+    if (-not $resolved) {
+        $rs = $null
+        if ($ModelMeta -is [System.Collections.IDictionary]) {
+            if ($ModelMeta.Contains('role_scores')) { $rs = $ModelMeta['role_scores'] }
+        } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['role_scores']) {
+            $rs = $ModelMeta.role_scores
+        }
+        if ($rs) {
+            if ($rs -is [System.Collections.IDictionary]) {
+                if ($Role -in @('maestro', 'executor', 'auditor')) {
+                    if ($rs.Contains($Role) -and $null -ne $rs[$Role]) {
+                        $score = [int]$rs[$Role]
+                    }
+                } else {
+                    $mVal = if ($rs.Contains('maestro') -and $null -ne $rs['maestro']) { [double]$rs['maestro'] } else { 70.0 }
+                    $eVal = if ($rs.Contains('executor') -and $null -ne $rs['executor']) { [double]$rs['executor'] } else { 70.0 }
+                    $aVal = if ($rs.Contains('auditor') -and $null -ne $rs['auditor']) { [double]$rs['auditor'] } else { 70.0 }
+                    $score = [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
                 }
             } else {
-                $mVal = if ($rs.Contains('maestro') -and $null -ne $rs['maestro']) { [double]$rs['maestro'] } else { 70.0 }
-                $eVal = if ($rs.Contains('executor') -and $null -ne $rs['executor']) { [double]$rs['executor'] } else { 70.0 }
-                $aVal = if ($rs.Contains('auditor') -and $null -ne $rs['auditor']) { [double]$rs['auditor'] } else { 70.0 }
-                return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
-            }
-        } else {
-            if ($Role -in @('maestro', 'executor', 'auditor')) {
-                $rp = $rs.PSObject.Properties[$Role]
-                if ($rp -and $null -ne $rp.Value) {
-                    return [int]$rp.Value
+                if ($Role -in @('maestro', 'executor', 'auditor')) {
+                    $rp = $rs.PSObject.Properties[$Role]
+                    if ($rp -and $null -ne $rp.Value) {
+                        $score = [int]$rp.Value
+                    }
+                } else {
+                    $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
+                    $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
+                    $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
+                    $score = [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
                 }
-            } else {
-                $mVal = if ($rs.PSObject.Properties['maestro']) { [double]$rs.maestro } else { 70.0 }
-                $eVal = if ($rs.PSObject.Properties['executor']) { [double]$rs.executor } else { 70.0 }
-                $aVal = if ($rs.PSObject.Properties['auditor']) { [double]$rs.auditor } else { 70.0 }
-                return [int][Math]::Round(($mVal + $eVal + $aVal) / 3.0)
             }
         }
     }
-    return 70
+
+    # Enforce explicit model & non-commercial Trial caps AFTER measured_scores
+    $maxCap = $null
+    if ($ModelMeta -is [System.Collections.IDictionary]) {
+        if ($ModelMeta.Contains('max_role_score') -and $null -ne $ModelMeta['max_role_score']) { $maxCap = [int][Math]::Round([double]$ModelMeta['max_role_score']) }
+    } elseif ($ModelMeta -and $ModelMeta.PSObject.Properties['max_role_score'] -and $null -ne $ModelMeta.max_role_score) {
+        $maxCap = [int][Math]::Round([double]$ModelMeta.max_role_score)
+    }
+    if ($null -ne $maxCap -and $score -gt $maxCap) { $score = $maxCap }
+    if ($ProviderPolicy) {
+        $isTrial = $false
+        if ($ProviderPolicy -is [System.Collections.IDictionary]) {
+            if ($ProviderPolicy.Contains('non_commercial_trial') -and $ProviderPolicy['non_commercial_trial'] -eq $true) { $isTrial = $true }
+        } elseif ($ProviderPolicy.PSObject.Properties['non_commercial_trial'] -and $ProviderPolicy.non_commercial_trial -eq $true) {
+            $isTrial = $true
+        }
+        if ($isTrial -and $score -gt 69) { $score = 69 }
+    }
+    return $score
 }
 
 function Get-ModelLatencyP95 {
@@ -1293,7 +1317,11 @@ function Build-ChainForPool {
         $meta = $prop.Value
         if ($baseId -eq $ExcludeBaseId) { continue }
         if ($allowedClasses -notcontains $meta.cost_class) { continue }
-        $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role
+        $provForScore = (Split-ModelRef -ModelRef $baseId).Provider
+        $provPolForScore = if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies -and $Allowlist.provider_policies.PSObject.Properties[$provForScore]) {
+            $Allowlist.provider_policies.PSObject.Properties[$provForScore].Value
+        } else { $null }
+        $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role -ProviderPolicy $provPolForScore
         $latByBase[$baseId] = Get-ModelLatencyP95 -ModelMeta $meta
         $fastByBase[$baseId] = if ($Role -eq 'executor' -and (-not [double]::IsPositiveInfinity($latByBase[$baseId])) -and $latByBase[$baseId] -le 45000 -and $scoreByBase[$baseId] -ge 70) { 1 } else { 0 }
         $t = [int]$meta.tier
@@ -1523,7 +1551,7 @@ function New-PresetFallbackConfig {
         active_preset              = $PresetName
         cooldown_seconds           = 180
         timeout_seconds            = 90
-        max_total_fallback_seconds = 210
+        max_total_fallback_seconds = 240
         max_fallback_attempts      = [Math]::Max(10, $maxLen)
         notify_on_fallback     = $true
         retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)

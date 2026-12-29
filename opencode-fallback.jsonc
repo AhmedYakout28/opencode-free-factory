@@ -6,7 +6,7 @@
     "active_preset":  "strict-free-no-copilot",
     "cooldown_seconds":  180,
     "timeout_seconds":  90,
-    "max_total_fallback_seconds":  210,
+    "max_total_fallback_seconds":  240,
     "max_fallback_attempts":  19,
     "notify_on_fallback":  true,
     "retry_on_errors":  [
