@@ -18,6 +18,7 @@ import {
   loadCooldownState,
   saveCooldownState,
   DEFAULT_PRIVACY_TTL_MS,
+  PrivacyStateError,
   loadPrivacyState,
   savePrivacyState,
   getEffectiveCooldownExpiry,
@@ -122,6 +123,7 @@ export {
   loadCooldownState,
   saveCooldownState,
   DEFAULT_PRIVACY_TTL_MS,
+  PrivacyStateError,
   loadPrivacyState,
   savePrivacyState,
   getEffectiveCooldownExpiry,
@@ -226,14 +228,16 @@ export function isProviderNearDailyQuota(providerID, allowlist, dailyQuotaUsage,
   if (!lim || typeof lim !== "object") return { nearLimit: false };
   const threshold = Number.isFinite(ratio) && ratio > 0 && ratio <= 1 ? ratio : DEFAULT_QUOTA_PREEMPT_RATIO;
   const reqs = Number(usage.requests) || 0;
+  const steps = Number(usage.steps) || 0;
+  const effectiveReqs = Math.max(reqs, steps);
   const toks = Number(usage.estimatedTokens) || 0;
-  if (Number(lim.rpd) > 0 && reqs / Number(lim.rpd) >= threshold) {
+  if (Number(lim.rpd) > 0 && effectiveReqs / Number(lim.rpd) >= threshold) {
     return {
       nearLimit: true,
       metric: "rpd",
-      used: reqs,
+      used: effectiveReqs,
       limit: Number(lim.rpd),
-      pct: Number(((reqs / Number(lim.rpd)) * 100).toFixed(1)),
+      pct: Number(((effectiveReqs / Number(lim.rpd)) * 100).toFixed(1)),
     };
   }
   if (Number(lim.tpd) > 0 && toks / Number(lim.tpd) >= threshold) {
@@ -497,6 +501,13 @@ export function getModelRoleScore(meta, role, providerPolicy = null) {
   }
   if (providerPolicy && providerPolicy.non_commercial_trial === true) {
     score = Math.min(score, 69);
+  }
+  if (meta && meta.tool_call_reliable === false) {
+    if (role === "executor" || role === "auditor") {
+      score = Math.max(1, score - 25);
+    } else if (role === "maestro") {
+      score = Math.max(1, score - 15);
+    }
   }
   return score;
 }
@@ -1167,6 +1178,7 @@ export default {
         activeBackgroundChildren: new Map(),
         privateSessions: new Set(),
         privateSessionExpiry: new Map(),
+        pendingSubagentSpawns: new Map(),
         childToParentSession: new Map(),
         sessionRoleFamilies: new Map(),
       };
@@ -1178,6 +1190,7 @@ export default {
       if (!sharedDedup.activeBackgroundChildren) sharedDedup.activeBackgroundChildren = new Map();
       if (!sharedDedup.privateSessions) sharedDedup.privateSessions = new Set();
       if (!sharedDedup.privateSessionExpiry) sharedDedup.privateSessionExpiry = new Map();
+      if (!sharedDedup.pendingSubagentSpawns) sharedDedup.pendingSubagentSpawns = new Map();
       if (!sharedDedup.childToParentSession) sharedDedup.childToParentSession = new Map();
       if (!sharedDedup.sessionRoleFamilies) sharedDedup.sessionRoleFamilies = new Map();
     }
@@ -1189,31 +1202,84 @@ export default {
     const activeBackgroundChildren = sharedDedup.activeBackgroundChildren;
     const privateSessions = sharedDedup.privateSessions;
     const privateSessionExpiry = sharedDedup.privateSessionExpiry;
+    const pendingSubagentSpawns = sharedDedup.pendingSubagentSpawns;
     const childToParentSession = sharedDedup.childToParentSession;
     const sessionRoleFamilies = sharedDedup.sessionRoleFamilies;
     const privacyStatePath = path.join(configRoot, "factory-privacy.state.json");
-    try {
-      const bootPriv = loadPrivacyState(privacyStatePath, Date.now());
-      for (const [sid, exp] of bootPriv.entries()) {
-        privateSessions.add(sid);
-        privateSessionExpiry.set(sid, exp);
-      }
-    } catch {}
-    const persistPrivacyState = (nowMs = Date.now()) => {
+    let privacyStateCorrupt = false;
+    let lastPrivacyStat = { exists: false, mtimeMs: 0, size: 0 };
+    const syncDiskPrivacy = (nowMs = Date.now()) => {
+      let exists = false;
+      let mtimeMs = 0;
+      let size = 0;
       try {
-        savePrivacyState(privacyStatePath, privateSessionExpiry, nowMs);
-      } catch {}
+        const st = fs.statSync(privacyStatePath);
+        exists = true;
+        mtimeMs = Number(st.mtimeMs) || 0;
+        size = Number(st.size) || 0;
+      } catch (err) {
+        if (err && err.code === "ENOENT") {
+          lastPrivacyStat = { exists: false, mtimeMs: 0, size: 0 };
+          privacyStateCorrupt = false;
+          return;
+        }
+        privacyStateCorrupt = true;
+        return;
+      }
+      if (
+        lastPrivacyStat.exists === exists &&
+        lastPrivacyStat.mtimeMs === mtimeMs &&
+        lastPrivacyStat.size === size &&
+        !privacyStateCorrupt
+      ) {
+        return;
+      }
+      try {
+        const diskPriv = loadPrivacyState(privacyStatePath, nowMs, { throwOnCorrupt: true });
+        privacyStateCorrupt = false;
+        lastPrivacyStat = { exists: true, mtimeMs, size };
+        for (const [sid, exp] of diskPriv.entries()) {
+          privateSessions.add(sid);
+          privateSessionExpiry.set(sid, Math.max(privateSessionExpiry.get(sid) || 0, exp));
+        }
+      } catch (err) {
+        privacyStateCorrupt = true;
+        appendAutoLog(configRoot, {
+          event: "privacy_state_corrupt",
+          code: err && err.code ? err.code : "PRIVACY_STATE_CORRUPT",
+          error: err && err.message ? err.message : String(err),
+        });
+      }
+    };
+    syncDiskPrivacy(Date.now());
+    const persistPrivacyState = (nowMs = Date.now(), removedSessionIds = null) => {
+      try {
+        savePrivacyState(privacyStatePath, privateSessionExpiry, nowMs, { removedSessionIds });
+        privacyStateCorrupt = false;
+        try {
+          const st = fs.statSync(privacyStatePath);
+          lastPrivacyStat = { exists: true, mtimeMs: Number(st.mtimeMs) || 0, size: Number(st.size) || 0 };
+        } catch {}
+      } catch (err) {
+        privacyStateCorrupt = true;
+        appendAutoLog(configRoot, {
+          event: "privacy_state_write_error",
+          code: err && err.code ? err.code : "PRIVACY_WRITE_ERROR",
+          error: err && err.message ? err.message : String(err),
+        });
+      }
     };
     const setSessionPrivacy = (sid, enabled, nowMs = Date.now()) => {
       if (!sid) return;
       if (enabled) {
         privateSessions.add(sid);
         privateSessionExpiry.set(sid, nowMs + DEFAULT_PRIVACY_TTL_MS);
+        persistPrivacyState(nowMs, null);
       } else {
         privateSessions.delete(sid);
         privateSessionExpiry.delete(sid);
+        persistPrivacyState(nowMs, new Set([sid]));
       }
-      persistPrivacyState(nowMs);
     };
     const pruneSharedSwitchMap = (map, nowMs) => {
       if (map.size > 256) {
@@ -1245,6 +1311,8 @@ export default {
     const lastAutoSelectedAt = new Map();
     const inheritedAutoChildren = new Map();
     const isSessionPrivate = (sessionID, nowMs = Date.now()) => {
+      syncDiskPrivacy(nowMs);
+      if (privacyStateCorrupt) return true;
       if (!sessionID) return false;
       const checkOne = (sid) => {
         if (!privateSessions.has(sid)) return false;
@@ -1260,7 +1328,14 @@ export default {
       const inherited = inheritedAutoChildren.get(sessionID);
       const parentId =
         childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || "";
-      return Boolean(parentId && checkOne(parentId));
+      if (parentId && checkOne(parentId)) return true;
+      // Inherit privacy during in-flight child spawn before native return binds childSessionID
+      for (const pending of pendingSubagentSpawns.values()) {
+        if (pending && pending.isPrivate && !pending.childSessionID && nowMs - pending.createdAtMs < 30000) {
+          return true;
+        }
+      }
+      return false;
     };
     const getSessionEnv = (sessionID) =>
       isSessionPrivate(sessionID)
@@ -1930,7 +2005,11 @@ export default {
         const st = fs.statSync(telemetryPath);
         mtimeMs = Number(st.mtimeMs) || 0;
         size = Number(st.size) || 0;
-      } catch {
+      } catch (err) {
+        if (err && err.code === "ENOENT") {
+          cachedAdaptiveMetrics = null;
+          return null;
+        }
         return cachedAdaptiveMetrics ? cachedAdaptiveMetrics.metrics : null;
       }
       if (
@@ -1957,7 +2036,11 @@ export default {
         const st = fs.statSync(telemetryPath);
         mtimeMs = Number(st.mtimeMs) || 0;
         size = Number(st.size) || 0;
-      } catch {
+      } catch (err) {
+        if (err && err.code === "ENOENT") {
+          cachedDailyQuota = null;
+          return null;
+        }
         return cachedDailyQuota && cachedDailyQuota.dayUtc === dayUtc ? cachedDailyQuota.summary : null;
       }
       if (
@@ -3129,6 +3212,11 @@ export default {
                   cSt.awaitingExecutionUntilMs = 0;
                 }
               }
+              for (const pending of pendingSubagentSpawns.values()) {
+                if (pending && pending.parentSessionID === parentSid) {
+                  pending.cancelled = true;
+                }
+              }
               const pSt = fallbackSessions.get(parentSid);
               if (pSt) {
                 clearSessionTimer(pSt);
@@ -3151,7 +3239,7 @@ export default {
             if (isExpandedPrivateCmd) {
               const reqMatch = trimmedCmd.match(/Mode request:\s*`?([^\r\n`]*)`?/i);
               const reqArg = reqMatch ? String(reqMatch[1] || "").trim() : "";
-              if (/^off(?:\s|$)/i.test(reqArg)) {
+              if (/^off$/i.test(reqArg)) {
                 setSessionPrivacy(input.sessionID, false);
                 appendAutoLog(configRoot, {
                   event: "privacy_mode_toggled",
@@ -3159,7 +3247,7 @@ export default {
                   enabled: false,
                   source: "slash_private_off",
                 });
-              } else if (/^status(?:\s|$)/i.test(reqArg)) {
+              } else if (/^status$/i.test(reqArg)) {
                 // Status query leaves current session privacy state unchanged
               } else {
                 setSessionPrivacy(input.sessionID, true);
@@ -3170,7 +3258,7 @@ export default {
                   source: "slash_private",
                 });
               }
-            } else if (/^\/private\s+off(?:\s|$)/i.test(trimmedCmd)) {
+            } else if (/^\/private\s+off$/i.test(trimmedCmd)) {
               setSessionPrivacy(input.sessionID, false);
               appendAutoLog(configRoot, {
                 event: "privacy_mode_toggled",
@@ -3178,7 +3266,7 @@ export default {
                 enabled: false,
                 source: "slash_private_off",
               });
-            } else if (/^\/private\s+status(?:\s|$)/i.test(trimmedCmd)) {
+            } else if (/^\/private\s+status$/i.test(trimmedCmd)) {
               // Status query leaves current session privacy state unchanged
             } else if (/^\/private(?:\s+on)?(?:\s|$)/i.test(trimmedCmd)) {
               setSessionPrivacy(input.sessionID, true);
@@ -3657,9 +3745,10 @@ export default {
 
     registrations.push(
       await ctx.session.hook("model.request", (event) => {
-        if (disposed || !event || !event.sessionID) return;
+        if (disposed || !event) return;
+        const reqSid = event.sessionID || "";
         const { allowlist, activePreset } = readFactoryState(configRoot, projectDir);
-        const stForReq = fallbackSessions.get(event.sessionID);
+        const stForReq = reqSid ? fallbackSessions.get(reqSid) : null;
         const stripAuthHeaders = () => {
           if (event.headers && typeof event.headers === "object") {
             delete event.headers.Authorization;
@@ -4629,6 +4718,24 @@ export default {
                   const crossRepoAllowlist = loadCrossRepoAllowlist(launchDir, process.env);
                   const cmd = String((input && (input.command || input.cmd || input.CommandLine)) || "");
                   const workdir = (input && (input.workdir || input.cwd || input.Cwd)) || null;
+                  const callerAgent = String(
+                    (context && context.agent) || (sessId && fallbackSessions.get(sessId) && fallbackSessions.get(sessId).agent) || ""
+                  ).trim().toLowerCase();
+                  if (callerAgent === "maestro" && /(?:;|&&|\|\||\||[><`]|[\r\n]|\$\()/.test(cmd)) {
+                    const chainErr = new WorkspaceContainmentError(
+                      `Workspace containment blocked '${toolName}': maestro shell chaining/redirection disallowed`,
+                      { tool: toolName, targetPath: cmd.slice(0, 80), activeRoot, reason: "maestro_shell_chaining_blocked" }
+                    );
+                    appendAutoLog(configRoot, {
+                      event: "workspace_containment_blocked",
+                      sessionID: sessId,
+                      tool: toolName,
+                      targetPath: chainErr.targetPath,
+                      activeRoot: chainErr.activeRoot,
+                      reason: chainErr.reason,
+                    });
+                    throw chainErr;
+                  }
                   try {
                     evaluateShellWorkspaceAccess({
                       command: cmd,
@@ -4866,6 +4973,15 @@ export default {
                   }
 
                   let childSessionID = requestedChildId;
+                  const pendingSpawnKey = `${sessId || "root"}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+                  const pendingSpawn = {
+                    parentSessionID: sessId || "",
+                    isPrivate: isSessionPrivate(sessId),
+                    cancelled: false,
+                    childSessionID: requestedChildId || "",
+                    createdAtMs: Date.now(),
+                  };
+                  pendingSubagentSpawns.set(pendingSpawnKey, pendingSpawn);
                   let handedOffBackground = Boolean(
                     lease && lease.isFollowUp && childSessionID && backgroundExecutorLeases.has(childSessionID)
                   );
@@ -4876,10 +4992,19 @@ export default {
                   const bindChildIfKnown = (cid) => {
                     if (!cid) return;
                     childSessionID = cid;
+                    pendingSpawn.childSessionID = cid;
                     if (sessId) {
                       childToParentSession.set(childSessionID, sessId);
-                      if (isSessionPrivate(sessId)) {
+                      if (pendingSpawn.isPrivate || isSessionPrivate(sessId)) {
                         setSessionPrivacy(childSessionID, true);
+                      }
+                    }
+                    if (pendingSpawn.cancelled) {
+                      exitReason = "cancelled";
+                      if (ctx.session && typeof ctx.session.interrupt === "function") {
+                        try {
+                          ctx.session.interrupt({ sessionID: childSessionID, resume: false }, { signal: controller.signal });
+                        } catch {}
                       }
                     }
                     const parentIsAuto = Boolean(
@@ -5080,6 +5205,7 @@ export default {
                     }
                     throw err;
                   } finally {
+                    pendingSubagentSpawns.delete(pendingSpawnKey);
                     if (context && context.signal) {
                       context.signal.removeEventListener("abort", abortHandler);
                     }

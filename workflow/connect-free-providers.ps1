@@ -579,11 +579,12 @@ function Test-StoredProviderKey {
     if (Test-ProviderAuthFailureOutput -Text $combined) {
         return [pscustomobject]@{ AuthFailed = $true; ProbeOk = $false; Detail = 'Provider returned an authentication error.' }
     }
-    $ok = (-not $probe.TimedOut) -and ($probe.ExitCode -eq 0) -and ($probe.StdOut -match 'PONG')
+    $zeroCheck = Test-LiveProbeZeroCostResult -Probe $probe -CandidateBaseId $SampleModel
+    $ok = $zeroCheck.Valid
     return [pscustomobject]@{
         AuthFailed = $false
         ProbeOk    = $ok
-        Detail     = if ($ok) { "Live PONG verified ($($probe.ElapsedMs)ms)" } else { "Stored (probe deferred: exit=$($probe.ExitCode), timedOut=$($probe.TimedOut))" }
+        Detail     = if ($ok) { "Live zero-cost PONG verified ($($probe.ElapsedMs)ms)" } else { "Stored (probe deferred: $($zeroCheck.Reason))" }
     }
 }
 
@@ -865,7 +866,17 @@ foreach ($prov in $selected) {
         }
         $newCredId = Import-ProviderApiKey -Cli $CliPath -ProviderId $prov.Id -Label $prov.Label -CleanKey $cleaned.CleanKey -ExtraArgs $ExtraCliArgs
 
-        if (-not $SkipKeyVerify) {
+        $gateRequiredEnv = $null
+        if ($prov.CostClass -eq 'google_free_tier_only' -or $prov.Id -eq 'google') {
+            $gateRequiredEnv = 'OPENCODE_GOOGLE_FREE_TIER_CONFIRMED'
+        } elseif ($prov.CostClass -eq 'dev_free_tier_only' -or $prov.Id -eq 'groq') {
+            $gateRequiredEnv = 'OPENCODE_DEV_FREE_TIERS_CONFIRMED'
+        }
+        $gateOk = (-not $gateRequiredEnv) -or ([Environment]::GetEnvironmentVariable($gateRequiredEnv) -eq 'true')
+
+        if (-not $SkipKeyVerify -and -not $gateOk) {
+            Write-Host "  [PASS] Stored $($prov.Id): $($cleaned.MaskedPreview) | Stored (live probe skipped until $gateRequiredEnv=true)" -ForegroundColor Yellow
+        } elseif (-not $SkipKeyVerify) {
             Write-Host "  [INFO] Verifying key against $($prov.SampleModel)..." -ForegroundColor Gray
             $ver = Test-StoredProviderKey -Cli $CliPath -SampleModel $prov.SampleModel -ExtraArgs $ExtraCliArgs
             if ($ver.AuthFailed) {

@@ -30,7 +30,7 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(base, prefix));
 }
 
-test("v2.9 privacy state persists atomically, prunes expired TTLs, and recovers from corrupt JSON", () => {
+test("v2.9 privacy state persists atomically, merges concurrently, prunes expired TTLs, and fails closed on corrupt JSON", () => {
   const tmp = makeTempDir("ocf-v29-priv-");
   try {
     const file = path.join(tmp, "factory-privacy.state.json");
@@ -46,14 +46,18 @@ test("v2.9 privacy state persists atomically, prunes expired TTLs, and recovers 
     assert.equal(loaded.has("ses-active"), true);
     assert.equal(loaded.has("ses-expired"), false);
 
-    // Delete/remove flow
-    loaded.delete("ses-active");
-    savePrivacyState(file, loaded, nowMs);
+    // Explicit removal deletes ONLY specified session ID
+    savePrivacyState(file, new Map([["ses-b", nowMs + DEFAULT_PRIVACY_TTL_MS]]), nowMs);
+    assert.equal(loadPrivacyState(file, nowMs).has("ses-active"), true);
+    assert.equal(loadPrivacyState(file, nowMs).has("ses-b"), true);
+
+    savePrivacyState(file, new Map(), nowMs, { removedSessionIds: new Set(["ses-active", "ses-b"]) });
     assert.equal(loadPrivacyState(file, nowMs).size, 0);
 
-    // Corrupt file fails soft to empty Map
+    // Corrupt file fails closed by throwing PrivacyStateError
     fs.writeFileSync(file, "{BROKEN_JSON");
-    assert.equal(loadPrivacyState(file, nowMs).size, 0);
+    assert.throws(() => loadPrivacyState(file, nowMs), /invalid JSON|PRIVACY_STATE_CORRUPT/i);
+    assert.equal(loadPrivacyState(file, nowMs, { throwOnCorrupt: false }).size, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

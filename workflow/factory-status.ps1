@@ -522,7 +522,7 @@ function Get-PaidEquivalentUsd {
         $basis = 'blended_total_fallback'
     }
     return [ordered]@{
-        estimatedUsd    = [Math]::Round($usd, 4)
+        estimatedUsd    = [Math]::Round($usd, 4, [System.MidpointRounding]::AwayFromZero)
         actualDbCostUsd = 0
         isEstimate      = $true
         referenceTier   = 'frontier_sonnet_reference'
@@ -594,6 +594,10 @@ $sessTotals = @{
 }
 $sessActiveModel = $null
 $sessActiveProv = $null
+$sessUsdRaw = [double]0.0
+$sessSawExact = $false
+$sessSawBlended = $false
+$sessRoleUsdRaw = @{}
 
 if ($rootSid) {
     $q = [System.Collections.Generic.Queue[string]]::new()
@@ -681,15 +685,47 @@ if ($rootSid) {
         $sessTotals.cacheReadTokens += $crT
         $sessTotals.cacheWriteTokens += $cwT
         $sessTotals.totalTokens += $totT
+
+        if (-not $sessRoleUsdRaw.ContainsKey($roleKey)) { $sessRoleUsdRaw[$roleKey] = [double]0.0 }
+        if ($compSumT -gt 0) {
+            $evUsd = ([double]$iT * 3.0 + [double]$oT * 15.0 + [double]$rT * 15.0 + [double]$crT * 0.3 + [double]$cwT * 3.75) / 1000000.0
+            $sessRoleUsdRaw[$roleKey] += $evUsd
+            $sessUsdRaw += $evUsd
+            $sessSawExact = $true
+        } elseif ($totT -gt 0) {
+            $evUsd = ([double]$totT * 0.75 * 3.0 + [double]$totT * 0.25 * 15.0) / 1000000.0
+            $sessRoleUsdRaw[$roleKey] += $evUsd
+            $sessUsdRaw += $evUsd
+            $sessSawBlended = $true
+        }
     }
 
     foreach ($rk in @($sessByRole.Keys)) {
-        $estR = Get-PaidEquivalentUsd -TokTotals $sessByRole[$rk]
-        $sessByRole[$rk].paidEquivalentUsd = if ($estR) { $estR.estimatedUsd } else { $null }
+        $sessByRole[$rk].paidEquivalentUsd = if ($sessByRole[$rk].totalTokens -gt 0) { [Math]::Round([double]$sessRoleUsdRaw[$rk], 4, [System.MidpointRounding]::AwayFromZero) } else { $null }
     }
 }
 
-$sessPaidEquiv = Get-PaidEquivalentUsd -TokTotals $sessTotals
+$sessPaidEquiv = if ($sessTotals.totalTokens -gt 0) {
+    $sessBasis = if ($sessSawExact -and $sessSawBlended) { 'mixed_event_components_and_blended' }
+        elseif ($sessSawBlended) { 'blended_total_fallback' }
+        else { 'exact_token_components' }
+    [ordered]@{
+        estimatedUsd    = [Math]::Round($sessUsdRaw, 4, [System.MidpointRounding]::AwayFromZero)
+        actualDbCostUsd = 0
+        isEstimate      = $true
+        referenceTier   = 'frontier_sonnet_reference'
+        basis           = $sessBasis
+        rates           = [ordered]@{
+            inputPer1M      = 3.0
+            outputPer1M     = 15.0
+            reasoningPer1M  = 15.0
+            cacheReadPer1M  = 0.3
+            cacheWritePer1M = 3.75
+        }
+    }
+} else {
+    $null
+}
 $sessionUsage = [ordered]@{
     sessionID          = $rootSid
     includedSessionIDs = @($sessIncludedList)
@@ -745,12 +781,13 @@ if ($aqProv -and $dailyByProv.ContainsKey($aqProv)) {
     $aqUsedSteps = [int64]$dailyByProv[$aqProv].steps
     $aqUsedTok = [int64]$dailyByProv[$aqProv].estimatedTokens
 }
+$aqEffectiveReqs = [Math]::Max($aqUsedReqs, $aqUsedSteps)
 $aqRpd = if ($aqLimits -and $aqLimits.ContainsKey('rpd') -and $aqLimits.rpd -gt 0) { [int64]$aqLimits.rpd } else { $null }
 $aqTpd = if ($aqLimits -and $aqLimits.ContainsKey('tpd') -and $aqLimits.tpd -gt 0) { [int64]$aqLimits.tpd } else { $null }
-$aqRemReqs = if ($null -ne $aqRpd) { [Math]::Max([int64]0, $aqRpd - $aqUsedReqs) } else { $null }
-$aqPctRemReqs = if ($null -ne $aqRpd) { [Math]::Round(($aqRemReqs / $aqRpd) * 100, 1) } else { $null }
+$aqRemReqs = if ($null -ne $aqRpd) { [Math]::Max([int64]0, $aqRpd - $aqEffectiveReqs) } else { $null }
+$aqPctRemReqs = if ($null -ne $aqRpd) { [Math]::Round(($aqRemReqs / $aqRpd) * 100, 1, [System.MidpointRounding]::AwayFromZero) } else { $null }
 $aqRemTok = if ($null -ne $aqTpd) { [Math]::Max([int64]0, $aqTpd - $aqUsedTok) } else { $null }
-$aqPctRemTok = if ($null -ne $aqTpd) { [Math]::Round(($aqRemTok / $aqTpd) * 100, 1) } else { $null }
+$aqPctRemTok = if ($null -ne $aqTpd) { [Math]::Round(($aqRemTok / $aqTpd) * 100, 1, [System.MidpointRounding]::AwayFromZero) } else { $null }
 
 $aqInCd = $false
 $aqCdRemSec = 0

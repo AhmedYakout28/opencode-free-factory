@@ -421,7 +421,7 @@ function Get-ProviderAdmission {
     $permanentExclusions = @(
         'axforge', 'aion', 'siliconflow-cn', 'mistral', 'huggingface',
         'ollama-cloud', 'cerebras', 'github-models', 'agy', 'kiro',
-        't3-web', 'logfare', 'sambanova'
+        't3-web', 'logfare', 'sambanova', 'modelscope', 'bothub', 'runcrate'
     )
     if ($permanentExclusions -contains $provNorm) {
         return [pscustomobject]@{ Provider = $provNorm; Status = 'Blocked'; Reason = "provider '$provNorm' is permanently excluded" }
@@ -688,23 +688,48 @@ function Get-ProbeCorrelationIds {
 
 function Test-ProbeCostContainers {
     param($Container)
-    if ($null -eq $Container -or -not ($Container -is [System.Management.Automation.PSCustomObject])) {
+    if ($null -eq $Container) {
         return [pscustomobject]@{ SawCost = $false; Valid = $true; Reason = '' }
     }
     $saw = $false
-    if ($Container.PSObject.Properties['cost']) {
-        $saw = $true
-        if (-not (Test-StrictNumericZero -Value $Container.cost)) {
-            return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
-        }
-    }
-    foreach ($nf in @('part', 'usage', 'info', 'metadata', 'model')) {
-        if (-not $Container.PSObject.Properties[$nf]) { continue }
-        $sub = $Container.$nf
-        if ($null -ne $sub -and ($sub -is [System.Management.Automation.PSCustomObject]) -and $sub.PSObject.Properties['cost']) {
-            $saw = $true
-            if (-not (Test-StrictNumericZero -Value $sub.cost)) {
-                return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    $stack.Push($Container)
+    $depth = 0
+    while ($stack.Count -gt 0 -and $depth -lt 256) {
+        $depth++
+        $cur = $stack.Pop()
+        if ($null -eq $cur -or $cur -is [string] -or $cur -is [ValueType]) { continue }
+        if ($cur -is [System.Management.Automation.PSCustomObject]) {
+            foreach ($prop in $cur.PSObject.Properties) {
+                $pName = [string]$prop.Name
+                $pVal = $prop.Value
+                if ($pName -ieq 'cost') {
+                    $saw = $true
+                    if (-not (Test-StrictNumericZero -Value $pVal)) {
+                        return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
+                    }
+                } elseif ($null -ne $pVal -and -not ($pVal -is [string]) -and -not ($pVal -is [ValueType])) {
+                    $stack.Push($pVal)
+                }
+            }
+        } elseif ($cur -is [System.Collections.IDictionary]) {
+            foreach ($dk in $cur.Keys) {
+                $kName = [string]$dk
+                $kVal = $cur[$dk]
+                if ($kName -ieq 'cost') {
+                    $saw = $true
+                    if (-not (Test-StrictNumericZero -Value $kVal)) {
+                        return [pscustomobject]@{ SawCost = $true; Valid = $false; Reason = 'invalid_or_nonzero_cost' }
+                    }
+                } elseif ($null -ne $kVal -and -not ($kVal -is [string]) -and -not ($kVal -is [ValueType])) {
+                    $stack.Push($kVal)
+                }
+            }
+        } elseif ($cur -is [System.Collections.IEnumerable]) {
+            foreach ($item in $cur) {
+                if ($null -ne $item -and -not ($item -is [string]) -and -not ($item -is [ValueType])) {
+                    $stack.Push($item)
+                }
             }
         }
     }
@@ -736,7 +761,7 @@ function Test-LiveProbeZeroCostResult {
     $candSlug = if ($candParts.Count -gt 1) { $candParts[1].Trim() } else { '' }
     $candSlugCanon = ConvertTo-CanonicalModelAlias -ModelRef $candSlug
 
-    $nonZeroCostTokenRe = '"cost"\s*:\s*[-+]?(?:0*[1-9]\d*(?:\.\d+)?|0*\.0*[1-9]\d*)(?:[eE][-+]?\d+)?'
+    $nonZeroCostTokenRe = '"cost"\s*:\s*"?\s*[-+]?(?:0*[1-9]\d*(?:\.\d+)?|0*\.0*[1-9]\d*)(?:[eE][-+]?\d+)?\s*"?'
     $pongEvents = [System.Collections.Generic.List[object]]::new()
     $finishEvents = [System.Collections.Generic.List[object]]::new()
     $sawCostField = $false
@@ -868,8 +893,11 @@ function Test-LiveProbeZeroCostResult {
             })
         }
 
-        # Authoritative completion & zero-cost proof ONLY from step_finish event with strict numeric zero cost
+        # Authoritative completion & zero-cost proof ONLY from assistant step_finish event with strict numeric zero cost
         if ($evtType -eq 'step_finish') {
+            if ($isNonAssistant) {
+                return [pscustomobject]@{ Valid = $false; Reason = 'non_assistant_finish' }
+            }
             $hasFinishZeroCost = $false
             if ($partObj -and $partObj.PSObject.Properties['cost'] -and (Test-StrictNumericZero -Value $partObj.cost)) {
                 $hasFinishZeroCost = $true
@@ -1687,7 +1715,11 @@ function Test-ZeroCostNode {
         return ($d -eq 0.0)
     }
 
+    $strictCostKeys = @('input', 'output', 'cache_read', 'cache_write', 'cost', 'reasoning')
     if ($Node -is [System.Collections.IDictionary]) {
+        if ($Node.Count -eq 0 -and ($strictCostKeys -contains $ParentKey)) {
+            return $false
+        }
         foreach ($k in $Node.Keys) {
             $ks = [string]$k
             $v = $Node[$k]
@@ -1715,6 +1747,9 @@ function Test-ZeroCostNode {
     }
 
     if ($Node -is [pscustomobject]) {
+        if (@($Node.PSObject.Properties).Count -eq 0 -and ($strictCostKeys -contains $ParentKey)) {
+            return $false
+        }
         foreach ($p in $Node.PSObject.Properties) {
             $ks = $p.Name
             $v = $p.Value
@@ -1763,19 +1798,28 @@ function Test-ZeroCostMetadata {
         return $false
     }
 
+    $inVal = $null
+    $outVal = $null
     $hasInput = $false
     $hasOutput = $false
     if ($CostObj -is [System.Collections.IDictionary]) {
         $hasInput = $CostObj.Contains('input') -and ($null -ne $CostObj['input'])
         $hasOutput = $CostObj.Contains('output') -and ($null -ne $CostObj['output'])
+        if ($hasInput) { $inVal = $CostObj['input'] }
+        if ($hasOutput) { $outVal = $CostObj['output'] }
     } elseif ($CostObj -is [pscustomobject]) {
         $ip = $CostObj.PSObject.Properties['input']
         $op = $CostObj.PSObject.Properties['output']
         $hasInput = ($null -ne $ip) -and ($null -ne $ip.Value)
         $hasOutput = ($null -ne $op) -and ($null -ne $op.Value)
+        if ($hasInput) { $inVal = $ip.Value }
+        if ($hasOutput) { $outVal = $op.Value }
     }
 
     if (-not $hasInput -or -not $hasOutput) {
+        return $false
+    }
+    if (-not (Test-StrictNumericZero -Value $inVal) -or -not (Test-StrictNumericZero -Value $outVal)) {
         return $false
     }
 

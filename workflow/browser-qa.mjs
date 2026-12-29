@@ -1541,8 +1541,22 @@ async function main() {
   }
 }
 
-const isMainModule =
-  Boolean(process.argv[1]) && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1]);
+function resolveRealPathSafe(filePath) {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
+const isMainModule = (() => {
+  if (!process.argv[1]) return false;
+  const selfReal = resolveRealPathSafe(fileURLToPath(import.meta.url));
+  const argReal = resolveRealPathSafe(process.argv[1]);
+  return process.platform === 'win32'
+    ? selfReal.toLowerCase() === argReal.toLowerCase()
+    : selfReal === argReal;
+})();
 
 if (isMainModule) {
   await main();
