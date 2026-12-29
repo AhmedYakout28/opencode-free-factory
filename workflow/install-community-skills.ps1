@@ -210,6 +210,36 @@ $catalog = @(
         Note     = 'Browser E2E automation beyond smoke checks'
     },
     [pscustomobject]@{
+        Id       = 'clean-code-guard'
+        Name     = 'clean-code-guard'
+        Repo     = 'amElnagdy/guard-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/clean-code-guard'
+        Pack     = 'CoreQuality'
+        Category = 'Audit'
+        Note     = 'On-Demand for auditor: Clean Code, SOLID, DRY, KISS, YAGNI & AI failure-mode checks'
+    },
+    [pscustomobject]@{
+        Id       = 'test-guard'
+        Name     = 'test-guard'
+        Repo     = 'amElnagdy/guard-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/test-guard'
+        Pack     = 'CoreQuality'
+        Category = 'Audit'
+        Note     = 'On-Demand for auditor: Behavioral test quality gate preventing bloated or tautological tests'
+    },
+    [pscustomobject]@{
+        Id       = 'docs-guard'
+        Name     = 'docs-guard'
+        Repo     = 'amElnagdy/guard-skills'
+        Branch   = 'main'
+        Subpath  = 'skills/docs-guard'
+        Pack     = 'QADocs'
+        Category = 'Audit'
+        Note     = 'On-Demand for auditor: Verifies doc claims, symbols, flags, and samples against real code'
+    },
+    [pscustomobject]@{
         Id       = 'humanizer'
         Name     = 'humanizer'
         Repo     = 'blader/humanizer'
