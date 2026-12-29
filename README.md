@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/logo.svg" alt="OpenCode Free Factory" width="760" />
+</p>
+
 # OpenCode Free Factory v2.9
 
 > **Free models, with proof — not promises.**
@@ -100,6 +104,15 @@ flowchart TD
     CD -->|"Pre-empt child sessions"| R
     FB --> POOL["Zero-Billing Cloud Pool (opencode/*-free, openrouter/*:free, kilo, nvidia, tokenharbor, inferx, cohere, zai)"]
 ```
+
+### Codebase Knowledge Graph (`Graphify` & `Obsidian`)
+
+> Generated directly from AST analysis via `graphify update .` and `graphify export obsidian --dir graphify-out/obsidian` — **`1,004` nodes · `2,098` edges · `73` communities** centered on `plugins/factory-auto-router.js` (`degree: 140`).
+
+| Interactive `Graphify` Map (`graph.html`) | Exported `Obsidian` Graph View (`1,077` notes) |
+| :---: | :---: |
+| ![Graphify architecture map centered on factory-auto-router.js](./assets/graphify-architecture.jpg) | ![Obsidian knowledge graph export of OpenCode Free Factory](./assets/obsidian-knowledge-graph.jpg) |
+| `plugins/factory-auto-router.js` hub, error boundaries & 73 color-coded communities | Full Obsidian vault + `graph.canvas` (`1,077` linked Markdown notes) |
 
 ---
 
