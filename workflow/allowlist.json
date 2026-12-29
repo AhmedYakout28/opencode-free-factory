@@ -92,7 +92,8 @@
                                    "amd-tokenlab/MiniCPM-V-4.7-1B":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
                                    "amd-tokenlab/MiniCPM5-2B":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
                                    "kilo/liquid/lfm-3-1.7b:free":  "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
-                                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  "Excluded in v2.6.9: NVIDIA NIM returns HTTP 404 Function Not found for account; use nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b or inferall/openrouter equivalents"
+                                   "nvidia/nvidia/nemotron-3-ultra-550b-a55b":  "Excluded in v2.6.9: NVIDIA NIM returns HTTP 404 Function Not found for account; use nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b or inferall/openrouter equivalents",
+                                   "nvidia/mistralai/mistral-large-4-1t-a52b":  "Removed from upstream OpenCode live catalog (2026-12-29)"
                                },
     "presets":  {
                     "strict-free-no-copilot":  {
@@ -807,24 +808,6 @@
                                                                                                     "external_billing_status":  "UNVERIFIED_EXTERNAL_BILLING"
                                                                                                 }
                                                                      },
-                   "nvidia/mistralai/mistral-large-4-1t-a52b":  {
-                                                                    "cost_class":  "zero_billing",
-                                                                    "tier":  2,
-                                                                    "family":  "mistral",
-                                                                    "efficiency":  "medium",
-                                                                    "role_scores":  {
-                                                                                        "maestro":  80,
-                                                                                        "executor":  80,
-                                                                                        "auditor":  80
-                                                                                    },
-                                                                    "score_provenance":  {
-                                                                                             "type":  "published_benchmark_plus_heuristic",
-                                                                                             "published_benchmark":  "Mistral Large 4 up to ~77.6% SWE-bench Verified class (published Mistral card)",
-                                                                                             "live_probe":  "PONG verified (10759ms, cost=0)",
-                                                                                             "role_score_basis":  "heuristic_routing_weight_not_measured_benchmark"
-                                                                                         },
-                                                                    "notes":  "Auto-synced \u0026 live-verified $0/0 tool-call model (10759ms)"
-                                                                },
                    "openrouter/nvidia/nemotron-3.5-lightning:free":  {
                                                                          "cost_class":  "zero_billing",
                                                                          "tier":  2,
