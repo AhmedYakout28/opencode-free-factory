@@ -581,6 +581,7 @@ export function selectOptimalRoute({
   cooldownMap = null,
   nowMs = Date.now(),
   isPreempt = false,
+  excludeFamilies = [],
   excludeFamily = "",
   adaptiveMetrics = null,
   keyPoolByProvider = null,
@@ -699,6 +700,14 @@ export function selectOptimalRoute({
   }
 
   if (candidates.length === 0) {
+    const privEnabled = String(env && env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
+    if (privEnabled && excludedCounts.privacyMode > 0) {
+      throw new AdmissionBlockedError(
+        "PRIVACY_MODE_BLOCKED",
+        `No privacy-safe models (trains_on_data=false) available for preset '${presetName}' and role '${role}'`,
+        { phase: "select_optimal_route" }
+      );
+    }
     throw new Error(`No eligible models found for preset '${presetName}' and role '${role}'`);
   }
 
@@ -765,12 +774,20 @@ export function selectOptimalRoute({
   const nonAutoCandidates = activeCandidates.filter((c) => !c.isAutoRouter);
   let pool = nonAutoCandidates.length > 0 ? nonAutoCandidates : activeCandidates;
 
-  if (excludeFamily) {
-    const excl = String(excludeFamily).trim().toLowerCase();
-    const diffFamily = pool.filter((c) => !c.family || c.family !== excl);
-    if (diffFamily.length > 0) {
-      excludedCounts.sameFamily = pool.length - diffFamily.length;
-      pool = diffFamily;
+  const avoidList = [];
+  for (const rawFam of [...(Array.isArray(excludeFamilies) ? excludeFamilies : []), excludeFamily]) {
+    const f = typeof rawFam === "string" ? rawFam.trim().toLowerCase() : "";
+    if (f && !avoidList.includes(f)) avoidList.push(f);
+  }
+  if (avoidList.length > 0) {
+    for (let k = avoidList.length; k >= 1; k--) {
+      const blocked = new Set(avoidList.slice(0, k));
+      const diffFamily = pool.filter((c) => !c.family || !blocked.has(c.family));
+      if (diffFamily.length > 0) {
+        excludedCounts.sameFamily = pool.length - diffFamily.length;
+        pool = diffFamily;
+        break;
+      }
     }
   }
 
@@ -1035,18 +1052,21 @@ export default {
         recentStepCompletions: new Map(),
         pluginInitiatedSwitches: new Map(),
         recentAutoRestores: new Map(),
+        activeBackgroundChildren: new Map(),
       };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
     } else {
       if (!sharedDedup.recentStepCompletions) sharedDedup.recentStepCompletions = new Map();
       if (!sharedDedup.pluginInitiatedSwitches) sharedDedup.pluginInitiatedSwitches = new Map();
       if (!sharedDedup.recentAutoRestores) sharedDedup.recentAutoRestores = new Map();
+      if (!sharedDedup.activeBackgroundChildren) sharedDedup.activeBackgroundChildren = new Map();
     }
     const recentCooldownRecords = sharedDedup.recentCooldownRecords;
     const recentDispatches = sharedDedup.recentDispatches;
     const recentStepCompletions = sharedDedup.recentStepCompletions;
     const pluginInitiatedSwitches = sharedDedup.pluginInitiatedSwitches;
     const recentAutoRestores = sharedDedup.recentAutoRestores;
+    const activeBackgroundChildren = sharedDedup.activeBackgroundChildren;
     const pruneSharedSwitchMap = (map, nowMs) => {
       if (map.size > 256) {
         for (const [k, v] of map.entries()) {
@@ -1076,13 +1096,67 @@ export default {
     const autoPendingRestoreFrom = new Map();
     const lastAutoSelectedAt = new Map();
     const privateSessions = new Set();
-    const getSessionEnv = (sessionID) =>
-      sessionID && privateSessions.has(sessionID)
-        ? { ...process.env, OPENCODE_PRIVACY_MODE: "true" }
-        : process.env;
     const inheritedAutoChildren = new Map();
     const childToParentSession = new Map();
-    const sessionLastExecutorFamily = new Map();
+    const sessionRoleFamilies = new Map();
+    const isSessionPrivate = (sessionID) => {
+      if (!sessionID) return false;
+      if (privateSessions.has(sessionID)) return true;
+      const inherited = inheritedAutoChildren.get(sessionID);
+      const parentId =
+        childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || "";
+      return Boolean(parentId && privateSessions.has(parentId));
+    };
+    const getSessionEnv = (sessionID) =>
+      isSessionPrivate(sessionID)
+        ? { ...process.env, OPENCODE_PRIVACY_MODE: "true" }
+        : process.env;
+    const recordRoleFamily = (sessionID, agentOrRole, familyOrBaseId, allowlist) => {
+      if (!sessionID || !familyOrBaseId) return;
+      const role = mapAgentToRole(agentOrRole || "build");
+      if (role !== "maestro" && role !== "executor" && role !== "auditor") return;
+      let fam = "";
+      const raw = String(familyOrBaseId).trim();
+      if (raw && !raw.includes("/") && !raw.includes("#")) {
+        fam = raw.toLowerCase();
+      } else if (raw && allowlist) {
+        try {
+          const meta = resolveAllowlistModelMeta(allowlist, raw);
+          if (meta && meta.family) fam = String(meta.family).trim().toLowerCase();
+        } catch {}
+      }
+      if (!fam) return;
+      const setOn = (sid) => {
+        if (!sid) return;
+        const cur = sessionRoleFamilies.get(sid) || {};
+        cur[role] = fam;
+        sessionRoleFamilies.set(sid, cur);
+      };
+      setOn(sessionID);
+      const inherited = inheritedAutoChildren.get(sessionID);
+      const parentId =
+        childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || "";
+      if (parentId) setOn(parentId);
+    };
+    const getExcludedFamiliesForSession = (sessionID, agentOrRole) => {
+      if (!sessionID) return [];
+      const role = mapAgentToRole(agentOrRole || "build");
+      if (role !== "auditor" && role !== "executor") return [];
+      const inherited = inheritedAutoChildren.get(sessionID);
+      const rootId =
+        childToParentSession.get(sessionID) || (inherited && inherited.parentSessionID) || sessionID;
+      const merged = {
+        ...(sessionRoleFamilies.get(rootId) || {}),
+        ...(sessionRoleFamilies.get(sessionID) || {}),
+      };
+      if (role === "auditor") {
+        const out = [];
+        if (merged.executor) out.push(merged.executor);
+        if (merged.maestro && !out.includes(merged.maestro)) out.push(merged.maestro);
+        return out;
+      }
+      return merged.maestro ? [merged.maestro] : [];
+    };
     const fallbackSessions = new Map();
     const sessionBindings = new Map();
     const sessionSelectedKeys = new Map();
@@ -1120,7 +1194,13 @@ export default {
       privateSessions.delete(sessionID);
       inheritedAutoChildren.delete(sessionID);
       childToParentSession.delete(sessionID);
-      sessionLastExecutorFamily.delete(sessionID);
+      sessionRoleFamilies.delete(sessionID);
+      activeBackgroundChildren.delete(sessionID);
+      for (const [cid, entry] of [...activeBackgroundChildren.entries()]) {
+        if (entry && entry.parentSessionID === sessionID) {
+          activeBackgroundChildren.delete(cid);
+        }
+      }
       sessionBindings.delete(sessionID);
       sessionSelectedKeys.delete(sessionID);
       const prefix = `${sessionID}::`;
@@ -1422,9 +1502,37 @@ export default {
       return null;
     };
 
+    const hasActiveBackgroundChildren = (parentId) => {
+      if (!parentId) return false;
+      const nowMs = Date.now();
+      for (const [cid, entry] of [...activeBackgroundChildren.entries()]) {
+        if (!entry || nowMs - (Number(entry.startedAtMs) || 0) >= readOnlySlotTtlMs) {
+          activeBackgroundChildren.delete(cid);
+          continue;
+        }
+        if (entry.parentSessionID === parentId) return true;
+      }
+      for (const entry of activeReadOnlySubagents.values()) {
+        if (
+          entry &&
+          entry.parentSessionID === parentId &&
+          nowMs - (Number(entry.startedAtMs) || 0) < readOnlySlotTtlMs
+        ) {
+          return true;
+        }
+      }
+      for (const lease of backgroundExecutorLeases.values()) {
+        if (lease && lease.parentSessionID === parentId) return true;
+      }
+      return false;
+    };
+
     const releaseReadOnlyByChild = (childId) => {
       if (!childId) return false;
       let removed = false;
+      if (activeBackgroundChildren.delete(childId)) {
+        removed = true;
+      }
       for (const [slotId, entry] of activeReadOnlySubagents.entries()) {
         if (entry && entry.childSessionID === childId) {
           activeReadOnlySubagents.delete(slotId);
@@ -1599,6 +1707,12 @@ export default {
           executorGuard.release(lease.leaseId);
           if (lease.childSessionID) {
             backgroundExecutorLeases.delete(lease.childSessionID);
+            activeBackgroundChildren.delete(lease.childSessionID);
+          }
+          if (Array.isArray(sessionKeys)) {
+            for (const sk of sessionKeys) {
+              if (typeof sk === "string" && sk) activeBackgroundChildren.delete(sk);
+            }
           }
         }
       })();
@@ -2123,6 +2237,7 @@ export default {
               env: getSessionEnv(sessionID),
               keyPoolByProvider: dispatchKeyPools,
               keyCursorByProvider: providerKeyCursor,
+              excludeFamilies: getExcludedFamiliesForSession(sessionID, st.agent),
             });
             if (!replan.success) {
               st.pending = null;
@@ -2235,18 +2350,7 @@ export default {
             autoSessions.set(sessionID, chosen.baseId);
           }
           st.watchdogBudget = null;
-          if (mapAgentToRole(st.agent) === "executor") {
-            try {
-              const fbMeta = resolveAllowlistModelMeta(dispatchStateCfg.allowlist, chosen.baseId);
-              if (fbMeta && fbMeta.family) {
-                sessionLastExecutorFamily.set(sessionID, fbMeta.family);
-                const parentSess = childToParentSession.get(sessionID);
-                if (parentSess) {
-                  sessionLastExecutorFamily.set(parentSess, fbMeta.family);
-                }
-              }
-            } catch {}
-          }
+          recordRoleFamily(sessionID, st.agent, chosen.baseId, dispatchStateCfg.allowlist);
           st.pending = null;
           st.active = false;
           st.awaitingExecution = true;
@@ -2390,6 +2494,7 @@ export default {
           env: getSessionEnv(sessionID),
           keyPoolByProvider: timeoutKeyPools,
           keyCursorByProvider: providerKeyCursor,
+          excludeFamilies: getExcludedFamiliesForSession(sessionID, st.agent),
         });
 
         if (plan.success) {
@@ -2412,6 +2517,8 @@ export default {
 
     const restoreAutoBadgeIfSticky = (sessionID) => {
       if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
+      if (childToParentSession.has(sessionID)) return;
+      if (hasActiveBackgroundChildren(sessionID)) return;
       const activeSt = fallbackSessions.get(sessionID);
       if (activeSt && (activeSt.dispatch || activeSt.pending || activeSt.awaitingExecution)) return;
       const nowMs = Date.now();
@@ -2589,6 +2696,7 @@ export default {
             env: getSessionEnv(input.sessionID),
             keyPoolByProvider: retryKeyPools,
             keyCursorByProvider: providerKeyCursor,
+            excludeFamilies: getExcludedFamiliesForSession(input.sessionID, st.agent),
           });
 
           if (plan.success) {
@@ -2835,6 +2943,7 @@ export default {
                     cooldownMap,
                     nowMs,
                     isPreempt: true,
+                    excludeFamilies: getExcludedFamiliesForSession(input.sessionID, activeAgentAdm),
                     keyPoolByProvider: admKeyPools,
                     keyCursorByProvider: providerKeyCursor,
                   });
@@ -2875,6 +2984,7 @@ export default {
                 if (st) {
                   st.currentModel = replacement.variant ? `${replacement.baseId}#${replacement.variant}` : replacement.baseId;
                 }
+                recordRoleFamily(input.sessionID, activeAgentAdm, replacement.family || replacement.baseId, admState.allowlist);
                 appendAutoLog(configRoot, {
                   event: "admission_preempt",
                   sessionID: input.sessionID,
@@ -2888,9 +2998,13 @@ export default {
               }
             }
             const { text, fileCount } = extractPromptText(input.prompt);
+            const staticAgent = (session && session.agent) || "";
+            if (curBase) {
+              recordRoleFamily(input.sessionID, staticAgent, curBase, admState.allowlist);
+            }
             const supportedVariants = curBase ? availableModels.get(curBase) : null;
             const adaptive = resolveAdaptiveExecutorEffort({
-              agent: (session && session.agent) || "",
+              agent: staticAgent,
               promptText: text,
               fileCount,
               currentModel: curModel,
@@ -2931,10 +3045,6 @@ export default {
           const promptKeyPools = buildSafeKeyPoolMap(allowlist);
           const { text, fileCount } = extractPromptText(input.prompt);
           const activeAgent = (session && session.agent) || (inheritedAuto && inheritedAuto.agent) || "build";
-          const parentExecFamily =
-            inheritedAuto && inheritedAuto.parentSessionID
-              ? sessionLastExecutorFamily.get(inheritedAuto.parentSessionID) || ""
-              : sessionLastExecutorFamily.get(input.sessionID) || "";
           const adaptiveMetrics = getCachedAdaptiveMetrics(nowMs);
           const skillPlan = recommendSkillsForDispatch({
             agentName: activeAgent,
@@ -2954,7 +3064,7 @@ export default {
             cooldownMap,
             nowMs,
             isPreempt: isCooledPreempt,
-            excludeFamily: mapAgentToRole(activeAgent) === "auditor" ? parentExecFamily : "",
+            excludeFamilies: getExcludedFamiliesForSession(input.sessionID, activeAgent),
             adaptiveMetrics,
             keyPoolByProvider: promptKeyPools,
             keyCursorByProvider: providerKeyCursor,
@@ -2992,11 +3102,8 @@ export default {
             st.currentModel = route.variant ? `${route.baseId}#${route.variant}` : route.baseId;
             st.watchdogBudget = null;
           }
-          if (route.role === "executor" && route.family) {
-            sessionLastExecutorFamily.set(input.sessionID, route.family);
-            if (inheritedAuto && inheritedAuto.parentSessionID) {
-              sessionLastExecutorFamily.set(inheritedAuto.parentSessionID, route.family);
-            }
+          if (route.family || route.baseId) {
+            recordRoleFamily(input.sessionID, route.role || activeAgent, route.family || route.baseId, allowlist);
           }
 
           if (isCooledPreempt) {
@@ -3115,10 +3222,78 @@ export default {
             }
           }
         }
+        const existingSt = fallbackSessions.get(event.sessionID);
+        const autoBase = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
+        let ctxModelBase = "";
+        const rawCtxModel = event.model ? formatModelRef(event.model) : (existingSt && existingSt.currentModel) || "";
+        if (rawCtxModel) {
+          try {
+            ctxModelBase = parseModelRef(rawCtxModel).baseId;
+          } catch {}
+        }
+        const ctxInherited = inheritedAutoChildren.get(event.sessionID);
+        let resolvedCtxModel = event.model ? formatModelRef(event.model) : "";
+        if (ctxModelBase === autoBase || ctxInherited) {
+          const ctxNowMs = Date.now();
+          syncDiskCooldowns(ctxNowMs);
+          const ctxStateCfg = readFactoryState(configRoot, projectDir);
+          const ctxAgent = event.agent || (ctxInherited && ctxInherited.agent) || (existingSt && existingSt.agent) || "build";
+          const ctxEnv = getSessionEnv(event.sessionID);
+          const ctxKeyPools = buildSafeKeyPoolMap(ctxStateCfg.allowlist);
+          const ctxRoute = selectOptimalRoute({
+            agent: ctxAgent,
+            promptText: "",
+            allowlist: ctxStateCfg.allowlist,
+            activePreset: ctxStateCfg.activePreset,
+            env: ctxEnv,
+            availableModels: availableModels.size > 0 ? availableModels : null,
+            cooldownMap,
+            nowMs: ctxNowMs,
+            excludeFamilies: getExcludedFamiliesForSession(event.sessionID, ctxAgent),
+            keyPoolByProvider: ctxKeyPools,
+            keyCursorByProvider: providerKeyCursor,
+          });
+          const ctxTarget = ctxRoute.variant
+            ? { providerID: ctxRoute.providerID, id: ctxRoute.id, variant: ctxRoute.variant }
+            : { providerID: ctxRoute.providerID, id: ctxRoute.id };
+          const ctxPoolLen = (ctxKeyPools.get(ctxRoute.providerID) || []).length;
+          if (ctxRoute.selectedKeyId && ctxPoolLen > 1 && Number.isFinite(Number(ctxRoute.selectedKeyIndex))) {
+            providerKeyCursor.set(ctxRoute.providerID, (Number(ctxRoute.selectedKeyIndex) + 1) % ctxPoolLen);
+          }
+          recentAutoRestores.delete(event.sessionID);
+          await safeSwitchModel({
+            sessionID: event.sessionID,
+            model: ctxTarget,
+            phase: "context_auto_resolve",
+            isPrimary: true,
+            activePresetOverride:
+              ctxRoute.preset === "strict-free-no-copilot" && ctxRoute.preset !== ctxStateCfg.activePreset
+                ? "strict-free-no-copilot"
+                : null,
+            selectedKey: ctxRoute.selectedKeyId
+              ? { keyId: ctxRoute.selectedKeyId, keyIndex: ctxRoute.selectedKeyIndex, poolLen: ctxPoolLen, advanceCursor: false }
+              : null,
+            clearKeyIfUnpooled: ctxRoute.selectedKeyId ? false : "always",
+            throwOnBlock: true,
+          });
+          autoSessions.set(event.sessionID, ctxRoute.baseId);
+          if (ctxInherited) inheritedAutoChildren.delete(event.sessionID);
+          recordRoleFamily(event.sessionID, ctxRoute.role || ctxAgent, ctxRoute.family || ctxRoute.baseId, ctxStateCfg.allowlist);
+          event.model = typeof event.model === "string" ? ctxRoute.baseId : ctxTarget;
+          resolvedCtxModel = ctxRoute.variant ? `${ctxRoute.baseId}#${ctxRoute.variant}` : ctxRoute.baseId;
+          appendAutoLog(configRoot, {
+            event: "context_auto_resolved",
+            sessionID: event.sessionID,
+            agent: ctxAgent,
+            role: ctxRoute.role,
+            provider: ctxRoute.providerID,
+            target: resolvedCtxModel,
+          });
+        }
         const st = getSessionState(
           event.sessionID,
           event.agent || "build",
-          event.model ? formatModelRef(event.model) : ""
+          resolvedCtxModel
         );
         st.cancelled = false;
         st.active = true;
@@ -3208,6 +3383,119 @@ export default {
         }
 
         const reqEnv = getSessionEnv(event.sessionID);
+        const autoBaseForReq = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
+        let explicitModelBase = "";
+        if (explicitModelRef) {
+          try {
+            explicitModelBase = parseModelRef(explicitModelRef).baseId;
+          } catch {}
+        }
+        if (explicitModelBase === autoBaseForReq) {
+          const reqAgent =
+            (typeof event.agent === "string" && event.agent.trim()) ||
+            (stForReq && stForReq.agent) ||
+            (inheritedAutoChildren.get(event.sessionID) && inheritedAutoChildren.get(event.sessionID).agent) ||
+            "build";
+          const reqKeyPools = buildSafeKeyPoolMap(allowlist);
+          let resolvedRoute = null;
+          let resolveErr = null;
+          try {
+            resolvedRoute = selectOptimalRoute({
+              agent: reqAgent,
+              promptText: "",
+              allowlist,
+              activePreset,
+              env: reqEnv,
+              availableModels: availableModels.size > 0 ? availableModels : null,
+              cooldownMap,
+              nowMs: Date.now(),
+              excludeFamilies: getExcludedFamiliesForSession(event.sessionID, reqAgent),
+              keyPoolByProvider: reqKeyPools,
+              keyCursorByProvider: providerKeyCursor,
+            });
+          } catch (err) {
+            resolveErr = err;
+          }
+          const resolvedAdm = resolvedRoute
+            ? validateRuntimeModelAdmission(resolvedRoute.baseId, {
+                allowlist,
+                activePreset,
+                env: reqEnv,
+                isPrimary: false,
+                availableModels: availableModels.size > 0 ? availableModels : null,
+              })
+            : {
+                valid: false,
+                code:
+                  String(reqEnv.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true"
+                    ? "PRIVACY_MODE_BLOCKED"
+                    : (resolveErr && resolveErr.code) || "MODEL_NOT_ALLOWLISTED",
+                reason:
+                  (resolveErr && resolveErr.message) ||
+                  `No admitted model available to resolve '${autoBaseForReq}'`,
+              };
+          if (!resolvedRoute || !resolvedAdm.valid) {
+            stripAuthHeaders();
+            appendAutoLog(configRoot, {
+              event: "model_request_admission_blocked",
+              phase: "model_request",
+              sessionID: event.sessionID,
+              model: explicitModelRef,
+              code: resolvedAdm.code,
+              error: resolvedAdm.reason,
+            });
+            throw new AdmissionBlockedError(resolvedAdm.code, resolvedAdm.reason, {
+              phase: "model_request",
+              model: explicitModelRef,
+            });
+          }
+          const reqTarget = resolvedRoute.variant
+            ? { providerID: resolvedRoute.providerID, id: resolvedRoute.id, variant: resolvedRoute.variant }
+            : { providerID: resolvedRoute.providerID, id: resolvedRoute.id };
+          event.providerID = resolvedRoute.providerID;
+          event.model =
+            typeof event.model === "string"
+              ? resolvedRoute.baseId
+              : {
+                  ...(event.model && typeof event.model === "object" ? event.model : {}),
+                  ...reqTarget,
+                };
+          explicitModelRef = resolvedRoute.variant
+            ? `${resolvedRoute.baseId}#${resolvedRoute.variant}`
+            : resolvedRoute.baseId;
+          autoSessions.set(event.sessionID, resolvedRoute.baseId);
+          inheritedAutoChildren.delete(event.sessionID);
+          recordRoleFamily(event.sessionID, resolvedRoute.role || reqAgent, resolvedRoute.family || resolvedRoute.baseId, allowlist);
+          if (stForReq) stForReq.currentModel = explicitModelRef;
+          const reqPoolLen = (reqKeyPools.get(resolvedRoute.providerID) || []).length;
+          if (resolvedRoute.selectedKeyId && reqPoolLen > 1 && Number.isFinite(Number(resolvedRoute.selectedKeyIndex))) {
+            providerKeyCursor.set(resolvedRoute.providerID, (Number(resolvedRoute.selectedKeyIndex) + 1) % reqPoolLen);
+          }
+          recentAutoRestores.delete(event.sessionID);
+          void safeSwitchModel({
+            sessionID: event.sessionID,
+            model: reqTarget,
+            phase: "model_request_auto_resolve",
+            isPrimary: true,
+            activePresetOverride:
+              resolvedRoute.preset === "strict-free-no-copilot" && resolvedRoute.preset !== activePreset
+                ? "strict-free-no-copilot"
+                : null,
+            selectedKey: resolvedRoute.selectedKeyId
+              ? { keyId: resolvedRoute.selectedKeyId, keyIndex: resolvedRoute.selectedKeyIndex, poolLen: reqPoolLen, advanceCursor: false }
+              : null,
+            clearKeyIfUnpooled: resolvedRoute.selectedKeyId ? false : "always",
+            throwOnBlock: false,
+          }).catch(() => {});
+          appendAutoLog(configRoot, {
+            event: "model_request_auto_resolved",
+            sessionID: event.sessionID,
+            agent: reqAgent,
+            role: resolvedRoute.role,
+            provider: resolvedRoute.providerID,
+            target: explicitModelRef,
+          });
+        }
         if (explicitModelRef) {
           const adm = validateRuntimeModelAdmission(explicitModelRef, {
             allowlist,
@@ -3800,6 +4088,7 @@ export default {
                         env: getSessionEnv(sessionID),
                         keyPoolByProvider: failKeyPools,
                         keyCursorByProvider: providerKeyCursor,
+                        excludeFamilies: getExcludedFamiliesForSession(sessionID, st.agent),
                       });
                       if (plan.success) {
                         st.pending = plan;
@@ -4216,6 +4505,9 @@ export default {
                     childSessionID = cid;
                     if (sessId) {
                       childToParentSession.set(childSessionID, sessId);
+                      if (isSessionPrivate(sessId)) {
+                        privateSessions.add(childSessionID);
+                      }
                     }
                     const parentIsAuto = Boolean(
                       (sessId && (autoSessions.has(sessId) || inheritedAutoChildren.has(sessId))) ||
@@ -4389,9 +4681,17 @@ export default {
                       if (!lease.isFollowUp) {
                         backgroundExecutorLeases.set(childSessionID, lease);
                       }
+                      activeBackgroundChildren.set(childSessionID, {
+                        parentSessionID: sessId,
+                        startedAtMs: Date.now(),
+                      });
                     }
                     if (readOnlySlotId && isBgRunning && childSessionID) {
                       handedOffBackgroundReadOnly = true;
+                      activeBackgroundChildren.set(childSessionID, {
+                        parentSessionID: sessId,
+                        startedAtMs: Date.now(),
+                      });
                     }
                     return result;
                   } catch (err) {
@@ -4439,7 +4739,11 @@ export default {
       }
       controller.abort();
       for (const lease of [...backgroundExecutorLeases.values()]) {
+        if (lease && lease.childSessionID) activeBackgroundChildren.delete(lease.childSessionID);
         await finalizeLease(lease, [], "interrupted");
+      }
+      for (const entry of activeReadOnlySubagents.values()) {
+        if (entry && entry.childSessionID) activeBackgroundChildren.delete(entry.childSessionID);
       }
       const active = executorGuard.getActiveLease();
       if (active) {
@@ -4457,7 +4761,7 @@ export default {
       privateSessions.clear();
       inheritedAutoChildren.clear();
       childToParentSession.clear();
-      sessionLastExecutorFamily.clear();
+      sessionRoleFamilies.clear();
       sessionBindings.clear();
       sessionSelectedKeys.clear();
       providerKeyCursor.clear();

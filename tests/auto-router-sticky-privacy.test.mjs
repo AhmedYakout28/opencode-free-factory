@@ -996,3 +996,507 @@ test("54c: background auditor NVIDIA NIM 404 fails over and cools down only the 
       else process.env.OPENCODE_CONFIG_DIR = prevCfg;
     }
   }));
+
+test("55a: sticky opencode/auto parent keeps concrete model while background auditor runs and avoids MODEL_NOT_ALLOWLISTED on wake-up", () =>
+  withTempDir("ocf-55a-", async (tmp) => {
+    const cfg = path.join(tmp, "55a-cfg");
+    const projA = path.join(tmp, "55a-proj-a");
+    const projB = path.join(tmp, "55a-proj-b");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(projA, { recursive: true });
+    fs.mkdirSync(projB, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            "amd-tokenlab": { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+          },
+          models: {
+            "amd-tokenlab/DeepSeek-V4-Flash": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 92, executor: 84, auditor: 80 } },
+            "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 75, executor: 80, auditor: 88 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429, 503],
+        fallback_models: ["amd-tokenlab/DeepSeek-V4-Flash", "opencode/hy4-flash-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const bus = makeEventBus();
+    const sess = {
+      "ses_parent_55a": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_bg_aud_55a": { agent: "auditor", model: { providerID: "opencode", id: "hy4-flash-free" } },
+    };
+    const makeInst = async (mod, dir) => {
+      const h = {};
+      let subExec = null;
+      const d = await mod.default.setup({
+        location: { directory: dir },
+        session: {
+          hook: async (n, fn) => { h[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { if (sess[sessionID]) sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async () => ({
+                metadata: { sessionID: "ses_bg_aud_55a", status: "running" },
+                output: { sessionID: "ses_bg_aud_55a", status: "running" },
+              }),
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      return { hooks: h, subExec, dispose: d };
+    };
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=55a");
+      const instA = await makeInst(mod, projA);
+      const instB = await makeInst(mod, projB);
+      try {
+        await instA.hooks.prompt({ sessionID: "ses_parent_55a", prompt: { text: "plan and audit" } });
+        assert.equal(`${sess["ses_parent_55a"].model.providerID}/${sess["ses_parent_55a"].model.id}`, "amd-tokenlab/DeepSeek-V4-Flash");
+
+        await instA.subExec({ agent: "auditor", background: true, prompt: "audit plan" }, { sessionID: "ses_parent_55a" });
+
+        // Parent turn ends while background auditor is STILL running (both workspace instances see event)
+        bus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "ses_parent_55a" } });
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(
+          `${sess["ses_parent_55a"].model.providerID}/${sess["ses_parent_55a"].model.id}`,
+          "amd-tokenlab/DeepSeek-V4-Flash",
+          "55a: parent must stay on concrete model while background auditor runs"
+        );
+
+        // Background auditor finishes -> parent wakes directly into context + model.request
+        bus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "ses_bg_aud_55a" } });
+        await new Promise((r) => setTimeout(r, 80));
+        const ctxEvt = { sessionID: "ses_parent_55a", agent: "maestro", model: { ...sess["ses_parent_55a"].model }, messages: [] };
+        await instA.hooks.context(ctxEvt);
+        const reqEvt = { sessionID: "ses_parent_55a", agent: "maestro", providerID: ctxEvt.model.providerID, model: { ...ctxEvt.model }, headers: {} };
+        instA.hooks["model.request"](reqEvt);
+        assert.equal(reqEvt.providerID, "amd-tokenlab");
+
+        // Now parent finishes post-audit turn with zero active background children -> restores opencode/auto
+        bus.broadcast({ type: "session.execution.succeeded", data: { sessionID: "ses_parent_55a" } });
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(`${sess["ses_parent_55a"].model.providerID}/${sess["ses_parent_55a"].model.id}`, "opencode/auto");
+      } finally {
+        await disposePlugin(instA.dispose);
+        await disposePlugin(instB.dispose);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("55b: context and model.request resolve virtual opencode/auto transparently and remain fail-closed in /private", () =>
+  withTempDir("ocf-55b-", async (tmp) => {
+    const cfg = path.join(tmp, "55b-cfg");
+    const proj = path.join(tmp, "55b-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+          },
+          models: {
+            "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 88, executor: 85, auditor: 85 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429, 503],
+        fallback_models: ["opencode/hy4-flash-free"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    const sess = {
+      "ses_ctx_55b": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_req_55b": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_priv_55b": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+    };
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=55b");
+      const disp = await mod.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { if (sess[sessionID]) sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+      });
+      try {
+        // 1. Direct context wake-up on opencode/auto resolves to concrete model
+        const ctxEvt = { sessionID: "ses_ctx_55b", agent: "maestro", model: { providerID: "opencode", id: "auto" }, messages: [] };
+        await hooks.context(ctxEvt);
+        assert.equal(`${ctxEvt.model.providerID}/${ctxEvt.model.id}`, "opencode/hy4-flash-free");
+        assert.equal(`${sess["ses_ctx_55b"].model.providerID}/${sess["ses_ctx_55b"].model.id}`, "opencode/hy4-flash-free");
+
+        // 2. Direct model.request on opencode/auto rewrites event.providerID & event.model in place
+        const reqEvt = { sessionID: "ses_req_55b", agent: "maestro", providerID: "opencode", model: { providerID: "opencode", id: "auto" }, headers: {} };
+        hooks["model.request"](reqEvt);
+        assert.equal(reqEvt.providerID, "opencode");
+        assert.equal(reqEvt.model.id, "hy4-flash-free");
+
+        // 3. Under /private with zero trains_on_data:false providers, prompt AND model.request on opencode/auto stay fail-closed
+        await assert.rejects(
+          () => hooks.prompt({ sessionID: "ses_priv_55b", prompt: { text: "/private secret audit" } }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+        const privReqEvt = {
+          sessionID: "ses_priv_55b",
+          agent: "maestro",
+          providerID: "opencode",
+          model: { providerID: "opencode", id: "auto" },
+          headers: { Authorization: "Bearer secret" },
+        };
+        assert.throws(
+          () => hooks["model.request"](privReqEvt),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+        assert.equal(privReqEvt.headers.Authorization, undefined);
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("55c: 3-way cross-family separation across Maestro, Executor, Auditor routing and fallback with priority relaxation", () =>
+  withTempDir("ocf-55c-", async (tmp) => {
+    const cfg = path.join(tmp, "55c-cfg");
+    const proj = path.join(tmp, "55c-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    const allowlistObj = {
+      schema_version: 1,
+      forbidden_runtime_prefixes: [],
+      excluded_broken_models: {},
+      presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+      provider_policies: {
+        "amd-tokenlab": { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+        tokenharbor: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+        nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+        opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false },
+      },
+      models: {
+        "amd-tokenlab/DeepSeek-V4-Flash": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 95, executor: 92, auditor: 80 } },
+        "tokenharbor/deepseek-v4.1-flash:free": { cost_class: "zero_billing", tier: 1, family: "deepseek", efficiency: "high", role_scores: { maestro: 88, executor: 85, auditor: 90 } },
+        "opencode/mimo-v2.6-flash-free": { cost_class: "zero_billing", tier: 1, family: "mimo", efficiency: "high", role_scores: { maestro: 75, executor: 90, auditor: 89 } },
+        "nvidia/nvidia/nemotron-3-ultra-550b-a55b": { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 93 } },
+        "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 70, executor: 70, auditor: 82 } },
+      },
+    };
+    fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(allowlistObj, null, 2), "utf8");
+    const fbObj = {
+      enabled: true,
+      active_preset: "strict-free-no-copilot",
+      cooldown_seconds: 120,
+      timeout_seconds: 30,
+      max_fallback_attempts: 4,
+      max_total_fallback_seconds: 30,
+      retry_on_errors: [401, 402, 408, 429, 500, 502, 503, 504, 529],
+      fallback_models: [
+        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "tokenharbor/deepseek-v4.1-flash:free",
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/hy4-flash-free",
+      ],
+    };
+    fs.writeFileSync(path.join(cfg, "opencode-fallback.jsonc"), JSON.stringify(fbObj, null, 2), "utf8");
+
+    // Unit-level priority relaxation on planUnifiedFallback:
+    // Only [executorFam="mimo", maestroFam="deepseek"] remain -> Auditor avoids executorFam and picks maestroFam
+    const relaxToMaestro = cfMod.planUnifiedFallback({
+      currentModel: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      agent: "auditor",
+      fallbackConfig: {
+        ...fbObj,
+        fallback_models: ["opencode/mimo-v2.6-flash-free", "tokenharbor/deepseek-v4.1-flash:free"],
+      },
+      allowlist: allowlistObj,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+      excludeFamilies: ["mimo", "deepseek"],
+    });
+    assert.equal(relaxToMaestro.success, true);
+    assert.equal(relaxToMaestro.baseId, "tokenharbor/deepseek-v4.1-flash:free");
+
+    // Only executorFam="mimo" remains -> picks it rather than deadlocking
+    const relaxToExec = cfMod.planUnifiedFallback({
+      currentModel: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      agent: "auditor",
+      fallbackConfig: { ...fbObj, fallback_models: ["opencode/mimo-v2.6-flash-free"] },
+      allowlist: allowlistObj,
+      activePreset: "strict-free-no-copilot",
+      env: {},
+      excludeFamilies: ["mimo", "deepseek"],
+    });
+    assert.equal(relaxToExec.success, true);
+    assert.equal(relaxToExec.baseId, "opencode/mimo-v2.6-flash-free");
+
+    // End-to-end plugin test
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const bus = makeEventBus();
+    const hooks = {};
+    const sess = {
+      "ses_m_55c": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_e_55c": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+      "ses_a_55c": { agent: "auditor", model: { providerID: "opencode", id: "auto" } },
+    };
+    let subExec = null;
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=55c");
+      const disp = await mod.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { if (sess[sessionID]) sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async (input) => {
+                const cid = input.agent === "executor" ? "ses_e_55c" : "ses_a_55c";
+                return { metadata: { sessionID: cid, status: "running" }, output: { sessionID: cid, status: "running" } };
+              },
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+        event: { subscribe: bus.subscribe() },
+      });
+      try {
+        // 1. Maestro -> deepseek
+        await hooks.prompt({ sessionID: "ses_m_55c", prompt: { text: "architect" } });
+        assert.equal(`${sess["ses_m_55c"].model.providerID}/${sess["ses_m_55c"].model.id}`, "amd-tokenlab/DeepSeek-V4-Flash");
+
+        // 2. Executor child -> avoids Maestro's deepseek -> picks mimo
+        await subExec({ agent: "executor", background: true, prompt: "code" }, { sessionID: "ses_m_55c" });
+        await hooks.prompt({ sessionID: "ses_e_55c", prompt: { text: "implement" } });
+        assert.equal(`${sess["ses_e_55c"].model.providerID}/${sess["ses_e_55c"].model.id}`, "opencode/mimo-v2.6-flash-free");
+
+        // 3. Auditor child -> avoids mimo AND deepseek -> picks nemotron
+        await subExec({ agent: "auditor", background: true, prompt: "audit" }, { sessionID: "ses_m_55c" });
+        await hooks.prompt({ sessionID: "ses_a_55c", prompt: { text: "audit plan" } });
+        assert.equal(`${sess["ses_a_55c"].model.providerID}/${sess["ses_a_55c"].model.id}`, "nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+
+        // 4. Auditor's nemotron hits HTTP 404 -> fallback skips deepseek AND mimo -> lands on hy
+        bus.broadcast({
+          type: "session.execution.failed",
+          data: {
+            sessionID: "ses_a_55c",
+            agent: "auditor",
+            model: { providerID: "nvidia", id: "nvidia/nemotron-3-ultra-550b-a55b" },
+            error: {
+              type: "provider.invalid-request",
+              status: 404,
+              message: "Function '8c5526a6-7ce6-4d65-b5d6-62c72144cf15': Not found for account '1Tcpsc-demo'",
+            },
+          },
+        });
+        await new Promise((r) => setTimeout(r, 180));
+        assert.equal(
+          `${sess["ses_a_55c"].model.providerID}/${sess["ses_a_55c"].model.id}`,
+          "opencode/hy4-flash-free",
+          "55c: auditor fallback must skip both deepseek (maestro) and mimo (executor) and land on hy"
+        );
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+    }
+  }));
+
+test("55d: /private propagates to child subagent sessions while normal sibling parent and child stay unaffected", () =>
+  withTempDir("ocf-55d-", async (tmp) => {
+    const cfg = path.join(tmp, "55d-cfg");
+    const proj = path.join(tmp, "55d-proj");
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+    fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+    fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          forbidden_runtime_prefixes: [],
+          excluded_broken_models: {},
+          presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+          provider_policies: {
+            opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+            nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          },
+          models: {
+            "opencode/hy4-flash-free": { cost_class: "zero_billing", tier: 1, family: "hy", efficiency: "high", role_scores: { maestro: 92, executor: 90, auditor: 92 } },
+            "nvidia/demo-private": { cost_class: "zero_billing", tier: 1, family: "nv", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({
+        enabled: true,
+        active_preset: "strict-free-no-copilot",
+        cooldown_seconds: 60,
+        timeout_seconds: 30,
+        max_fallback_attempts: 4,
+        max_total_fallback_seconds: 30,
+        retry_on_errors: [429],
+        fallback_models: ["opencode/hy4-flash-free", "nvidia/demo-private"],
+      }),
+      "utf8"
+    );
+
+    const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+    const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+    delete process.env.OPENCODE_PRIVACY_MODE;
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const hooks = {};
+    const sess = {
+      "ses_priv_parent_55d": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_priv_child_55d": { agent: "auditor", model: { providerID: "opencode", id: "auto" } },
+      "ses_norm_parent_55d": { agent: "maestro", model: { providerID: "opencode", id: "auto" } },
+      "ses_norm_child_55d": { agent: "executor", model: { providerID: "opencode", id: "auto" } },
+    };
+    let subExec = null;
+    try {
+      const mod = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=55d");
+      const disp = await mod.default.setup({
+        location: { directory: proj },
+        session: {
+          hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+          get: async ({ sessionID }) => sess[sessionID] || null,
+          switchModel: async ({ sessionID, model }) => { if (sess[sessionID]) sess[sessionID].model = model; },
+          prompt: async () => {},
+        },
+        tool: {
+          transform: async (fn) => {
+            const toolRec = {
+              id: "subagent",
+              name: "subagent",
+              execute: async (_input, context) => {
+                const cid = context.sessionID === "ses_priv_parent_55d" ? "ses_priv_child_55d" : "ses_norm_child_55d";
+                return { metadata: { sessionID: cid, status: "running" }, output: { sessionID: cid, status: "running" } };
+              },
+            };
+            fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+            subExec = toolRec.execute;
+            return { dispose() {} };
+          },
+        },
+      });
+      try {
+        await hooks.prompt({ sessionID: "ses_priv_parent_55d", prompt: { text: "/private audit repo" } });
+        assert.equal(sess["ses_priv_parent_55d"].model.providerID, "nvidia");
+
+        await subExec({ agent: "auditor", background: true, prompt: "audit" }, { sessionID: "ses_priv_parent_55d" });
+        await hooks.prompt({ sessionID: "ses_priv_child_55d", prompt: { text: "run audit" } });
+        assert.equal(sess["ses_priv_child_55d"].model.providerID, "nvidia", "55d: child of /private parent must inherit privacy routing");
+        assert.throws(
+          () => hooks["model.request"]({ sessionID: "ses_priv_child_55d", providerID: "opencode", model: { providerID: "opencode", id: "hy4-flash-free" }, headers: {} }),
+          (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+        );
+
+        await hooks.prompt({ sessionID: "ses_norm_parent_55d", prompt: { text: "normal task" } });
+        assert.equal(sess["ses_norm_parent_55d"].model.providerID, "opencode");
+        await subExec({ agent: "executor", background: true, prompt: "code" }, { sessionID: "ses_norm_parent_55d" });
+        await hooks.prompt({ sessionID: "ses_norm_child_55d", prompt: { text: "implement" } });
+        // Normal child avoids Maestro's family ('hy' -> picks 'nv'), AND opencode/* remains permitted (no PRIVACY_MODE_BLOCKED).
+        assert.equal(sess["ses_norm_child_55d"].model.providerID, "nvidia", "55d: normal child avoids normal Maestro family ('hy')");
+        assert.doesNotThrow(
+          () => hooks["model.request"]({ sessionID: "ses_norm_child_55d", providerID: "opencode", model: { providerID: "opencode", id: "hy4-flash-free" }, headers: {} }),
+          "55d: normal sibling child must NOT be privacy-blocked on opencode/*"
+        );
+      } finally {
+        await disposePlugin(disp);
+      }
+    } finally {
+      if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+      else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+      if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE;
+      else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    }
+  }));
