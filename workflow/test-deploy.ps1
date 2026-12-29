@@ -11468,6 +11468,118 @@ const srMod = await import(__SR_URL__);
   } finally {
     if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
   }
+
+  // 6. Multi-instance broadcast race: sibling workspace instance must NOT revert /private auto_route back to opencode/auto
+  const mCfg = path.join(S53, "53e-multi-cfg");
+  const projA = path.join(S53, "53e-proj-a");
+  const projB = path.join(S53, "53e-proj-b");
+  fs.mkdirSync(path.join(mCfg, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(mCfg, "plugins"), { recursive: true });
+  fs.mkdirSync(projA, { recursive: true });
+  fs.mkdirSync(projB, { recursive: true });
+  fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(mCfg, "plugins", "factory-auto-router.js"));
+  fs.cpSync(path.join(SRC, "lib"), path.join(mCfg, "lib"), { recursive: true });
+  fs.writeFileSync(path.join(mCfg, "workflow", "allowlist.json"), JSON.stringify({
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+    },
+    models: {
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 88, auditor: 80 } },
+      "nvidia/nvidia/nemotron-3-ultra-550b-a55b": { cost_class: "zero_billing", tier: 1, family: "nemotron", efficiency: "high", role_scores: { maestro: 93, executor: 88, auditor: 94 } },
+    },
+  }, null, 2), "utf8");
+  fs.writeFileSync(path.join(mCfg, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30,
+    max_fallback_attempts: 2, max_total_fallback_seconds: 30, retry_on_errors: [429],
+    fallback_models: ["nvidia/nvidia/nemotron-3-ultra-550b-a55b"],
+  }), "utf8");
+
+  const prevCfgM = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_CONFIG_DIR = mCfg;
+  const multiSess = { "multi-priv": { agent: "build", model: { providerID: "opencode", id: "auto" } } };
+  const multiRestoreCalls = [];
+  const subs = [];
+  const broadcast = (ev) => { for (const s of subs) s.push(ev); };
+  const makeInst = async (mod, dir) => {
+    const qInst = [];
+    let wInst = null;
+    const hInst = {};
+    subs.push({ push: (ev) => { qInst.push(ev); if (wInst) { const f = wInst; wInst = null; f(); } } });
+    const d = await mod.default.setup({
+      location: { directory: dir },
+      provider: {
+        transform: async (fn) => {
+          const ocMap = new Map([["flint-v1.1-free", { id: "flint-v1.1-free", modelID: "flint-v1.1-free", providerID: "opencode", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }] }]]);
+          const nvMap = new Map([["nvidia/nemotron-3-ultra-550b-a55b", { id: "nvidia/nemotron-3-ultra-550b-a55b", modelID: "nvidia/nemotron-3-ultra-550b-a55b", providerID: "nvidia", cost: [{ input: 0, output: 0 }], variants: [{ id: "low" }, { id: "medium" }, { id: "high" }] }]]);
+          fn({
+            list: () => [{ provider: { id: "opencode" }, models: ocMap }, { provider: { id: "nvidia" }, models: nvMap }],
+            get: (pid) => (pid === "opencode" ? { models: ocMap } : { models: nvMap }),
+            models: { set: () => {} },
+          });
+          return { dispose() {} };
+        },
+      },
+      session: {
+        hook: async (n, fn) => { hInst[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => multiSess[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => {
+          if (model && model.providerID === "opencode" && model.id === "auto") multiRestoreCalls.push(dir);
+          multiSess[sessionID].model = model;
+        },
+        prompt: async () => {},
+      },
+      event: {
+        subscribe: async function* () {
+          while (true) {
+            if (qInst.length > 0) yield qInst.shift();
+            else await new Promise((r) => { wInst = r; });
+          }
+        },
+      },
+    });
+    return { hooks: hInst, dispose: d };
+  };
+  try {
+    const modM = await import(pathToFileURL(path.join(mCfg, "plugins", "factory-auto-router.js")).href + "?t=53e-multi");
+    const instA = await makeInst(modM, projA);
+    const instB = await makeInst(modM, projB);
+    try {
+      broadcast({ type: "session.agent.selected", data: { sessionID: "multi-priv", agent: "build" } });
+      broadcast({ type: "session.model.selected", data: { sessionID: "multi-priv", model: { providerID: "opencode", id: "auto" } } });
+      await new Promise((r) => setTimeout(r, 30));
+
+      await instA.hooks.prompt({
+        sessionID: "multi-priv",
+        prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: `on`\n" },
+      });
+      assert.equal(multiSess["multi-priv"].model.providerID, "nvidia");
+      broadcast({
+        type: "session.model.selected",
+        data: {
+          sessionID: "multi-priv",
+          model: { providerID: "nvidia", id: "nvidia/nemotron-3-ultra-550b-a55b" },
+          previous: { providerID: "opencode", id: "auto" },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(multiSess["multi-priv"].model.providerID, "nvidia", "sibling instance must NOT revert plugin-routed nvidia model back to opencode/auto");
+
+      broadcast({ type: "session.execution.succeeded", data: { sessionID: "multi-priv" } });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(multiSess["multi-priv"].model.id, "auto", "session.execution.succeeded must restore opencode/auto once");
+      assert.equal(multiRestoreCalls.length, 1, "restoreAutoBadgeIfSticky must deduplicate across sibling workspace instances");
+    } finally {
+      if (instA.dispose && instA.dispose.dispose) instA.dispose.dispose();
+      if (instB.dispose && instB.dispose.dispose) instB.dispose.dispose();
+    }
+  } finally {
+    if (prevCfgM === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfgM;
+  }
   console.log("PASS_53E");
 }
 '@

@@ -1029,14 +1029,32 @@ export default {
     const normCfgKey = normalizeFsPath(configRoot);
     let sharedDedup = globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.get(normCfgKey);
     if (!sharedDedup) {
-      sharedDedup = { recentCooldownRecords: new Map(), recentDispatches: new Map(), recentStepCompletions: new Map() };
+      sharedDedup = {
+        recentCooldownRecords: new Map(),
+        recentDispatches: new Map(),
+        recentStepCompletions: new Map(),
+        pluginInitiatedSwitches: new Map(),
+        recentAutoRestores: new Map(),
+      };
       globalThis.__OPENCODE_FACTORY_ROUTER_SHARED__.set(normCfgKey, sharedDedup);
-    } else if (!sharedDedup.recentStepCompletions) {
-      sharedDedup.recentStepCompletions = new Map();
+    } else {
+      if (!sharedDedup.recentStepCompletions) sharedDedup.recentStepCompletions = new Map();
+      if (!sharedDedup.pluginInitiatedSwitches) sharedDedup.pluginInitiatedSwitches = new Map();
+      if (!sharedDedup.recentAutoRestores) sharedDedup.recentAutoRestores = new Map();
     }
     const recentCooldownRecords = sharedDedup.recentCooldownRecords;
     const recentDispatches = sharedDedup.recentDispatches;
     const recentStepCompletions = sharedDedup.recentStepCompletions;
+    const pluginInitiatedSwitches = sharedDedup.pluginInitiatedSwitches;
+    const recentAutoRestores = sharedDedup.recentAutoRestores;
+    const pruneSharedSwitchMap = (map, nowMs) => {
+      if (map.size > 256) {
+        for (const [k, v] of map.entries()) {
+          const ts = typeof v === "number" ? v : v && v.ts;
+          if (!ts || nowMs - ts > 10000) map.delete(k);
+        }
+      }
+    };
 
     const availableModels = new Map();
     const cooldownMap = new Map();
@@ -1054,9 +1072,9 @@ export default {
       });
     }
     const autoSessions = new Map();
-    const pluginInitiatedSwitches = new Map();
     const recentAgentSwitches = new Map();
     const autoPendingRestoreFrom = new Map();
+    const lastAutoSelectedAt = new Map();
     const privateSessions = new Set();
     const getSessionEnv = (sessionID) =>
       sessionID && privateSessions.has(sessionID)
@@ -1095,8 +1113,10 @@ export default {
       fallbackSessions.delete(sessionID);
       autoSessions.delete(sessionID);
       pluginInitiatedSwitches.delete(sessionID);
+      recentAutoRestores.delete(sessionID);
       recentAgentSwitches.delete(sessionID);
       autoPendingRestoreFrom.delete(sessionID);
+      lastAutoSelectedAt.delete(sessionID);
       privateSessions.delete(sessionID);
       inheritedAutoChildren.delete(sessionID);
       childToParentSession.delete(sessionID);
@@ -1263,10 +1283,12 @@ export default {
       }
       if (ctx.session && typeof ctx.session.switchModel === "function") {
         if (sessionID) {
+          const swNow = Date.now();
           pluginInitiatedSwitches.set(sessionID, {
             targetBaseId: `${model.providerID}/${model.id}`,
-            ts: Date.now(),
+            ts: swNow,
           });
+          pruneSharedSwitchMap(pluginInitiatedSwitches, swNow);
         }
         try {
           await ctx.session.switchModel(
@@ -2368,13 +2390,19 @@ export default {
       if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
       const activeSt = fallbackSessions.get(sessionID);
       if (activeSt && (activeSt.dispatch || activeSt.pending || activeSt.awaitingExecution)) return;
+      const nowMs = Date.now();
+      const prevRestoreTs = recentAutoRestores.get(sessionID) || 0;
+      if (nowMs - prevRestoreTs < 500) return;
       if (ctx.session && typeof ctx.session.switchModel === "function") {
         const autoBase = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
         const prevTarget = autoSessions.get(sessionID);
         if (prevTarget && prevTarget !== autoBase) {
           autoPendingRestoreFrom.set(sessionID, prevTarget);
         }
-        pluginInitiatedSwitches.set(sessionID, { targetBaseId: autoBase, ts: Date.now() });
+        recentAutoRestores.set(sessionID, nowMs);
+        pruneSharedSwitchMap(recentAutoRestores, nowMs);
+        pluginInitiatedSwitches.set(sessionID, { targetBaseId: autoBase, ts: nowMs });
+        pruneSharedSwitchMap(pluginInitiatedSwitches, nowMs);
         autoSessions.set(sessionID, autoBase);
         void Promise.resolve(
           ctx.session.switchModel({
@@ -2920,6 +2948,7 @@ export default {
           if (route.selectedKeyId && poolLen > 1 && Number.isFinite(Number(route.selectedKeyIndex))) {
             providerKeyCursor.set(route.providerID, (Number(route.selectedKeyIndex) + 1) % poolLen);
           }
+          recentAutoRestores.delete(input.sessionID);
           await safeSwitchModel({
             sessionID: input.sessionID,
             model: target,
@@ -3427,6 +3456,7 @@ export default {
                 continue;
               }
               if (event.type === "session.model.selected") {
+                const evNow = Date.now();
                 const autoBase = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
                 const newBase =
                   event.data.model && event.data.model.providerID && event.data.model.id
@@ -3438,19 +3468,18 @@ export default {
                     : "";
                 if (newBase === autoBase) {
                   autoSessions.set(sessionID, newBase);
+                  lastAutoSelectedAt.set(sessionID, evNow);
+                  recentAgentSwitches.delete(sessionID);
                   autoPendingRestoreFrom.delete(sessionID);
-                  const pSwAuto = pluginInitiatedSwitches.get(sessionID);
-                  if (pSwAuto && pSwAuto.targetBaseId === newBase) {
-                    pluginInitiatedSwitches.delete(sessionID);
-                  }
                 } else if (newBase) {
                   const pSw = pluginInitiatedSwitches.get(sessionID);
-                  if (pSw && pSw.targetBaseId === newBase && Date.now() - pSw.ts < 3000) {
-                    pluginInitiatedSwitches.delete(sessionID);
+                  if (pSw && pSw.targetBaseId === newBase && evNow - pSw.ts < 2500) {
+                    // Shared across sibling workspace instances in this process: do NOT delete on first read.
                   } else {
                     const recAg = recentAgentSwitches.get(sessionID);
+                    const autoTs = lastAutoSelectedAt.get(sessionID) || 0;
                     const wasAuto = autoSessions.has(sessionID) || prevBase === autoBase;
-                    if (wasAuto && recAg && Date.now() - recAg.ts < 2000) {
+                    if (wasAuto && prevBase === autoBase && recAg && recAg.ts >= autoTs && evNow - recAg.ts < 2000) {
                       autoSessions.set(sessionID, newBase);
                       const activeSt = fallbackSessions.get(sessionID);
                       if (!activeSt || (!activeSt.active && !activeSt.dispatch && !activeSt.pending && !activeSt.awaitingExecution)) {
@@ -3459,6 +3488,7 @@ export default {
                     } else {
                       autoSessions.delete(sessionID);
                       autoPendingRestoreFrom.delete(sessionID);
+                      lastAutoSelectedAt.delete(sessionID);
                     }
                   }
                 }
@@ -4395,9 +4425,9 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
-      pluginInitiatedSwitches.clear();
       recentAgentSwitches.clear();
       autoPendingRestoreFrom.clear();
+      lastAutoSelectedAt.clear();
       privateSessions.clear();
       inheritedAutoChildren.clear();
       childToParentSession.clear();
