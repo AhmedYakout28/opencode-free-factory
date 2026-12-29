@@ -1891,3 +1891,64 @@ test("56e: /stop cancels running background auditor and executor, releases locks
       else process.env.OPENCODE_CONFIG_DIR = prevCfg;
     }
   }));
+
+test("57a: scarce-quota protection, benchmark-calibrated chains, and fixed family tags", () => {
+  const repoAllow = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  const repoFbRaw = fs.readFileSync(path.join(SRC, "opencode-fallback.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  const repoFb = JSON.parse(repoFbRaw);
+
+  // 1. selectOptimalRoute reserves scarce/trial providers when high-headroom providers are healthy
+  const avail57 = new Map([
+    ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["medium"])],
+    ["inferall/nvidia/nemotron-3-ultra-550b-a55b", new Set(["medium"])],
+    ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
+  ]);
+  const pickHigh = pluginMod.selectOptimalRoute({
+    agent: "executor",
+    promptText: "implement feature",
+    allowlist: repoAllow,
+    activePreset: "strict-free-no-copilot",
+    env: {},
+    availableModels: avail57,
+  });
+  assert.equal(pickHigh.providerID, "inferx", "57a: high-headroom inferx must beat scarce openrouter/inferall");
+  assert.ok(pickHigh.explanation.excludedCounts.scarceQuota >= 2, "57a: scarceQuota exclusion count must reflect reserved providers");
+
+  // 2. When all high-headroom providers are cooled, scarce reserve steps in cleanly (no deadlock)
+  const coolHigh = new Map([["inferx/Qwen3-Coder-Next-FP8", Date.now() + 60000]]);
+  const pickReserve = pluginMod.selectOptimalRoute({
+    agent: "executor",
+    promptText: "implement feature",
+    allowlist: repoAllow,
+    activePreset: "strict-free-no-copilot",
+    env: {},
+    availableModels: avail57,
+    cooldownMap: coolHigh,
+  });
+  assert.ok(pickReserve.providerID === "openrouter" || pickReserve.providerID === "inferall", "57a: scarce reserve must step in when high-headroom pool is cooled");
+
+  // 3. Shipped chains exclude toy 1.7B and auto-routers from top 10, promote coding heavyweights, and place Wave 0 before Wave 1
+  const isScarce = (id) => {
+    const pol = repoAllow.provider_policies[id.split("/")[0]];
+    return Boolean(pol && (pol.quota_tier === "scarce" || pol.quota_tier === "trial" || pol.non_commercial_trial === true));
+  };
+  for (const role of ["maestro", "executor", "auditor"]) {
+    const chain = repoFb.agents[role].fallback_models;
+    const top10 = chain.slice(0, 10);
+    assert.ok(!top10.includes("openrouter/liquid/lfm-3-1.7b:free"), `57a: ${role} top 10 must not include 1.7B toy model`);
+    assert.ok(!top10.includes("kilo/kilo-auto/free"), `57a: ${role} top 10 must not include opaque kilo-auto/free`);
+    let seenScarce = false;
+    for (const id of chain) {
+      if (isScarce(id)) seenScarce = true;
+      else assert.equal(seenScarce, false, `57a: ${role} chain must place all Wave 0 providers before scarce provider '${id}'`);
+    }
+  }
+  assert.ok(repoFb.agents.executor.fallback_models.includes("inferx/Qwen3-Coder-Next-FP8"), "57a: executor chain must include Qwen3-Coder-Next-FP8");
+  assert.ok(repoFb.agents.executor.fallback_models.includes("inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound"), "57a: executor chain must include Devstral-2-123B");
+
+  // 4. Fixed family labels for cross-family Auditor diversity
+  assert.equal(repoAllow.models["tokenharbor/mimo-v2.6-flash:free"].family, "mimo");
+  assert.equal(repoAllow.models["tokenharbor/mimo-v2.5:free"].family, "mimo");
+  assert.equal(repoAllow.models["inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound"].family, "devstral");
+  assert.equal(repoAllow.models["nvidia/stepfun-ai/step-5-preview"].family, "step");
+});
