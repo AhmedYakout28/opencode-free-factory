@@ -829,6 +829,51 @@ $activeQuota = [ordered]@{
     statusNote               = $aqNote
 }
 
+$privacyGlobalEnv = ([Environment]::GetEnvironmentVariable('OPENCODE_PRIVACY_MODE') -eq 'true')
+$privacySummary = [ordered]@{
+    available             = $true
+    corrupt               = $false
+    globalEnv             = $privacyGlobalEnv
+    mode                  = $(if ($privacyGlobalEnv) { 'PRIVATE' } else { 'NORMAL' })
+    sessionID             = $rootSid
+    sessionPrivate        = $false
+    activePrivateSessions = 0
+}
+$privPath = Join-Path $ConfigRoot 'factory-privacy.state.json'
+if (Test-Path $privPath) {
+    try {
+        $privRaw = [System.IO.File]::ReadAllText($privPath, [System.Text.Encoding]::UTF8)
+        $privObj = $privRaw | ConvertFrom-Json
+        if ($null -eq $privObj -or $privObj -is [array] -or ($privObj -isnot [pscustomobject])) {
+            throw 'Invalid privacy state root object.'
+        }
+        $sessNode = if ($privObj.PSObject.Properties['sessions']) { $privObj.sessions } else { $privObj }
+        if ($null -eq $sessNode -or $sessNode -is [array] -or ($sessNode -isnot [pscustomobject])) {
+            throw 'Invalid privacy state sessions object.'
+        }
+        $activePrivIds = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($prop in $sessNode.PSObject.Properties) {
+            if ([string]::IsNullOrWhiteSpace($prop.Name)) { continue }
+            $pExp = 0.0
+            if ([double]::TryParse([string]$prop.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$pExp)) {
+                if ($pExp -gt $nowMs) { [void]$activePrivIds.Add($prop.Name.Trim()) }
+            }
+        }
+        $privacySummary.activePrivateSessions = $activePrivIds.Count
+        $queriedPrivSid = if (-not [string]::IsNullOrWhiteSpace($SessionId)) { $SessionId.Trim() } elseif ($rootSid) { $rootSid } else { $null }
+        $privacySummary.sessionID = $queriedPrivSid
+        $privacySummary.sessionPrivate = ($null -ne $queriedPrivSid -and $activePrivIds.Contains($queriedPrivSid))
+        $privacySummary.mode = if ($privacyGlobalEnv -or $privacySummary.sessionPrivate) { 'PRIVATE' } else { 'NORMAL' }
+    } catch {
+        $privacySummary.available = $false
+        $privacySummary.corrupt = $true
+        $privacySummary.mode = 'FAIL_CLOSED'
+        $privacySummary.sessionPrivate = $null
+        $privacySummary.activePrivateSessions = $null
+        Add-Diagnostic -Severity 'warn' -Code 'PRIVACY_STATE_CORRUPT' -Message "Unable to parse $privPath (routing fails closed until fixed)." -Action 'Inspect or remove corrupt factory-privacy.state.json.'
+    }
+}
+
 $overallStatus = 'HEALTHY'
 if (@($diagnostics | Where-Object { $_.severity -eq 'error' }).Count -gt 0) {
     $overallStatus = 'ERROR'
@@ -864,6 +909,7 @@ $report = [ordered]@{
         billingGates      = $billingGates
         billingDisclaimer = 'Local DB cost ($0.0000) does not prove zero external billing; free-tier vs billed status must be enforced on provider consoles.'
     }
+    privacy       = $privacySummary
     cooldowns     = @($activeCooldowns)
     executorLease = $leaseSummary
     checkpoints   = @($checkpoints)
@@ -893,6 +939,13 @@ if ($Json) {
     Write-Host ("ProjectDir : {0}" -f $report.runtime.projectDir)
     Write-Host ("Runtime    : PS={0} | Node={1} | OpenCode={2}" -f $report.runtime.powershell, $(if ($nodeVersion) { $nodeVersion } else { 'N/A' }), $(if ($cliVersion) { $cliVersion } else { 'Offline/Skipped' }))
     Write-Host ("Preset     : {0} (global chain={1} | dcp={2})" -f $activePreset, $globalChainLen, $(if ($dcpMaxContext) { $dcpMaxContext } else { 'N/A' }))
+    if ($privacySummary.corrupt) {
+        Write-Host 'Privacy    : FAIL_CLOSED (corrupt factory-privacy.state.json; routing blocked until fixed)' -ForegroundColor Red
+    } elseif ($privacySummary.mode -eq 'PRIVATE') {
+        Write-Host ("Privacy    : PRIVATE (globalEnv={0} | sessionPrivate={1} | activePrivateSessions={2})" -f $privacySummary.globalEnv, $privacySummary.sessionPrivate, $privacySummary.activePrivateSessions) -ForegroundColor Cyan
+    } else {
+        Write-Host ("Privacy    : NORMAL (globalEnv=false | activePrivateSessions={0})" -f $privacySummary.activePrivateSessions)
+    }
     Write-Host ("Primaries  : planner(maestro)={0} | coder(executor)={1} | reviewer(auditor)={2}" -f $primaries['maestro'], $primaries['executor'], $primaries['auditor'])
     Write-Host ("Lease      : active={0} stale={1} agent={2} pid={3}" -f $leaseSummary.active, $leaseSummary.stale, $(if ($leaseSummary.agent) { $leaseSummary.agent } else { '-' }), $(if ($leaseSummary.pid) { $leaseSummary.pid } else { '-' }))
     Write-Host ("Cooldowns  : {0} active" -f $activeCooldowns.Count)

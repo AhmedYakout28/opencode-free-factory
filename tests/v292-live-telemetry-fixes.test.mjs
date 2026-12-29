@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import * as browserQa from "../workflow/browser-qa.mjs";
 import { createWatchdog } from "../lib/watchdog.js";
 import { classifyCommand, compressToolResult } from "../lib/output-compressor.js";
 import { selectSkillsForTask } from "../lib/skill-router.js";
+import { buildFullFactoryStatus, formatFullFactoryStatus } from "../lib/status-footer.js";
 import { readRecentTelemetryEvents } from "../lib/telemetry.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -503,4 +505,156 @@ test("v2.9.3 Maestro skill priority: excludes playwright-skill, boosts planning/
   const agentsMd = fs.readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8");
   assert.match(agentsMd, /Max 1-4 per task/);
   assert.match(agentsMd, /Maestro may load more/i);
+});
+
+test("v2.9.4 privacy visibility: status-footer, factory-status.ps1, private.md, and unbackticked expanded /private", async () => {
+  const tmp = makeTempDir("ocf-v294-priv-");
+  const cfg = path.join(tmp, "cfg");
+  const proj = path.join(tmp, "proj");
+  const nowMs = Date.now();
+  try {
+    fs.mkdirSync(path.join(cfg, "telemetry"), { recursive: true });
+    fs.mkdirSync(path.join(cfg, "agents"), { recursive: true });
+    for (const af of ["maestro.md", "executor.md", "auditor.md"]) {
+      fs.copyFileSync(path.join(REPO_ROOT, "agents", af), path.join(cfg, "agents", af));
+    }
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg, "opencode.json"),
+      JSON.stringify({ model: "nvidia/demo", plugins: [] })
+    );
+    fs.writeFileSync(
+      path.join(cfg, "opencode-fallback.jsonc"),
+      JSON.stringify({ active_preset: "strict-free-no-copilot", fallback_models: ["nvidia/demo"], agents: {} })
+    );
+
+    // 1. Normal state (no file, no env)
+    const rNorm = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "ses-a", nowMs, env: {} });
+    assert.ok(rNorm.privacy, "status-footer --full must expose privacy object");
+    assert.equal(rNorm.privacy.mode, "NORMAL");
+    assert.equal(rNorm.privacy.corrupt, false);
+    assert.equal(rNorm.privacy.activePrivateSessions, 0);
+    assert.match(formatFullFactoryStatus(rNorm), /Privacy\s*:\s*NORMAL/);
+
+    // 2. Active per-session private matching queried session
+    fs.writeFileSync(
+      path.join(cfg, "factory-privacy.state.json"),
+      JSON.stringify({ schemaVersion: 1, updatedAt: nowMs, sessions: { "ses-a": nowMs + 600_000 } })
+    );
+    const rPriv = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "ses-a", nowMs, env: {} });
+    assert.equal(rPriv.privacy.mode, "PRIVATE");
+    assert.equal(rPriv.privacy.sessionPrivate, true);
+    assert.equal(rPriv.privacy.activePrivateSessions, 1);
+    assert.match(formatFullFactoryStatus(rPriv), /Privacy\s*:\s*PRIVATE/);
+
+    // 3. Different session stays NORMAL with count of other private sessions
+    const rOther = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "ses-b", nowMs, env: {} });
+    assert.equal(rOther.privacy.mode, "NORMAL");
+    assert.equal(rOther.privacy.sessionPrivate, false);
+    assert.equal(rOther.privacy.activePrivateSessions, 1);
+    assert.match(formatFullFactoryStatus(rOther), /Privacy\s*:\s*NORMAL/);
+
+    // 4. Global env forces PRIVATE
+    const rEnv = buildFullFactoryStatus({
+      configRoot: cfg,
+      projectDir: proj,
+      sessionID: "ses-b",
+      nowMs,
+      env: { OPENCODE_PRIVACY_MODE: "true" },
+    });
+    assert.equal(rEnv.privacy.globalEnv, true);
+    assert.equal(rEnv.privacy.mode, "PRIVATE");
+
+    // 5. Corrupt privacy state fails closed (never claims NORMAL)
+    fs.writeFileSync(path.join(cfg, "factory-privacy.state.json"), "{BROKEN");
+    const rBad = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "ses-a", nowMs, env: {} });
+    assert.equal(rBad.privacy.available, false);
+    assert.equal(rBad.privacy.corrupt, true);
+    assert.equal(rBad.privacy.mode, "FAIL_CLOSED");
+    assert.match(formatFullFactoryStatus(rBad), /Privacy\s*:\s*FAIL_CLOSED/);
+
+    // 6. factory-status.ps1 parity (corrupt -> FAIL_CLOSED)
+    const psExe = process.platform === "win32" ? "powershell.exe" : "pwsh";
+    const psBad = spawnSync(
+      psExe,
+      ["-NoProfile", "-File", path.join(REPO_ROOT, "workflow", "factory-status.ps1"), "-ConfigRoot", cfg, "-ProjectDir", proj, "-SessionId", "ses-a", "-OfflineCatalogOnly", "-Json"],
+      { encoding: "utf8" }
+    );
+    assert.equal(psBad.status, 0, psBad.stderr);
+    const psBadObj = JSON.parse(psBad.stdout);
+    assert.equal(psBadObj.privacy.mode, "FAIL_CLOSED");
+    assert.equal(psBadObj.privacy.corrupt, true);
+
+    // 7. commands/private.md contract (bare $ARGUMENTS, header preserved, helper required)
+    const privMd = fs.readFileSync(path.join(REPO_ROOT, "commands", "private.md"), "utf8");
+    assert.match(privMd, /^#\s+`\/private`\s+\u2014\s+Per-Session Privacy Mode/m);
+    assert.match(privMd, /^Mode request:\s+\$ARGUMENTS$/m);
+    assert.doesNotMatch(privMd, /Mode request:\s+`\$ARGUMENTS`/);
+    assert.ok(privMd.includes('node "$HOME/.config/opencode/lib/status-footer.js" --full --config-root "$HOME/.config/opencode" --project-dir .'));
+
+    // 8. Expanded /private unbackticked parsing (status no-op, off disables, off-topic enables, empty enables)
+    const plugDir = path.join(cfg, "plugins");
+    const libDir = path.join(cfg, "lib");
+    fs.mkdirSync(plugDir, { recursive: true });
+    fs.mkdirSync(libDir, { recursive: true });
+    fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+    for (const f of fs.readdirSync(path.join(REPO_ROOT, "lib"))) {
+      if (f.endsWith(".js")) fs.copyFileSync(path.join(REPO_ROOT, "lib", f), path.join(libDir, f));
+    }
+    const copiedPlug = path.join(plugDir, "factory-auto-router.js");
+    fs.copyFileSync(path.join(REPO_ROOT, "plugins", "factory-auto-router.js"), copiedPlug);
+    fs.writeFileSync(
+      path.join(cfg, "workflow", "allowlist.json"),
+      JSON.stringify({
+        presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"] } },
+        provider_policies: {
+          nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+          opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+        },
+        models: {
+          "nvidia/safe": { cost_class: "zero_billing", family: "nemotron" },
+          "opencode/unk": { cost_class: "zero_billing", family: "deepseek" },
+        },
+      })
+    );
+    fs.rmSync(path.join(cfg, "factory-privacy.state.json"), { force: true });
+    const mod = await import(pathToFileURL(copiedPlug).href + `?priv=${Date.now()}`);
+    const sessions = { s1: { model: { providerID: "opencode", id: "unk" } } };
+    const hooks = {};
+    const dispose = await mod.default.setup({
+      location: { directory: proj },
+      session: {
+        hook: async (name, fn) => {
+          hooks[name] = fn;
+          return { dispose: async () => {} };
+        },
+        get: async ({ sessionID }) => sessions[sessionID],
+        switchModel: async ({ sessionID, model }) => {
+          sessions[sessionID].model = model;
+        },
+      },
+    });
+    try {
+      const mkTpl = (arg) => `# \`/private\` \u2014 Per-Session Privacy Mode\n\nMode request: ${arg}\n`;
+      // status on normal session must NOT turn privacy ON
+      await hooks.prompt({ sessionID: "s1", prompt: { text: mkTpl("status") } });
+      assert.equal(fs.existsSync(path.join(cfg, "factory-privacy.state.json")), false);
+      // off-topic MUST turn privacy ON (exact match invariant)
+      await hooks.prompt({ sessionID: "s1", prompt: { text: mkTpl("off-topic secret") } });
+      assert.equal(sessions.s1.model.providerID, "nvidia");
+      // exact off turns privacy OFF
+      await hooks.prompt({ sessionID: "s1", prompt: { text: mkTpl("off") } });
+      const postOff = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "s1", env: {} });
+      assert.equal(postOff.privacy.sessionPrivate, false);
+      // empty enables privacy ON
+      await hooks.prompt({ sessionID: "s1", prompt: { text: mkTpl("") } });
+      const postEmpty = buildFullFactoryStatus({ configRoot: cfg, projectDir: proj, sessionID: "s1", env: {} });
+      assert.equal(postEmpty.privacy.sessionPrivate, true);
+    } finally {
+      if (typeof dispose === "function") await dispose();
+      else if (dispose && typeof dispose.dispose === "function") await dispose.dispose();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
