@@ -11381,22 +11381,87 @@ const srMod = await import(__SR_URL__);
       await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module" } });
       assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
 
-      // 2. session.idle restores opencode/auto badge in picker
-      push({ type: "session.idle", data: { sessionID: "auto-keep" } });
+      // 2. session.execution.succeeded (real v2.7.0 end-of-turn event) restores opencode/auto badge
+      push({ type: "session.execution.succeeded", data: { sessionID: "auto-keep" } });
       await new Promise((r) => setTimeout(r, 60));
       assert.equal(sess["auto-keep"].model.providerID, "opencode");
-      assert.equal(sess["auto-keep"].model.id, "auto", "session.idle must restore opencode/auto badge");
+      assert.equal(sess["auto-keep"].model.id, "auto", "session.execution.succeeded must restore opencode/auto badge");
 
-      // 3. Next prompt still auto-routes seamlessly
-      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement second module" } });
+      // 2b. session.idle and session.execution.interrupted also restore opencode/auto badge
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module 2" } });
       assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
-
-      // 4. Manual switch to iceman-free exits auto mode (even after session.idle)
-      sess["auto-keep"].model = { providerID: "opencode", id: "iceman-free", variant: "medium" };
-      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "hi" } });
       push({ type: "session.idle", data: { sessionID: "auto-keep" } });
       await new Promise((r) => setTimeout(r, 60));
-      assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch must stay exited from auto mode after session.idle");
+      assert.equal(sess["auto-keep"].model.id, "auto", "session.idle must restore opencode/auto badge");
+
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "implement module 3" } });
+      assert.equal(sess["auto-keep"].model.id, "flint-v1.1-free");
+      push({ type: "session.execution.interrupted", data: { sessionID: "auto-keep" } });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-keep"].model.id, "auto", "session.execution.interrupted must restore opencode/auto badge");
+
+      // 3. Agent-switch overwrite protection (e.g. picking Maestro or running agent-pinned command)
+      push({ type: "session.model.selected", data: { sessionID: "auto-agent", model: { providerID: "opencode", id: "auto" } } });
+      sess["auto-agent"] = { agent: "maestro", model: { providerID: "opencode", id: "iceman-free" } };
+      push({ type: "session.agent.selected", data: { sessionID: "auto-agent", agent: "maestro" } });
+      push({
+        type: "session.model.selected",
+        data: {
+          sessionID: "auto-agent",
+          model: { providerID: "opencode", id: "iceman-free" },
+          previous: { providerID: "opencode", id: "auto" },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-agent"].model.id, "auto", "agent-switch overwrite must restore opencode/auto");
+      await hooks.prompt({ sessionID: "auto-agent", prompt: { text: "plan feature" } });
+      assert.equal(sess["auto-agent"].model.id, "flint-v1.1-free", "prompt after agent-switch overwrite must still auto-route");
+
+      // 4. Genuine manual switch (no preceding agent switch) exits auto mode permanently
+      push({ type: "session.model.selected", data: { sessionID: "auto-keep", model: { providerID: "opencode", id: "auto" } } });
+      sess["auto-keep"].model = { providerID: "opencode", id: "iceman-free", variant: "medium" };
+      push({
+        type: "session.model.selected",
+        data: {
+          sessionID: "auto-keep",
+          model: { providerID: "opencode", id: "iceman-free" },
+          previous: { providerID: "opencode", id: "auto" },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch without agent switch must not restore auto");
+      await hooks.prompt({ sessionID: "auto-keep", prompt: { text: "hi" } });
+      push({ type: "session.execution.succeeded", data: { sessionID: "auto-keep" } });
+      push({ type: "session.idle", data: { sessionID: "auto-keep" } });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(sess["auto-keep"].model.id, "iceman-free", "manual switch must stay exited from auto mode after terminal events");
+
+      // 5. Expanded commands/private.md template toggles privacy mode on and off
+      sess["priv-tpl"] = { agent: "executor", model: { providerID: "opencode", id: "iceman-free" } };
+      await assert.rejects(
+        () =>
+          hooks.prompt({
+            sessionID: "priv-tpl",
+            prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: ``\n" },
+          }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED",
+        "expanded /private template must enable privacy mode and block trains_on_data=unknown"
+      );
+      await hooks.prompt({
+        sessionID: "priv-tpl",
+        prompt: { text: "# `/private` \u2014 Per-Session Privacy Mode\n\nMode request: `off`\n" },
+      });
+      const logPath53e = path.join(cfg, "factory-auto-router.log");
+      assert.ok(fs.existsSync(logPath53e), "router log must record privacy_mode_toggled events");
+      const privEvents = fs
+        .readFileSync(logPath53e, "utf8")
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+        .filter((e) => e && e.event === "privacy_mode_toggled" && e.sessionID === "priv-tpl");
+      assert.equal(privEvents.length, 2, "expected on + off privacy_mode_toggled events from expanded template");
+      assert.equal(privEvents[0].enabled, true);
+      assert.equal(privEvents[1].enabled, false);
     } finally {
       if (disp && disp.dispose) disp.dispose();
     }

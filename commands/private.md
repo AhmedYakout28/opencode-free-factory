@@ -1,9 +1,10 @@
 ---
 description: Toggle per-session privacy mode (restricts routing strictly to trains_on_data=false free providers)
-agent: maestro
 ---
 
 # `/private` — Per-Session Privacy Mode
+
+Mode request: `$ARGUMENTS`
 
 By default, **OpenCode Free Factory** routes across **all admitted `$0` free providers** for maximum resilience and quota headroom.
 
