@@ -1054,6 +1054,9 @@ export default {
       });
     }
     const autoSessions = new Map();
+    const pluginInitiatedSwitches = new Map();
+    const recentAgentSwitches = new Map();
+    const autoPendingRestoreFrom = new Map();
     const privateSessions = new Set();
     const getSessionEnv = (sessionID) =>
       sessionID && privateSessions.has(sessionID)
@@ -1091,6 +1094,9 @@ export default {
       loggedWatchdogRecoveries.delete(sessionID);
       fallbackSessions.delete(sessionID);
       autoSessions.delete(sessionID);
+      pluginInitiatedSwitches.delete(sessionID);
+      recentAgentSwitches.delete(sessionID);
+      autoPendingRestoreFrom.delete(sessionID);
       privateSessions.delete(sessionID);
       inheritedAutoChildren.delete(sessionID);
       childToParentSession.delete(sessionID);
@@ -1256,6 +1262,12 @@ export default {
         return { switched: false, blocked: true, code: "SESSION_CANCELLED", reason: "Session cancelled or disposed before switchModel" };
       }
       if (ctx.session && typeof ctx.session.switchModel === "function") {
+        if (sessionID) {
+          pluginInitiatedSwitches.set(sessionID, {
+            targetBaseId: `${model.providerID}/${model.id}`,
+            ts: Date.now(),
+          });
+        }
         try {
           await ctx.session.switchModel(
             { sessionID, model },
@@ -2355,9 +2367,15 @@ export default {
     const restoreAutoBadgeIfSticky = (sessionID) => {
       if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
       const activeSt = fallbackSessions.get(sessionID);
-      if (activeSt && (activeSt.dispatch || activeSt.pending)) return;
+      if (activeSt && (activeSt.dispatch || activeSt.pending || activeSt.awaitingExecution)) return;
       if (ctx.session && typeof ctx.session.switchModel === "function") {
-        autoSessions.set(sessionID, `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`);
+        const autoBase = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
+        const prevTarget = autoSessions.get(sessionID);
+        if (prevTarget && prevTarget !== autoBase) {
+          autoPendingRestoreFrom.set(sessionID, prevTarget);
+        }
+        pluginInitiatedSwitches.set(sessionID, { targetBaseId: autoBase, ts: Date.now() });
+        autoSessions.set(sessionID, autoBase);
         void Promise.resolve(
           ctx.session.switchModel({
             sessionID,
@@ -2626,7 +2644,30 @@ export default {
           // Opt-in per-session /private toggle (normal sessions stay on all admitted $0 providers)
           if (input && input.sessionID && typeof promptRawText === "string") {
             const trimmedCmd = promptRawText.trim();
-            if (/^\/private\s+off(?:\s|$)/i.test(trimmedCmd)) {
+            const isExpandedPrivateCmd = /^#\s+`?\/private`?\s+[\u2014-]\s+Per-Session Privacy Mode/i.test(trimmedCmd);
+            if (isExpandedPrivateCmd) {
+              const reqMatch = trimmedCmd.match(/Mode request:\s*`?([^\r\n`]*)`?/i);
+              const reqArg = reqMatch ? String(reqMatch[1] || "").trim() : "";
+              if (/^off(?:\s|$)/i.test(reqArg)) {
+                privateSessions.delete(input.sessionID);
+                appendAutoLog(configRoot, {
+                  event: "privacy_mode_toggled",
+                  sessionID: input.sessionID,
+                  enabled: false,
+                  source: "slash_private_off",
+                });
+              } else if (/^status(?:\s|$)/i.test(reqArg)) {
+                // Status query leaves current session privacy state unchanged
+              } else {
+                privateSessions.add(input.sessionID);
+                appendAutoLog(configRoot, {
+                  event: "privacy_mode_toggled",
+                  sessionID: input.sessionID,
+                  enabled: true,
+                  source: "slash_private",
+                });
+              }
+            } else if (/^\/private\s+off(?:\s|$)/i.test(trimmedCmd)) {
               privateSessions.delete(input.sessionID);
               appendAutoLog(configRoot, {
                 event: "privacy_mode_toggled",
@@ -2680,7 +2721,12 @@ export default {
 
           const isExplicitAuto = curBase === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
           const prevAutoTarget = autoSessions.get(input.sessionID);
-          const isStickyAuto = Boolean(prevAutoTarget && curBase === prevAutoTarget);
+          const isStickyAuto = Boolean(
+            prevAutoTarget &&
+              (curBase === prevAutoTarget ||
+                (prevAutoTarget === `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}` &&
+                  autoPendingRestoreFrom.get(input.sessionID) === curBase))
+          );
           const inheritedAuto = inheritedAutoChildren.get(input.sessionID);
           const isInheritedAuto = Boolean(inheritedAuto && !isExplicitAuto && !isStickyAuto);
           const isCooledPreempt =
@@ -2693,6 +2739,7 @@ export default {
 
           if (!isExplicitAuto && !isStickyAuto && !isInheritedAuto && !isCooledPreempt) {
             autoSessions.delete(input.sessionID);
+            autoPendingRestoreFrom.delete(input.sessionID);
             if (curBase) {
               const curModelStrForAdm = curModel ? formatModelRef(curModel) : curBase;
               const admState = readFactoryState(configRoot, projectDir);
@@ -3375,6 +3422,48 @@ export default {
                 continue;
               }
               const sessionID = event.data.sessionID;
+              if (event.type === "session.agent.selected") {
+                recentAgentSwitches.set(sessionID, { agent: String(event.data.agent || ""), ts: Date.now() });
+                continue;
+              }
+              if (event.type === "session.model.selected") {
+                const autoBase = `${AUTO_PROVIDER_ID}/${AUTO_MODEL_ID}`;
+                const newBase =
+                  event.data.model && event.data.model.providerID && event.data.model.id
+                    ? `${event.data.model.providerID}/${event.data.model.id}`
+                    : "";
+                const prevBase =
+                  event.data.previous && event.data.previous.providerID && event.data.previous.id
+                    ? `${event.data.previous.providerID}/${event.data.previous.id}`
+                    : "";
+                if (newBase === autoBase) {
+                  autoSessions.set(sessionID, newBase);
+                  autoPendingRestoreFrom.delete(sessionID);
+                  const pSwAuto = pluginInitiatedSwitches.get(sessionID);
+                  if (pSwAuto && pSwAuto.targetBaseId === newBase) {
+                    pluginInitiatedSwitches.delete(sessionID);
+                  }
+                } else if (newBase) {
+                  const pSw = pluginInitiatedSwitches.get(sessionID);
+                  if (pSw && pSw.targetBaseId === newBase && Date.now() - pSw.ts < 3000) {
+                    pluginInitiatedSwitches.delete(sessionID);
+                  } else {
+                    const recAg = recentAgentSwitches.get(sessionID);
+                    const wasAuto = autoSessions.has(sessionID) || prevBase === autoBase;
+                    if (wasAuto && recAg && Date.now() - recAg.ts < 2000) {
+                      autoSessions.set(sessionID, newBase);
+                      const activeSt = fallbackSessions.get(sessionID);
+                      if (!activeSt || (!activeSt.active && !activeSt.dispatch && !activeSt.pending && !activeSt.awaitingExecution)) {
+                        restoreAutoBadgeIfSticky(sessionID);
+                      }
+                    } else {
+                      autoSessions.delete(sessionID);
+                      autoPendingRestoreFrom.delete(sessionID);
+                    }
+                  }
+                }
+                continue;
+              }
               let st = fallbackSessions.get(sessionID);
               if (event.type === "session.step.started") {
                 const sState = getSessionState(
@@ -3420,7 +3509,11 @@ export default {
                   }
                   if (event.type === "session.deleted") {
                     cleanupSessionState(sessionID);
-                  } else if (event.type === "session.idle") {
+                  } else if (
+                    event.type === "session.idle" ||
+                    event.type === "session.execution.succeeded" ||
+                    event.type === "session.execution.interrupted"
+                  ) {
                     restoreAutoBadgeIfSticky(sessionID);
                   }
                   continue;
@@ -3661,6 +3754,7 @@ export default {
                   if (bgLease) {
                     finalizeLease(bgLease, [sessionID], "failure");
                   }
+                  restoreAutoBadgeIfSticky(sessionID);
                 }
               } else if (
                 event.type === "session.execution.interrupted" ||
@@ -3685,6 +3779,8 @@ export default {
                 void cancelReadOnlyChildrenForParent(sessionID, event.type);
                 if (event.type === "session.deleted") {
                   cleanupSessionState(sessionID);
+                } else if (event.type === "session.execution.interrupted") {
+                  restoreAutoBadgeIfSticky(sessionID);
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
                 if (st.dispatch) continue;
@@ -3710,7 +3806,7 @@ export default {
                   finalizeLease(bgLease, [sessionID], "success");
                 }
                 releaseReadOnlyByChild(sessionID);
-                if (event.type === "session.idle") {
+                if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
                   restoreAutoBadgeIfSticky(sessionID);
                 }
               }
@@ -4299,6 +4395,9 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
+      pluginInitiatedSwitches.clear();
+      recentAgentSwitches.clear();
+      autoPendingRestoreFrom.clear();
       privateSessions.clear();
       inheritedAutoChildren.clear();
       childToParentSession.clear();
