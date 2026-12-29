@@ -11000,6 +11000,107 @@ await runTest("52I", () => {
   assert.ok(!errRec.markdown.includes("(clean working tree / no diff)"), "non-git dir must NOT claim clean");
 });
 
+// ===== 52j: Cross-instance duplicate step telemetry & single route_admission_blocked log =====
+await runTest("52J", async () => {
+  const cfg = path.join(S52, "52j-cfg");
+  const projA = path.join(S52, "52j-proj-a");
+  const projB = path.join(S52, "52j-proj-b");
+  fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+  fs.mkdirSync(projA, { recursive: true });
+  fs.mkdirSync(projB, { recursive: true });
+  fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+  fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+  const al = {
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+    },
+    models: {
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 80 } },
+      "nvidia/demo-safe": { cost_class: "zero_billing", tier: 1, family: "nv", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+    },
+  };
+  fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+  fs.writeFileSync(path.join(cfg, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30,
+    max_fallback_attempts: 4, max_total_fallback_seconds: 30, retry_on_errors: [429],
+    fallback_models: ["nvidia/demo-safe"],
+  }), "utf8");
+
+  const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+  const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+  process.env.OPENCODE_PRIVACY_MODE = "true";
+  process.env.OPENCODE_CONFIG_DIR = cfg;
+  const listeners = [];
+  const broadcast = (ev) => { for (const fn of listeners) fn(ev); };
+  const hooksA = {};
+  const sess = {
+    "dup-s1": { agent: "maestro", model: { providerID: "nvidia", id: "demo-safe" } },
+    "blk-s1": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+  };
+  const makeCtx = (proj, outHooks) => ({
+    location: { directory: proj },
+    session: {
+      hook: async (n, fn) => { outHooks[n] = fn; return { dispose() {} }; },
+      get: async ({ sessionID }) => sess[sessionID] || null,
+      switchModel: async ({ sessionID, model }) => { sess[sessionID].model = model; },
+      prompt: async () => {},
+    },
+    event: {
+      subscribe: async function* () {
+        const q = [];
+        let wake = null;
+        listeners.push((ev) => { q.push(ev); if (wake) { const f = wake; wake = null; f(); } });
+        while (true) {
+          if (q.length > 0) yield q.shift();
+          else await new Promise((r) => { wake = r; });
+        }
+      },
+    },
+  });
+
+  try {
+    const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=52j");
+    const telMod = await import(pathToFileURL(path.join(cfg, "lib", "telemetry.js")).href + "?t=52j");
+    const dispA = await iso.default.setup(makeCtx(projA, hooksA));
+    const dispB = await iso.default.setup(makeCtx(projB, {}));
+    try {
+      await new Promise((r) => setTimeout(r, 40));
+      broadcast({ type: "session.step.started", data: { sessionID: "dup-s1", agent: "maestro", assistantMessageID: "msg-dup-1", model: { providerID: "nvidia", id: "demo-safe" } } });
+      broadcast({ type: "session.step.ended", data: { sessionID: "dup-s1", assistantMessageID: "msg-dup-1", tokens: { input: 12, output: 34, total: 46 } } });
+      await new Promise((r) => setTimeout(r, 150));
+      const day1 = telMod.readTelemetryEventsForDay(cfg);
+      const stepEvts = day1.events.filter((e) => e.event === "session_step_completed" && e.correlation && e.correlation.sessionID === "dup-s1");
+      assert.equal(stepEvts.length, 1, "two concurrent instances must emit ONLY 1 session_step_completed (got " + stepEvts.length + ")");
+      const q = telMod.summarizeDailyQuotaUsage(day1.events, { coverageComplete: day1.coverageComplete });
+      assert.equal(q.totals.estimatedTokens, 46, "cross-instance dedup must preserve estimatedTokens=46 (got " + q.totals.estimatedTokens + ")");
+
+      // Blocked prompt_static MUST emit ONLY 1 route_admission_blocked event (not 2)
+      delete al.provider_policies.nvidia;
+      delete al.models["nvidia/demo-safe"];
+      fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+      await assert.rejects(
+        () => hooksA.prompt({ sessionID: "blk-s1", prompt: { text: "hello" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      const day2 = telMod.readTelemetryEventsForDay(cfg);
+      const blkEvts = day2.events.filter((e) => e.event === "route_admission_blocked" && e.correlation && e.correlation.sessionID === "blk-s1");
+      assert.equal(blkEvts.length, 1, "blocked prompt_static must log ONLY 1 route_admission_blocked event (got " + blkEvts.length + ")");
+    } finally {
+      if (dispA && dispA.dispose) dispA.dispose();
+      if (dispB && dispB.dispose) dispB.dispose();
+    }
+  } finally {
+    if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE; else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+  }
+});
+
 const failed = results.filter((r) => !r.ok);
 if (failed.length > 0) {
   console.error("SUITE52_FAILURES=" + failed.map((f) => f.id).join(","));
@@ -11010,7 +11111,7 @@ console.log("PASS_52_ALL");
         $s52Mjs = $s52Mjs.Replace('__SRC__', ($SourceRoot | ConvertTo-Json -Compress)).Replace('__S52__', ($s52Root | ConvertTo-Json -Compress)).Replace('__REPO52__', ($s52Repo | ConvertTo-Json -Compress)).Replace('__SUB52__', ($s52Sub | ConvertTo-Json -Compress)).Replace('__EXT52__', ($s52Ext | ConvertTo-Json -Compress)).Replace('__WORK52__', ($s52Work | ConvertTo-Json -Compress)).Replace('__CF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\cooldown-fallback.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__PLUG_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__REC_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\verification-receipt.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SNAP_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\workspace-snapshot.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\status-footer.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__BENCH_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'workflow\model-benchmark.mjs')).AbsoluteUri | ConvertTo-Json -Compress))
         Write-Utf8NoBom -Path $s52MjsPath -Content $s52Mjs
         $s52Out = & node $s52MjsPath 2>&1
-        Assert-True ($LASTEXITCODE -eq 0 -and (($s52Out -join "`n") -match 'PASS_52_ALL')) ("Suite 52a-52i JS/runtime tests passed ($($s52Out -join ' | '))")
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s52Out -join "`n") -match 'PASS_52_ALL')) ("Suite 52a-52j JS/runtime tests passed ($($s52Out -join ' | '))")
 
         # 52g PS parity: Get-ModelRoleScore caps cohere Trial score <= 69 even with benchmark_evidence
         $repoAl52 = Get-Allowlist -ConfigRoot $SourceRoot
@@ -11026,7 +11127,215 @@ console.log("PASS_52_ALL");
     }
 
     Write-Host ''
-    Write-Host '[PASS] All 52 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d), v2.6 Phase-4 providers/docs/benchmark Suite 51, and v2.6.1 Codex remediation Suite 52 (52a-52i) assertions succeeded.' -ForegroundColor Green
+    Write-Host '=== Suite 53: v2.6.2 Free Gateways, /private Per-Session Mode & Bundled/Linked Skills (53a-53d) ===' -ForegroundColor Cyan
+    $s53Root = Join-Path $tempRoot ('s53-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $s53Root -Force | Out-Null
+    $s53LinkPath = $null
+    try {
+        $s53MjsPath = Join-Path $s53Root 'suite53.mjs'
+        $s53Mjs = @'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const SRC = __SRC__;
+const S53 = __S53__;
+const cfMod = await import(__CF_URL__);
+const srMod = await import(__SR_URL__);
+
+// ===== 53a: /private per-session toggle (normal stays open to all admitted $0 providers) =====
+{
+  const cfg = path.join(S53, "53a-cfg");
+  const proj = path.join(S53, "53a-proj");
+  fs.mkdirSync(path.join(cfg, "workflow"), { recursive: true });
+  fs.mkdirSync(path.join(cfg, "plugins"), { recursive: true });
+  fs.mkdirSync(proj, { recursive: true });
+  fs.copyFileSync(path.join(SRC, "plugins", "factory-auto-router.js"), path.join(cfg, "plugins", "factory-auto-router.js"));
+  fs.cpSync(path.join(SRC, "lib"), path.join(cfg, "lib"), { recursive: true });
+  const al = {
+    schema_version: 1,
+    forbidden_runtime_prefixes: [],
+    excluded_broken_models: {},
+    presets: { "strict-free-no-copilot": { allowed_cost_classes: ["zero_billing"], requires_envs: [] } },
+    provider_policies: {
+      opencode: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: "unknown" },
+      nvidia: { admission: "admitted", tos_policy: "allowed", hard_stop_verified: true, card_required: false, billing_required: false, trains_on_data: false },
+    },
+    models: {
+      "opencode/flint-v1.1-free": { cost_class: "zero_billing", tier: 1, family: "flint", efficiency: "high", role_scores: { maestro: 82, executor: 84, auditor: 80 } },
+      "nvidia/demo-safe": { cost_class: "zero_billing", tier: 1, family: "nv", efficiency: "high", role_scores: { maestro: 80, executor: 80, auditor: 80 } },
+    },
+  };
+  fs.writeFileSync(path.join(cfg, "workflow", "allowlist.json"), JSON.stringify(al, null, 2), "utf8");
+  fs.writeFileSync(path.join(cfg, "opencode-fallback.jsonc"), JSON.stringify({
+    enabled: true, active_preset: "strict-free-no-copilot", cooldown_seconds: 60, timeout_seconds: 30,
+    max_fallback_attempts: 4, max_total_fallback_seconds: 30, retry_on_errors: [429],
+    fallback_models: ["nvidia/demo-safe"],
+  }), "utf8");
+
+  const prevPriv = process.env.OPENCODE_PRIVACY_MODE;
+  const prevCfg = process.env.OPENCODE_CONFIG_DIR;
+  delete process.env.OPENCODE_PRIVACY_MODE;
+  process.env.OPENCODE_CONFIG_DIR = cfg;
+  const hooks = {};
+  const sess = {
+    "norm1": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+    "priv1": { agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" } },
+  };
+  let subagentExec = null;
+  let subCalled = 0;
+  try {
+    const iso = await import(pathToFileURL(path.join(cfg, "plugins", "factory-auto-router.js")).href + "?t=53a");
+    const disp = await iso.default.setup({
+      location: { directory: proj },
+      session: {
+        hook: async (n, fn) => { hooks[n] = fn; return { dispose() {} }; },
+        get: async ({ sessionID }) => sess[sessionID] || null,
+        switchModel: async ({ sessionID, model }) => { sess[sessionID].model = model; },
+        prompt: async () => {},
+      },
+      tool: {
+        transform: async (fn) => {
+          const toolRec = { id: "subagent", name: "subagent", execute: async () => { subCalled++; return "ok"; } };
+          fn({ list: () => [toolRec], update: (_id, cb) => cb(toolRec) });
+          subagentExec = toolRec.execute;
+          return { dispose() {} };
+        },
+      },
+    });
+    try {
+      // Normal session uses opencode/flint-v1.1-free freely
+      await hooks.prompt({ sessionID: "norm1", prompt: { text: "regular task" } });
+      assert.equal(sess["norm1"].model.providerID, "opencode");
+      hooks["model.request"]({ sessionID: "norm1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+
+      // /private activates per-session privacy ONLY on priv1
+      await hooks.prompt({ sessionID: "priv1", prompt: { text: "/private check secret auth" } });
+      assert.equal(sess["priv1"].model.providerID, "nvidia", "/private session must preempt opencode to privacy-safe nvidia");
+      assert.throws(
+        () => hooks["model.request"]({ sessionID: "priv1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: { Authorization: "Bearer x" } }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      await assert.rejects(
+        () => subagentExec({ agent: "executor", model: "opencode/flint-v1.1-free", prompt: "work" }, { sessionID: "priv1" }),
+        (err) => err && err.code === "PRIVACY_MODE_BLOCKED"
+      );
+      assert.equal(subCalled, 0);
+
+      // Sibling normal session MUST remain unaffected
+      hooks["model.request"]({ sessionID: "norm1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+
+      // /private off restores normal mode for priv1
+      sess["priv1"].model = { providerID: "opencode", id: "flint-v1.1-free" };
+      await hooks.prompt({ sessionID: "priv1", prompt: { text: "/private off" } });
+      assert.equal(sess["priv1"].model.providerID, "opencode");
+      hooks["model.request"]({ sessionID: "priv1", providerID: "opencode", model: { providerID: "opencode", id: "flint-v1.1-free" }, headers: {} });
+    } finally {
+      if (disp && disp.dispose) disp.dispose();
+    }
+  } finally {
+    if (prevPriv === undefined) delete process.env.OPENCODE_PRIVACY_MODE; else process.env.OPENCODE_PRIVACY_MODE = prevPriv;
+    if (prevCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevCfg;
+  }
+  console.log("PASS_53A");
+}
+
+// ===== 53b: 11 bundled skills, private-mode opt-in, grilling for maestro, guards auditor-only =====
+{
+  const skillsDir = path.join(SRC, "skills");
+  const expectedBundled = [
+    "concise-output", "systematic-debugging", "strict-verification", "arabic-web-design-media",
+    "caveman-mode", "private-mode", "grilling", "clean-code-guard", "test-guard", "docs-guard", "ponytail",
+  ];
+  for (const name of expectedBundled) {
+    const p = path.join(skillsDir, name, "SKILL.md");
+    assert.ok(fs.existsSync(p), `missing bundled skill: ${name}`);
+    const raw = fs.readFileSync(p, "utf8");
+    const fm = srMod.parseFrontmatter(raw);
+    assert.equal(fm.name, name, `frontmatter name mismatch for ${name}`);
+    assert.ok(fm.description.length >= 15, `missing description for ${name}`);
+  }
+  assert.ok(fs.existsSync(path.join(SRC, "commands", "private.md")), "commands/private.md must exist");
+
+  const scanned = srMod.scanSkillsDirectory([{ path: skillsDir, source: "bundled" }]);
+  const normSel = srMod.selectSkillsForTask({ role: "executor", taskText: "build a feature module", installedSkills: scanned, env: {} });
+  assert.ok(!normSel.recommended.some((s) => s.name === "private-mode"), "private-mode must be opt-in only");
+  assert.ok(normSel.skipped.some((s) => s.name === "private-mode" && s.reason === "opt_in_required"));
+
+  const privSel = srMod.selectSkillsForTask({ role: "executor", taskText: "/private implement auth token", installedSkills: scanned, env: {} });
+  assert.ok(privSel.recommended.some((s) => s.name === "private-mode"), "/private must activate private-mode skill");
+
+  const mPlan = srMod.selectSkillsForTask({ role: "maestro", taskText: "plan architecture with unclear requirements", installedSkills: scanned, env: {} });
+  assert.ok(mPlan.recommended.some((s) => s.name === "grilling"), "maestro planning must select grilling");
+
+  const execNoGuards = srMod.selectSkillsForTask({ role: "executor", taskText: "review audit diff test doc", installedSkills: scanned, env: {} });
+  for (const g of ["clean-code-guard", "test-guard", "docs-guard"]) {
+    assert.ok(!execNoGuards.recommended.some((s) => s.name === g), `${g} must stay auditor-only`);
+  }
+  const audGuards = srMod.selectSkillsForTask({ role: "auditor", taskText: "review code diff and test suite docs", installedSkills: scanned, env: {} });
+  assert.ok(audGuards.recommended.some((s) => s.name === "clean-code-guard"));
+  console.log("PASS_53B");
+}
+
+// ===== 53d: 4 newly admitted zero-card free gateways in JS =====
+{
+  const al = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
+  for (const prov of ["aihubmix", "modelscope", "orcarouter", "unorouter"]) {
+    const norm = cfMod.evaluateProviderAdmission(al, prov, { env: {}, checkEnv: true });
+    assert.equal(norm.status, "Admitted", `${prov} must be Admitted in normal mode`);
+    const priv = cfMod.evaluateProviderAdmission(al, prov, { env: { OPENCODE_PRIVACY_MODE: "true" }, checkEnv: true });
+    assert.notEqual(priv.status, "Admitted", `${prov} (trains_on_data=unknown) must be blocked in /private mode`);
+  }
+  console.log("PASS_53D");
+}
+'@
+        $s53Mjs = $s53Mjs.Replace('__SRC__', ($SourceRoot | ConvertTo-Json -Compress)).Replace('__S53__', ($s53Root | ConvertTo-Json -Compress)).Replace('__CF_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\cooldown-fallback.js')).AbsoluteUri | ConvertTo-Json -Compress)).Replace('__SR_URL__', ([System.Uri]::new((Join-Path $SourceRoot 'lib\skill-router.js')).AbsoluteUri | ConvertTo-Json -Compress))
+        Write-Utf8NoBom -Path $s53MjsPath -Content $s53Mjs
+        $s53Out = & node $s53MjsPath 2>&1
+        Assert-True ($LASTEXITCODE -eq 0 -and (($s53Out -join "`n") -match 'PASS_53A') -and (($s53Out -join "`n") -match 'PASS_53B') -and (($s53Out -join "`n") -match 'PASS_53D')) ("Suite 53a/53b/53d JS/runtime checks passed ($($s53Out -join ' | '))")
+
+        # 53c: install-community-skills.ps1 reuses existing local skill with ZERO network download
+        $exRoot53 = Join-Path $s53Root 'existing-agents'
+        $tgtRoot53 = Join-Path $s53Root 'target-skills'
+        $graphDir53 = Join-Path $exRoot53 'graphify'
+        New-Item -ItemType Directory -Path $graphDir53 -Force | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $graphDir53 'SKILL.md') -Content "---`nname: graphify`ndescription: Existing local graphify skill for reuse test`n---`n# Graphify`n"
+        $s53LinkPath = Join-Path $tgtRoot53 'graphify'
+        $inst53Out = (& $psExe @psBaseArgs -File (Join-Path $SourceRoot 'workflow\install-community-skills.ps1') -TargetSkillsRoot $tgtRoot53 -ExistingSkillRoots @($exRoot53) -Skills graphify -GitBaseUrl 'http://127.0.0.1:1' -RawBaseUrl 'http://127.0.0.1:1' 2>&1 | Out-String)
+        Assert-True (($LASTEXITCODE -eq 0) -and ($inst53Out -match '\[LINKED\] graphify') -and ($inst53Out -match 'LINKED=1') -and (Test-Path (Join-Path $s53LinkPath 'SKILL.md'))) 'Suite 53c install-community-skills.ps1 reuses existing local skill with zero re-download'
+
+        # 53d PS parity + probe isolation checks
+        $al53 = Get-Allowlist -ConfigRoot $SourceRoot
+        foreach ($p53 in @('aihubmix', 'modelscope', 'orcarouter', 'unorouter')) {
+            $psNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider $p53
+            Assert-True ($psNorm53.Status -eq 'Admitted') "Suite 53d PS admits '$p53' in normal mode"
+        }
+        $prevPriv53 = $env:OPENCODE_PRIVACY_MODE
+        try {
+            $env:OPENCODE_PRIVACY_MODE = 'true'
+            foreach ($p53 in @('aihubmix', 'modelscope', 'orcarouter', 'unorouter')) {
+                $psPriv53 = Get-ProviderAdmission -Allowlist $al53 -Provider $p53 -CheckEnv
+                Assert-True ($psPriv53.Status -ne 'Admitted') "Suite 53d PS blocks '$p53' in privacy mode"
+            }
+        } finally {
+            if ($null -eq $prevPriv53) { Remove-Item Env:OPENCODE_PRIVACY_MODE -ErrorAction SilentlyContinue } else { $env:OPENCODE_PRIVACY_MODE = $prevPriv53 }
+        }
+        $syncTxt53 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'workflow\sync-providers.ps1'), [System.Text.Encoding]::UTF8)
+        $connTxt53 = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'workflow\connect-free-providers.ps1'), [System.Text.Encoding]::UTF8)
+        Assert-True (($syncTxt53 -match 'ocf-probe-cfg-') -and ($connTxt53 -match 'ocf-probe-cfg-')) 'Suite 53d sync-providers.ps1 and connect-free-providers.ps1 isolate OPENCODE_CONFIG_DIR during probes'
+    } finally {
+        if ($s53LinkPath -and (Test-Path $s53LinkPath)) {
+            $li = Get-Item -Path $s53LinkPath -Force -ErrorAction SilentlyContinue
+            if ($li -and ($li.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                cmd /c "rmdir `"$s53LinkPath`"" | Out-Null
+            }
+        }
+        Remove-Item -Path $s53Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host ''
+    Write-Host '[PASS] All 53 isolated deploy, rollback, HOME, semver, preflight, secret, billing-gate, interleaving, missing-git, wizard, dev-tier, benchmark-ranking, zero-cost, unprobed-sync, atomic-rollback, cross-family, Auto-router, cooldown-persistence, guardrail, dynamic-skill-discovery, portability-leak, installer-safety, dormant-filter, README-PS51, ASCII, cross-edition PowerShell, P0-A unified fallback, P0-B workspace containment, P0-C executor concurrency/cleanup, docs-boundary, P1 adaptive-effort, P1 browser-qa, v2.3.2 subagent-recovery, v2.3.5 benchmark/routing/Google-wizard, v2.3.6 Stress-4 hardening, v2.3.7 Debate-Review hardening, v2.4 Phase-1 foundation, v2.4 Phase-2 intelligence/skills, v2.4 Phase-3 brainstorm/task-graph, v2.4 Phase-4 adaptive/A-B, v2.4.1 post-audit hardening, v2.5 Phase-1 output-compression, v2.5 Phase-2 provider-admission, v2.5 read-only declared-roots, v2.5 Phase-3 omniroute/multi-key, v2.5 Phase-4 quota/benchmark/hillclimb/feature-proof, Round-008 v2.5 final audit remediation, Pass-2 adversarial Suite 45 (45a-45h), Pass-3 final remediation Suite 46 (46a-46h), v2.5.1 hotfix Suite 47 (47a-47d), v2.6 Phase-1 transparency/status-footer Suite 48, v2.6 Phase-2 receipt/snapshot-rollback Suite 49 (49a-49b), v2.6 Phase-3 privacy/skills/compressor Suite 50 (50a-50d), v2.6 Phase-4 providers/docs/benchmark Suite 51, v2.6.1 Codex remediation Suite 52 (52a-52j), and v2.6.2 free gateways + /private + 11 bundled/linked skills Suite 53 (53a-53d) assertions succeeded.' -ForegroundColor Green
     exit 0
 } finally {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

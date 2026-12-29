@@ -58,9 +58,9 @@
                             "inferx/Qwen3-Coder-Next-FP8",
                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                             "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                            "opencode/subq-savant-1.4-free",
                             "opencode/iceman-free",
-                            "opencode/flint-v1.1-free"
+                            "opencode/flint-v1.1-free",
+                            "opencode/mimo-v2.6-flash-free"
                         ],
     "agents":  {
                    "maestro":  {
@@ -82,7 +82,7 @@
                                                            "opencode/hy4-flash-free",
                                                            "inferx/gemma-4-31B-it-fp8",
                                                            "opencode/nemotron-3.5-super-vl-free",
-                                                           "opencode/subq-savant-1.4-free"
+                                                           "opencode/flint-v1.1-free"
                                                        ]
                                },
                    "executor":  {
@@ -125,8 +125,8 @@
                                                            "amd-tokenlab/Gemma-4-31B-IT",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "inferx/Qwen3-Coder-Next-FP8",
-                                                           "opencode/subq-savant-1.4-free",
-                                                           "opencode/flint-v1.1-free"
+                                                           "opencode/flint-v1.1-free",
+                                                           "opencode/deepseek-v4.1-flash-free"
                                                        ]
                                },
                    "build":  {
@@ -170,7 +170,7 @@
                                                         "opencode/hy4-flash-free",
                                                         "inferx/gemma-4-31B-it-fp8",
                                                         "opencode/nemotron-3.5-super-vl-free",
-                                                        "opencode/subq-savant-1.4-free"
+                                                        "opencode/flint-v1.1-free"
                                                     ]
                             }
                }

@@ -98,3 +98,4 @@ Then classify immediately:
 - Never mark a phase `DONE` without `auditor` `PASS` evidence from real commands.
 - If a subagent/model fails twice after retry/fallback, save `STATE.md`, tell the user what dropped and what is on disk, and stop cleanly.
 - Reply in the user's language (Arabic if they wrote Arabic) in concise bullets; keep identifiers in English.
+- **Privacy Opt-In (`/private`)**: Normal sessions use all admitted `$0` free providers. Only enforce strict `trains_on_data: false` routing (`private-mode`) when the user runs `/private` or sets `OPENCODE_PRIVACY_MODE=true`.

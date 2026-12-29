@@ -17,3 +17,4 @@ Start at Step 0 Adaptive Triage (`FAST-TRACK` vs `FULL-2-GATE`):
 - Call `prune` after each passing phase and report verified progress strictly from `checkpoint.v1.json` + `telemetry/events.jsonl` via `node "$HOME/.config/opencode/lib/status-footer.js" --work-dir .opencode/work/<slug> --config-root "$HOME/.config/opencode" --model <active-model> --skills <n>` (`n/a` when telemetry is missing — zero invented percentages or savings).
 
 If a model drops, `/resume` continues from `STATE.md` and the highest artifact — never restart from zero.
+For confidential work, run `/private` in that session to restrict routing to `trains_on_data: false` free providers only (normal sessions use all admitted `$0` providers).

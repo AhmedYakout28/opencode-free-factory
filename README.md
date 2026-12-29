@@ -1,4 +1,4 @@
-# OpenCode Free Factory v2.6
+# OpenCode Free Factory v2.6.2
 
 > **Free models, with proof — not promises.**
 > Zero-cost, fail-closed multi-agent engineering factory for OpenCode. Turns free cloud LLM endpoints into a resilient, transparent 3-role software team — solving `429` rate-limit loops, surprise API bills, context overflow, silent hangs, and unverified AI edits with **\$0.00 DB-recorded API cost**.
@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#fail-closed-billing-gates--nohealthyrouteerror)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#verification-benchmark--stress-test-summary)
-[![Regression Suite](https://img.shields.io/badge/Tests-51%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20Isolated%20Suites%20(PS%205.1%20%26%207)-informational.svg)](#documentation--regression-suite)
 
 [Problems It Solves](#problems-it-solves) · [What's New in v2.6](#whats-new-in-v26-phases-14) · [v3.0 Roadmap](#v30-roadmap-deferred--not-yet-built) · [Verification & Benchmarks](#verification-benchmark--stress-test-summary) · [Architecture](#system-architecture) · [Billing Safety](#fail-closed-billing-gates--nohealthyrouteerror) · [Quick Start](#quick-start-windows-powershell-51--powershell-7)
 
@@ -42,8 +42,8 @@
   - **`opencode-dcp`** (`2.0.6`): Dynamic Context Pruning (`maxContextLimit: "65%"`, `allowSubAgents: true`), protecting `.opencode/work/**` artifacts.
 - **18-Provider Expansion Wizard & Live-Probed Sync (`workflow/connect-free-providers.ps1`, `sync-providers.ps1`)**:
   - Safely imports API keys without printing secrets (including **Google AI Studio** opt-in behind explicit free-tier & billing-disabled confirmation), probes candidate models live before admission (`pending_unverified_candidates` isolation), classifies policies accurately (`free_daily_quota`, `free_trial_credit`, `personal_use_restricted`, etc.), and ranks chains per role.
-- **Role-Mapped Selective Skill Router + 19 Community Skills (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
-  - Bundles **5** ultra-lean Tier-S skills (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`), selects `1–3` task- and role-appropriate skills at runtime, rejects safety-policy overrides and conflicting meta-workflows (`gsd`, `bmad-method`, `addy-agent-skills`, `ecc`), offers 5 categorized packs (`CoreQuality`, `PlanningArch`, `DesignUI`, `ReactWeb`, `QADocs`) across **19** community skills (including `design-hillclimb`), and supports optional `-IncludeGeminiSkills` syncing at deploy time.
+- **Role-Mapped Selective Skill Router + 11 Bundled Core Skills + Zero-Duplicate Community Bridge (`lib/skill-router.js`, `workflow/deploy.ps1`, `install-community-skills.ps1`)**:
+  - Bundles **11** lean core skills directly inside `skills/` (`concise-output`, `arabic-web-design-media`, `systematic-debugging`, `strict-verification`, `caveman-mode`, `private-mode`, `grilling`, `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail`), automatically links already-installed local skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate re-downloads), selects `1–4` role-appropriate skills at runtime, and supports `/private` for opt-in per-session privacy (`trains_on_data: false` providers only; normal sessions use all admitted `$0` free providers).
 
 ---
 

@@ -193,7 +193,8 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
 
     $candidates = [System.Collections.Generic.List[object]]::new()
     foreach ($baseId in $liveByProvider[$prov]) {
-        if ($prov -eq 'openrouter' -and ($baseId -notmatch ':free$')) { continue }
+        if (($prov -eq 'openrouter' -or $prov -eq 'unorouter') -and ($baseId -notmatch ':free$')) { continue }
+        if ($prov -eq 'orcarouter' -and ($baseId -notmatch '(:free|/free)$')) { continue }
         $canonBase = ConvertTo-CanonicalModelAlias -ModelRef $baseId
         $isExcludedAlias = $false
         foreach ($exProp in @($allowlist.excluded_broken_models.PSObject.Properties)) {
@@ -255,9 +256,25 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     $topCandidates = @($candidates | Sort-Object -Property @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'BaseId'; Descending = $false } | Select-Object -First $limitForProv)
     foreach ($cand in $topCandidates) {
         if ($ProbeLive -and -not $WhatIf) {
-            $probe = Invoke-OpenCodeCaptured -CliPath $cli `
-                -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
-                -WorkingDirectory $probeDir -TimeoutSeconds 25
+            $probeCfgDir = Join-Path $env:TEMP ('ocf-probe-cfg-' + [guid]::NewGuid().ToString('N'))
+            $prevProbeCfgEnv = [Environment]::GetEnvironmentVariable('OPENCODE_CONFIG_DIR')
+            try {
+                New-Item -ItemType Directory -Path $probeCfgDir -Force | Out-Null
+                Write-Utf8NoBom -Path (Join-Path $probeCfgDir 'opencode.json') -Content '{"plugins":[]}'
+                $env:OPENCODE_CONFIG_DIR = $probeCfgDir
+                $probe = Invoke-OpenCodeCaptured -CliPath $cli `
+                    -Arguments @('run', '--auto', '--archived', '--format', 'json', '-m', $cand.BaseId, 'Reply with the single word PONG and nothing else.') `
+                    -WorkingDirectory $probeDir -TimeoutSeconds 25
+            } finally {
+                if ($null -eq $prevProbeCfgEnv) {
+                    Remove-Item Env:OPENCODE_CONFIG_DIR -ErrorAction SilentlyContinue
+                } else {
+                    $env:OPENCODE_CONFIG_DIR = $prevProbeCfgEnv
+                }
+                if (Test-Path $probeCfgDir) {
+                    Remove-Item -Path $probeCfgDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
             $probeVerdict = Test-LiveProbeZeroCostResult -Probe $probe -CandidateBaseId $cand.BaseId
             $ok = [bool]$probeVerdict.Valid
             if ($ok) {

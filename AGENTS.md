@@ -23,6 +23,9 @@ Load the matching skill via the `skill` tool automatically at the start of the r
 | Any web, landing, agency, marketing, or Arabic/RTL UI | `arabic-web-design-media` | Paired Arabic fonts, WCAG AA contrast, authentic media |
 | Any failing test, build error, or runtime bug | `systematic-debugging` | 1-strike root-cause isolation without blind retries |
 | Before claiming `PASS`, `DONE`, or `FIXED` | `strict-verification` | Fresh command proof and real diff verification |
+| Multi-file planning with open decisions | `grilling` | 2-4 focused design questions with defaults |
+| Non-trivial diff / test / doc audit (`auditor`) | `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail` | On-demand quality, test, docs & YAGNI gates |
+| Sensitive session via `/private` (opt-in) | `private-mode` | Restricts that session to `trains_on_data: false` free providers only (normal sessions use all admitted `$0` providers) |
 
 ## Local & Community Skills
-Running `.\workflow\deploy.ps1` automatically scans your local skill directories (`~/.config/opencode/skills`, `~/.agents/skills`, `~/.claude/skills`), injects any active community skills (including those installed via `.\workflow\install-community-skills.ps1`) into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.
+Running `.\workflow\deploy.ps1` bundles all 11 core skills directly in `skills/`, reuses already-installed skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate downloads), injects active local skills into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.

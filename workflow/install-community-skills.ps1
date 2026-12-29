@@ -7,6 +7,7 @@
 
 param(
     [string]$TargetSkillsRoot,
+    [string[]]$ExistingSkillRoots,
     [string[]]$Skills,
     [ValidateSet('All', 'CoreQuality', 'PlanningArch', 'DesignUI', 'ReactWeb', 'QADocs')]
     [string[]]$Pack,
@@ -24,6 +25,15 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $TargetSkillsRoot) {
     $TargetSkillsRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode\skills'
+}
+if (-not $ExistingSkillRoots -or $ExistingSkillRoots.Count -eq 0) {
+    $homeForExisting = Get-OpenCodeHomeDir
+    $ExistingSkillRoots = @(
+        (Join-Path $homeForExisting '.config\opencode\skills'),
+        (Join-Path $homeForExisting '.agents\skills'),
+        (Join-Path $homeForExisting '.claude\skills'),
+        (Join-Path (Split-Path -Parent $PSScriptRoot) 'skills')
+    )
 }
 
 $bundledProtected = @('concise-output', 'systematic-debugging', 'strict-verification', 'arabic-web-design-media', 'caveman-mode')
@@ -303,6 +313,7 @@ $useGitSparse = (-not $SkillMdOnly) -and ($null -ne $gitCmd)
 $uid = [guid]::NewGuid().ToString('N')
 $tempWork = Join-Path $env:TEMP "ocf-comm-skills-$uid"
 $installedCount = 0
+$linkedCount = 0
 $skippedCount = 0
 $failedCount = 0
 
@@ -350,6 +361,46 @@ try {
             if ($meta.Valid) {
                 Write-Host "[SKIP] $($item.Id) already installed and valid (pass -Force to overwrite)." -ForegroundColor Gray
                 $skippedCount++
+                continue
+            }
+        }
+        if (-not $Force) {
+            $normTargetRoot = [System.IO.Path]::GetFullPath($TargetSkillsRoot).TrimEnd('\', '/')
+            $foundExistingDir = $null
+            foreach ($exRoot in $ExistingSkillRoots) {
+                if ([string]::IsNullOrWhiteSpace($exRoot) -or -not (Test-Path $exRoot)) { continue }
+                $normExRoot = [System.IO.Path]::GetFullPath($exRoot).TrimEnd('\', '/')
+                if ($normExRoot -ieq $normTargetRoot) { continue }
+                foreach ($candName in @($item.Id, $item.Name) | Select-Object -Unique) {
+                    $candDir = Join-Path $normExRoot $candName
+                    $candMd = Join-Path $candDir 'SKILL.md'
+                    if (Test-Path $candMd) {
+                        $candMeta = Get-SkillFrontmatterMetadata -SkillFilePath $candMd
+                        if ($candMeta.Valid) {
+                            $foundExistingDir = $candDir
+                            break
+                        }
+                    }
+                }
+                if ($foundExistingDir) { break }
+            }
+            if ($foundExistingDir) {
+                if (Test-Path $destDir) {
+                    Remove-Item -Path $destDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                $linkedOk = $false
+                if ($env:OS -eq 'Windows_NT') {
+                    cmd /c "mklink /J `"$destDir`" `"$foundExistingDir`"" 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path $destMd)) {
+                        $linkedOk = $true
+                    }
+                }
+                if (-not $linkedOk) {
+                    New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                    Copy-Item -Path (Join-Path $foundExistingDir '*') -Destination $destDir -Recurse -Force
+                }
+                Write-Host "[LINKED] $($item.Id) reused from '$foundExistingDir' (zero re-download)." -ForegroundColor Cyan
+                $linkedCount++
                 continue
             }
         }
@@ -466,7 +517,7 @@ try {
 }
 
 Write-Host ''
-Write-Host ("SUMMARY: INSTALLED={0} SKIPPED={1} FAILED={2} TARGET={3}" -f $installedCount, $skippedCount, $failedCount, $TargetSkillsRoot) -ForegroundColor Cyan
+Write-Host ("SUMMARY: INSTALLED={0} LINKED={1} SKIPPED={2} FAILED={3} TARGET={4}" -f $installedCount, $linkedCount, $skippedCount, $failedCount, $TargetSkillsRoot) -ForegroundColor Cyan
 if ($failedCount -gt 0) {
     exit 1
 }
