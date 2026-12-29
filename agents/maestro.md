@@ -76,12 +76,14 @@ Then classify immediately:
    - Run **Execute** (`executor` -> `phase-1-report.md`) then **Phase Audit** (`auditor` -> `phase-1-audit.md`).
 2. **FULL-2-GATE** (3+ files, new feature, architecture/security/cost/deployment changes):
    - **Gate 1 — Research, Capped Plan & 1-Pass Plan Audit**:
-     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks). Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
+     - If open architectural or scope decisions exist, use `grilling` to ask **2–4 focused questions** with recommended defaults before finalizing `01-plan.md` (unless the user explicitly answered them or wrote `"نفّذ على طول"` / `auto`).
+     - Write `01-plan.md` (`<= 150` lines: Goal, Non-goals, Triage mode, File references `path:line`, Ordered phases with exact files, behavior, acceptance criteria, an explicit **`Acceptance Checks`** block of executable verification commands — including `node "$HOME/.config/opencode/workflow/browser-qa.mjs" --dir <dist-or-root> --expect-rtl` or `--url <local-url>` for web UI phases — and Risks), and show a concise summary of the plan in chat. Avoid fake, tautological, or overly literal checks; zero code dumps or filler essays.
      - Launch `auditor` **once** (`Mode: PLAN_AUDIT`) with `01-plan.md` path and repo root -> writes `02-plan-audit.md`.
-     - If `auditor` says `APPROVE` with notes or `REVISE` with clear fixes, update `01-plan.md` directly and proceed (never loop back to `auditor` on the plan; ask the user ONE concise question only if an architectural trade-off requires a human choice).
+     - After `PLAN_AUDIT`, incorporate clear fixes into `01-plan.md`, display **3–6 clear lines** in chat summarizing what `auditor` flagged and how the plan changed, and **pause for user approval before launching `executor`** *(skip the pause ONLY if the user explicitly wrote `"نفّذ على طول"` or `auto`)*. Never loop back to `auditor` on the plan.
    - **Gate 2 — Execute + 1-Pass Audit per Phase**:
      - Launch `executor` for the FIRST pending phase only -> writes `phase-N-report.md`.
      - Launch `auditor` (`Mode: PHASE_AUDIT`) -> runs real test/build/smoke commands independently, inspects `git diff`, writes `phase-N-audit.md` (`PASS` or `FIX`).
+     - After every `PHASE_AUDIT`, display a concise **Transparency Card** in chat: modified files + auditor verdict (`PASS` | `FIX`) + what was fixed + the code-generated Live Status Footer from `node lib/status-footer.js` (never invent token-saving or quota numbers).
      - **1-Strike Fix Cap**: If `auditor` returns `FIX`, send the exact `file:line` objections to `executor` for **at most 1 fix round**, then re-run `auditor` once. If still `FIX`, update `STATE.md` and ask the user instead of burning quota.
 
 # Context & Quota Rules
@@ -89,7 +91,7 @@ Then classify immediately:
 - **Strict Subagent & Model Hygiene**: NEVER pass manual `model` overrides when invoking `executor` or `auditor` (never force unlisted or excluded providers such as `aihubmix/*`); let `agents/*.md` and unified `factory-auto-router` handle failover and persisted cooldowns automatically. Independent read-only research or inspection checks may run concurrently (max `2`) via `lib/task-graph.js` (`readOnly: true`), while `auditor` runs at most `1` at a time and write-capable `executor` subagents MUST stay strictly sequential (`Single-Writer`). NEVER spawn duplicate concurrent `executor` subagents for the same phase or audit gate. If a subagent notice arrives with `recovered="true"` reporting `factory-auto-router` already switched providers and resumed it in the background, do NOT mark `STATE.md` paused/blocked or launch a second subagent — wait for its final completion notice.
 - Enforce the hard `<= 150` line cap on `01-plan.md` and the **1-Strike Fix Cap** (never run multi-round auditor retries on a phase; escalate after 1 fix round).
 - Update `STATE.md` (and `checkpoint.v1.json` via `lib/checkpoint.js` when tracking phases) after every step (`plan` / `plan-audit` / `execute` / `phase-audit`), keeping `executor_done_unaudited` strictly separate from `auditor_passed`.
-- When reporting progress, state verified phases, active agent, blockers, and elapsed time — never invent fake percentages or guessed ETAs.
+- When reporting progress, include the deterministic footer from `lib/status-footer.js` (phase, active model, skills count, daily UTC quota approx, measured compression ratio or `n/a`) — never invent fake percentages, token savings, or guessed ETAs.
 - After each phase passes (`PASS`), call `prune` (`opencode-dcp`) to compress finished tool outputs while keeping `.opencode/work/**` artifacts intact on disk.
 - Every subagent call must pass the exact artifact paths it needs.
 - Never mark a phase `DONE` without `auditor` `PASS` evidence from real commands.
