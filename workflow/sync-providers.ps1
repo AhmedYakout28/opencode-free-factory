@@ -194,7 +194,8 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
     $candidates = [System.Collections.Generic.List[object]]::new()
     foreach ($baseId in $liveByProvider[$prov]) {
         if (($prov -eq 'openrouter' -or $prov -eq 'unorouter') -and ($baseId -notmatch ':free$')) { continue }
-        if ($prov -eq 'orcarouter' -and ($baseId -notmatch '(:free|/free)$')) { continue }
+        if ($prov -eq 'orcarouter' -and ($baseId -notmatch '(:free|/free|-free)$')) { continue }
+        if ($prov -eq 'aihubmix' -and ($baseId -notmatch '(:free|-free)$')) { continue }
         $canonBase = ConvertTo-CanonicalModelAlias -ModelRef $baseId
         $isExcludedAlias = $false
         foreach ($exProp in @($allowlist.excluded_broken_models.PSObject.Properties)) {

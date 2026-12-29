@@ -252,6 +252,42 @@ $providerCatalog = @(
         KeyUrl      = 'https://agnes-ai.com/en/docs/overview'
         SampleModel = 'agnes/agnes-2.5-flash'
         Hint        = 'OPTIONAL zero-card candidate (WARNING: trains_on_data=true; automatically excluded under OPENCODE_PRIVACY_MODE=true). Requires -ProbeLive and hard_stop_verified before admission.'
+    },
+    [pscustomobject]@{
+        Order       = 22
+        Id          = 'vaaya'
+        Label       = 'Vaaya (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'VAAYA_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://vaaya.ai/'
+        SampleModel = 'vaaya/default:free'
+        Hint        = 'OPTIONAL zero-card candidate (GitHub sign-in >=90d, 200K TPD / 30 RPM, :free models only). Requires -ProbeLive and hard_stop_verified before admission.'
+    },
+    [pscustomobject]@{
+        Order       = 23
+        Id          = 'ovhcloud'
+        Label       = 'OVHcloud AI Endpoints (Keyless Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'OVHCLOUD_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://endpoints.ai.cloud.ovh.net/'
+        SampleModel = 'ovhcloud/default'
+        Hint        = 'OPTIONAL keyless anonymous emergency tail fallback (2 RPM/model; send NO Authorization header). Requires -ProbeLive and hard_stop_verified before admission.'
+    },
+    [pscustomobject]@{
+        Order       = 24
+        Id          = 'cloudflare-ai'
+        Label       = 'Cloudflare Workers AI (Optional Candidate)'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'CLOUDFLARE_API_TOKEN'
+        PrefixHint  = ''
+        KeyUrl      = 'https://dash.cloudflare.com/'
+        SampleModel = 'cloudflare-ai/default'
+        Hint        = 'OPTIONAL zero-card candidate (10K Neurons/day hard-stop; excludes the 7 Workers-Paid-only models). Requires -ProbeLive and hard_stop_verified before admission.'
     }
 )
 

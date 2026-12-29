@@ -42,25 +42,25 @@
                                      "429"
                                  ],
     "fallback_models":  [
+                            "aihubmix/coding-glm-5.3-free",
                             "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
                             "amd-tokenlab/DeepSeek-V4-Flash",
                             "tokenharbor/deepseek-v4.1-flash:free",
                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                             "opencode/nemotron-3.5-super-vl-free",
+                            "agnes/agnes-3.0-flash",
                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                             "zai/glm-4.5-flash",
+                            "aihubmix/coding-glm-5.3-flash-free",
                             "inferx/Qwen3-Coder-Next-FP8",
                             "amd-tokenlab/Gemma-4-31B-IT",
                             "tokenharbor/deepseek-v4-flash:free",
                             "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "opencode/hy4-flash-free",
                             "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                            "aihubmix/coding-glm-5.2-free",
                             "inferx/gemma-4-31B-it-fp8",
-                            "amd-tokenlab/DeepSeek-V4.1-Flash",
-                            "tokenharbor/mimo-v2.5:free",
-                            "opencode/iceman-free",
-                            "opencode/flint-v1.1-free",
-                            "opencode/mimo-v2.6-flash-free"
+                            "opencode/iceman-free"
                         ],
     "agents":  {
                    "maestro":  {
@@ -68,21 +68,21 @@
                                    "max_total_fallback_seconds":  240,
                                    "fallback_models":  [
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
+                                                           "aihubmix/coding-glm-5.3-free",
                                                            "tokenharbor/deepseek-v4.1-flash:free",
                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "inferx/gemma-4-31B-it-fp8",
                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                           "agnes/agnes-3.0-flash",
                                                            "zai/glm-4.5-flash",
                                                            "amd-tokenlab/DeepSeek-V4.1-Flash",
+                                                           "aihubmix/coding-glm-5.3-flash-free",
                                                            "tokenharbor/deepseek-v4-flash:free",
                                                            "nvidia/moonshotai/kimi-k3.1-pro",
                                                            "opencode/iceman-free",
                                                            "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
-                                                           "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                                                           "amd-tokenlab/Gemma-4-31B-IT",
-                                                           "opencode/hy4-flash-free",
-                                                           "opencode/flint-v1.1-free"
+                                                           "aihubmix/coding-glm-5.2-free"
                                                        ]
                                },
                    "executor":  {
@@ -92,41 +92,41 @@
                                                             "opencode/mimo-v2.6-flash-free",
                                                             "amd-tokenlab/DeepSeek-V4-Flash",
                                                             "tokenharbor/deepseek-v4.1-flash:free",
+                                                            "aihubmix/coding-glm-5.3-free",
                                                             "inferx/Qwen3-Coder-Next-FP8",
+                                                            "agnes/agnes-3.0-flash",
                                                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                             "zai/glm-4.5-flash",
                                                             "opencode/iceman-free",
                                                             "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                             "tokenharbor/mimo-v2.5:free",
+                                                            "aihubmix/coding-glm-5.3-flash-free",
                                                             "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
                                                             "kilo/nvidia/nemotron-3.5-lightning:free",
-                                                            "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
-                                                            "opencode/deepseek-v4.1-flash-free",
-                                                            "amd-tokenlab/Gemma-4-31B-IT",
-                                                            "opencode/hy4-flash-free"
+                                                            "aihubmix/coding-glm-5.2-free"
                                                         ]
                                 },
                    "auditor":  {
                                    "timeout_seconds":  75,
                                    "max_total_fallback_seconds":  210,
                                    "fallback_models":  [
+                                                           "aihubmix/coding-glm-5.3-free",
                                                            "tokenharbor/deepseek-v4.1-flash:free",
                                                            "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                           "agnes/agnes-3.0-flash",
                                                            "zai/glm-4.5-flash",
+                                                           "aihubmix/coding-glm-5.3-flash-free",
                                                            "tokenharbor/mimo-v2.5:free",
                                                            "inferx/gemma-4-31B-it-fp8",
                                                            "amd-tokenlab/Gemma-4-31B-IT",
                                                            "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                            "opencode/hy4-flash-free",
-                                                           "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                                                           "tokenharbor/mimo-v2.6-flash:free",
-                                                           "opencode/flint-v1.1-free",
-                                                           "opencode/deepseek-v4.1-flash-free"
+                                                           "aihubmix/coding-glm-5.2-free"
                                                        ]
                                },
                    "build":  {
@@ -136,19 +136,19 @@
                                                          "opencode/flint-v1.1-free",
                                                          "amd-tokenlab/DeepSeek-V4-Flash",
                                                          "tokenharbor/deepseek-v4.1-flash:free",
+                                                         "aihubmix/coding-glm-5.3-free",
                                                          "inferx/Qwen3-Coder-Next-FP8",
+                                                         "agnes/agnes-3.0-flash",
                                                          "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                          "zai/glm-4.5-flash",
                                                          "opencode/mimo-v2.6-flash-free",
                                                          "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                          "tokenharbor/mimo-v2.5:free",
+                                                         "aihubmix/coding-glm-5.3-flash-free",
                                                          "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
                                                          "kilo/nvidia/nemotron-3.5-lightning:free",
-                                                         "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
-                                                         "opencode/iceman-free",
-                                                         "amd-tokenlab/Gemma-4-31B-IT",
-                                                         "opencode/hy4-flash-free"
+                                                         "aihubmix/coding-glm-5.2-free"
                                                      ]
                              },
                    "plan":  {
@@ -156,21 +156,21 @@
                                 "max_total_fallback_seconds":  240,
                                 "fallback_models":  [
                                                         "amd-tokenlab/DeepSeek-V4-Flash",
+                                                        "aihubmix/coding-glm-5.3-free",
                                                         "tokenharbor/deepseek-v4.1-flash:free",
                                                         "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
                                                         "opencode/nemotron-3.5-super-vl-free",
                                                         "inferx/gemma-4-31B-it-fp8",
                                                         "kilo/nvidia/nemotron-3.5-super-vl:free",
+                                                        "agnes/agnes-3.0-flash",
                                                         "zai/glm-4.5-flash",
                                                         "amd-tokenlab/DeepSeek-V4.1-Flash",
+                                                        "aihubmix/coding-glm-5.3-flash-free",
                                                         "tokenharbor/deepseek-v4-flash:free",
                                                         "nvidia/moonshotai/kimi-k3.1-pro",
                                                         "opencode/iceman-free",
                                                         "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
-                                                        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                                                        "amd-tokenlab/Gemma-4-31B-IT",
-                                                        "opencode/hy4-flash-free",
-                                                        "opencode/flint-v1.1-free"
+                                                        "aihubmix/coding-glm-5.2-free"
                                                     ]
                             }
                }
