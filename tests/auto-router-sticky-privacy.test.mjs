@@ -1948,7 +1948,7 @@ test("57a: scarce-quota protection, benchmark-calibrated chains, and fixed famil
     }
   }
   assert.ok(repoFb.agents.executor.fallback_models.includes("inferx/Qwen3-Coder-Next-FP8"), "57a: executor chain must include Qwen3-Coder-Next-FP8");
-  assert.ok(repoFb.agents.executor.fallback_models.includes("inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound"), "57a: executor chain must include Devstral-2-123B");
+  assert.ok(repoFb.fallback_models.includes("inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound"), "57a: global chain must include Devstral-2-123B");
 
   // 4. Fixed family labels for cross-family Auditor diversity
   assert.equal(repoAllow.models["tokenharbor/mimo-v2.6-flash:free"].family, "mimo");

@@ -315,18 +315,6 @@ $providerCatalog = @(
         Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free). Requires -ProbeLive and hard_stop_verified.'
     },
     [pscustomobject]@{
-        Order       = 28
-        Id          = 'bothub'
-        Label       = 'Bothub (Optional Candidate)'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'BOTHUB_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://bothub.chat/'
-        SampleModel = 'bothub/gemma-4-31b-it:free'
-        Hint        = 'OPTIONAL zero-card :free candidate (gemma-4-31b-it:free, nemotron-3-ultra-550b-a55b:free). Requires -ProbeLive and hard_stop_verified.'
-    },
-    [pscustomobject]@{
         Order       = 29
         Id          = 'requesty'
         Label       = 'Requesty (Optional Candidate)'

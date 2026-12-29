@@ -89,7 +89,8 @@
     "amd-tokenlab/MiniCPM5-2B": "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
     "kilo/liquid/lfm-3-1.7b:free": "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
     "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "Excluded in v2.6.9: NVIDIA NIM returns HTTP 404 Function Not found for account; use nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b or inferall/openrouter equivalents",
-    "nvidia/mistralai/mistral-large-4-1t-a52b": "Removed from upstream OpenCode live catalog (2026-12-29)"
+    "nvidia/mistralai/mistral-large-4-1t-a52b": "Removed from upstream OpenCode live catalog (2026-12-29)",
+    "requesty/nemotron-3.5-lightning-30b-a3b": "Requires paid balance on Requesty (balance too low hard-stop verified 2026-12-29)"
   },
   "presets": {
     "strict-free-no-copilot": {
@@ -1800,6 +1801,96 @@
         "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
       },
       "notes": "131K-ctx GLM-4.5-Flash free tier via UnoRouter (6.7s PONG, cost=0; excluded under /private)."
+    },
+    "requesty/gemma-4-31b-it": {
+      "cost_class": "zero_billing",
+      "tier": 1,
+      "family": "gemma",
+      "efficiency": "high",
+      "quota_tier": "high",
+      "role_scores": {
+        "maestro": 87,
+        "executor": 87,
+        "auditor": 88
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (5849ms, cost=0, exit=0, 262K ctx, tool_call=true, reasoning=true)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "262K-ctx Gemma 4 31B via Requesty (5.8s PONG, cost=0; excluded under /private)."
+    },
+    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "nemotron",
+      "efficiency": "high",
+      "quota_tier": "high",
+      "role_scores": {
+        "maestro": 82,
+        "executor": 83,
+        "auditor": 82
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (3576ms, cost=0, exit=0, 131K ctx, tool_call=true, reasoning=true)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "131K-ctx fast Nemotron 3 Nano Omni reasoning via Requesty (3.6s PONG, cost=0; excluded under /private)."
+    },
+    "kenari/glm-4-7-flash:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "glm",
+      "efficiency": "high",
+      "quota_tier": "scarce",
+      "role_scores": {
+        "maestro": 81,
+        "executor": 83,
+        "auditor": 81
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (7277ms, cost=0, exit=0, 202K ctx, tool_call=true, reasoning=true)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "202K-ctx GLM 4.7 Flash via Kenari (~50 RPD scarce reserve, 7.3s PONG, cost=0; excluded under /private)."
+    },
+    "kenari/solar-mini-4-5:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "solar",
+      "efficiency": "high",
+      "quota_tier": "scarce",
+      "role_scores": {
+        "maestro": 79,
+        "executor": 81,
+        "auditor": 79
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (4695ms, cost=0, exit=0)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Fast Solar Mini 4.5 via Kenari (~50 RPD scarce reserve, 4.7s PONG, cost=0; excluded under /private)."
+    },
+    "kenari/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "nemotron",
+      "efficiency": "high",
+      "quota_tier": "scarce",
+      "role_scores": {
+        "maestro": 80,
+        "executor": 81,
+        "auditor": 80
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (13832ms, cost=0, exit=0)",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Nemotron 3 Nano Omni reasoning via Kenari (~50 RPD scarce reserve, 13.8s PONG, cost=0; excluded under /private)."
     }
   },
   "provider_policies": {
@@ -2122,23 +2213,28 @@
     },
     "requesty": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
+      "admission": "admitted",
       "tos_policy": "allowed",
-      "hard_stop_verified": false,
+      "hard_stop_verified": true,
       "card_required": false,
       "billing_required": false,
-      "notes": "Optional Requesty (requesty.ai): unified gateway candidate (nemotron-3-ultra-550b-a55b, gemma-4-31b-it, nemotron-3.5-lightning-30b-a3b). Requires -ProbeLive and hard_stop_verified before admission.",
-      "trains_on_data": "unknown"
+      "notes": "Unified gateway; 2 $0/0 models live-verified 2026-12-29 via --standalone PONG cost=0 (gemma-4-31b-it 5.8s, nemotron-3-nano-omni 3.6s); balance hard-stop confirmed on nemotron-3.5-lightning; excluded under /private.",
+      "trains_on_data": "unknown",
+      "quota_tier": "high"
     },
     "kenari": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
+      "admission": "admitted",
       "tos_policy": "allowed",
-      "hard_stop_verified": false,
+      "hard_stop_verified": true,
       "card_required": false,
       "billing_required": false,
-      "notes": "Optional Kenari (kenari.id): zero-card free tier (~50 RPD, kn- keys); nemotron-3-ultra-550b-a55b:free, glm-4-7-flash:free, glm-4-6v-flash:free. Requires -ProbeLive and hard_stop_verified before admission.",
-      "trains_on_data": "unknown"
+      "notes": "Zero-card free tier (~50 RPD, kn- keys); 3 :free models live-verified 2026-12-29 via --standalone PONG cost=0; kept in scarce reserve wave; excluded under /private.",
+      "trains_on_data": "unknown",
+      "quota_tier": "scarce",
+      "limits": {
+        "rpd": 50
+      }
     },
     "empiriolabs": {
       "classification": "unverified",
@@ -2326,13 +2422,13 @@
     },
     "bothub": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
-      "tos_policy": "allowed",
+      "admission": "excluded",
+      "tos_policy": "avoid",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
       "trains_on_data": "unknown",
-      "notes": "Optional Bothub (bothub.chat): zero-card :free models (gemma-4-31b-it:free, nemotron-3-ultra-550b-a55b:free). Requires -ProbeLive and hard_stop_verified before admission."
+      "notes": "Excluded: requires prepaid credits."
     }
   }
 }
