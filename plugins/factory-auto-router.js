@@ -5381,13 +5381,13 @@ export default {
                   event: "factory_update_available",
                   currentVersion: curVer,
                   latestVersion: latestVer,
-                  command: ".\\workflow\\update.ps1",
+                  command: '& "$env:USERPROFILE\\.config\\opencode\\workflow\\update.ps1"',
                 });
                 if (ctx && ctx.tui && typeof ctx.tui.toast === "function") {
                   try {
                     await ctx.tui.toast({
                       title: "OpenCode Free Factory Update",
-                      message: `v${curVer} -> v${latestVer} available. Run .\\workflow\\update.ps1`,
+                      message: `v${curVer} -> v${latestVer} available. Run & "$env:USERPROFILE\\.config\\opencode\\workflow\\update.ps1"`,
                     });
                   } catch {}
                 }

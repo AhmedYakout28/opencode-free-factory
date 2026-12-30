@@ -18,7 +18,79 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = if ($RepoDir) { (Resolve-Path -Path $RepoDir).Path } else { Split-Path -Parent $PSScriptRoot }
+function Test-ValidFactoryRepo {
+    param([string]$Candidate)
+    if (-not $Candidate) { return $false }
+    return ((Test-Path (Join-Path $Candidate '.git')) -and (Test-Path (Join-Path $Candidate 'workflow\deploy.ps1')))
+}
+
+function Resolve-FactoryRepoRoot {
+    param(
+        [string]$ExplicitRepoDir,
+        [string]$ScriptDir
+    )
+    if ($ExplicitRepoDir) {
+        return (Resolve-Path -Path $ExplicitRepoDir).Path
+    }
+
+    $parent = Split-Path -Parent $ScriptDir
+    if (Test-Path (Join-Path $parent '.git')) {
+        return $parent
+    }
+
+    $stateDirs = @($parent, (Join-Path $env:USERPROFILE '.config\opencode')) | Select-Object -Unique
+    foreach ($dir in $stateDirs) {
+        if (-not $dir) { continue }
+        $statePath = Join-Path $dir 'factory-source-repo.state.json'
+        if (Test-Path $statePath) {
+            try {
+                $obj = Get-Content -Path $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($obj -and $obj.sourceRoot -and (Test-ValidFactoryRepo -Candidate ([string]$obj.sourceRoot))) {
+                    return ([string]$obj.sourceRoot)
+                }
+            } catch {}
+        }
+    }
+
+    $commonRoots = @(
+        'D:\Projects\opencode-free-factory',
+        'C:\Projects\opencode-free-factory',
+        (Join-Path $env:USERPROFILE 'opencode-free-factory'),
+        (Join-Path $env:USERPROFILE 'Projects\opencode-free-factory'),
+        (Join-Path $env:USERPROFILE 'Desktop\opencode-free-factory'),
+        (Join-Path $env:USERPROFILE 'Documents\opencode-free-factory'),
+        (Join-Path $env:USERPROFILE 'Downloads\opencode-free-factory'),
+        (Join-Path $env:USERPROFILE 'source\repos\opencode-free-factory')
+    )
+    foreach ($cand in $commonRoots) {
+        if (Test-ValidFactoryRepo -Candidate $cand) {
+            return $cand
+        }
+    }
+
+    $scanBases = @($env:USERPROFILE, 'D:\', 'C:\', 'E:\')
+    foreach ($base in $scanBases) {
+        if (-not $base -or -not (Test-Path $base)) { continue }
+        $found = Get-ChildItem -Path $base -Directory -Filter 'opencode-free-factory' -Depth 2 -ErrorAction SilentlyContinue |
+            Where-Object { Test-ValidFactoryRepo -Candidate $_.FullName } |
+            Select-Object -First 1
+        if ($found) {
+            return $found.FullName
+        }
+    }
+
+    return $null
+}
+
+$scriptParent = Split-Path -Parent $PSScriptRoot
+$repoRoot = Resolve-FactoryRepoRoot -ExplicitRepoDir $RepoDir -ScriptDir $PSScriptRoot
+if (-not $repoRoot) {
+    Write-Host '[FAIL] Could not locate your opencode-free-factory git clone. Pass -RepoDir <path> or cd into the repo first.' -ForegroundColor Red
+    exit 1
+}
+if (-not $RepoDir -and ($repoRoot -ne $scriptParent)) {
+    Write-Host ("[INFO] Repo: " + $repoRoot) -ForegroundColor Cyan
+}
 
 $gitCmd = Get-Command git -ErrorAction SilentlyContinue
 if (-not $gitCmd) {
@@ -82,7 +154,7 @@ if ($CheckOnly) {
     Write-Host ("[UPDATE] " + $behind + " new commit(s) available on " + $Remote + "/" + $Branch + " (current: v" + $localVer + " @ " + $localSha + "):") -ForegroundColor Cyan
     $logOut = (& $gitCmd.Source -C $repoRoot log --oneline -n 5 ("HEAD.." + $Remote + "/" + $Branch) 2>$null | Out-String).Trim()
     if ($logOut) { Write-Host $logOut }
-    Write-Host 'Run .\workflow\update.ps1 to pull only the diff and deploy.' -ForegroundColor Cyan
+    Write-Host 'Run & "$env:USERPROFILE\.config\opencode\workflow\update.ps1" to pull only the diff and deploy.' -ForegroundColor Cyan
     exit 0
 }
 

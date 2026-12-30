@@ -151,6 +151,8 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     git(["config", "user.email", "test@example.com"], seedDir);
     git(["config", "user.name", "Test"], seedDir);
     git(["checkout", "-b", "main"], seedDir);
+    fs.mkdirSync(path.join(seedDir, "workflow"), { recursive: true });
+    fs.writeFileSync(path.join(seedDir, "workflow", "deploy.ps1"), "# stub deploy\n", "utf8");
     fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ version: "2.9.6" }), "utf8");
     git(["add", "."], seedDir);
     git(["commit", "-m", "initial"], seedDir);
@@ -184,6 +186,31 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     const dirtyRun = runPs(["-RepoDir", cloneDir, "-NoReload"]);
     assert.notEqual(dirtyRun.status, 0, "update.ps1 must refuse when tracked local edits exist");
     assert.match(dirtyRun.stdout + dirtyRun.stderr, /Uncommitted local changes/i);
+
+    // 4. Saved factory-source-repo.state.json lets deployed update.ps1 work from any unrelated cwd without -RepoDir
+    git(["checkout", "--", "package.json"], cloneDir);
+    const fakeTarget = path.join(tmp, "fake-deployed-config");
+    fs.mkdirSync(path.join(fakeTarget, "workflow"), { recursive: true });
+    fs.copyFileSync(updPath, path.join(fakeTarget, "workflow", "update.ps1"));
+    fs.writeFileSync(
+      path.join(fakeTarget, "factory-source-repo.state.json"),
+      JSON.stringify({ sourceRoot: cloneDir, updatedAt: new Date().toISOString() }),
+      "utf8"
+    );
+    const fromElsewhere = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(fakeTarget, "workflow", "update.ps1"), "-CheckOnly"],
+      { cwd: tmp, encoding: "utf8", timeout: 20_000 }
+    );
+    assert.equal(fromElsewhere.status, 0, fromElsewhere.stderr || fromElsewhere.stdout);
+    assert.match(fromElsewhere.stdout, /1 new commit\(s\) available/i);
+    assert.ok(fromElsewhere.stdout.includes(cloneDir), "expected auto-resolved repo path printed");
+
+    // 5. deploy.ps1 records factory-source-repo.state.json when SourceRoot has .git
+    assert.ok(
+      deployRaw.includes("factory-source-repo.state.json"),
+      "deploy.ps1 must persist factory-source-repo.state.json into TargetRoot"
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

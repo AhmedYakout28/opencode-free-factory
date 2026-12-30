@@ -251,6 +251,14 @@ foreach ($rel in $managedFiles) {
 }
 Write-Host "[PASS] Deployed $($managedFiles.Count) v2 files to '$TargetRoot'." -ForegroundColor Green
 
+if (Test-Path (Join-Path $SourceRoot '.git')) {
+    $srcMeta = [ordered]@{
+        sourceRoot = $SourceRoot
+        updatedAt  = (Get-Date).ToUniversalTime().ToString('o')
+    } | ConvertTo-Json -Depth 3
+    Write-Utf8NoBom -Path (Join-Path $TargetRoot 'factory-source-repo.state.json') -Content ($srcMeta + "`n")
+}
+
 if ($IncludeGeminiSkills) {
     $effectiveHome = Initialize-OpenCodeEnv -TargetConfigRoot $TargetRoot
     $geminiSkillsRoot = Join-Path $effectiveHome '.gemini\config\skills'

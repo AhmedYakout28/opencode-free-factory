@@ -52,6 +52,7 @@ Optional commands:
 .\workflow\connect-free-providers.ps1 -Providers unorouter  # Re-enter keys for specific provider(s)
 .\workflow\update.ps1 -CheckOnly                              # Check for updates without downloading full repo
 .\workflow\update.ps1                                         # Pull only the diff & deploy cleanly
+& "$env:USERPROFILE\.config\opencode\workflow\update.ps1"     # Update from ANY PowerShell directory
 .\workflow\install-community-skills.ps1 -Pack Capability    # On-demand Pack (incl. agent-reach)
 ```
 

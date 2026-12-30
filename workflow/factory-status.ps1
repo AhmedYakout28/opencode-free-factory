@@ -958,7 +958,7 @@ if ($Json) {
             }
         }
         if ($updAvailable) {
-            Write-Host ("Factory Update: v{0} -> v{1} available (run .\workflow\update.ps1)" -f $curVerUpd, $latestVerUpd) -ForegroundColor Yellow
+            Write-Host ("Factory Update: v{0} -> v{1} available (run & ""`$env:USERPROFILE\.config\opencode\workflow\update.ps1"")" -f $curVerUpd, $latestVerUpd) -ForegroundColor Yellow
         } elseif ($curVerUpd) {
             Write-Host ("Factory Version: v{0}" -f $curVerUpd)
         }
