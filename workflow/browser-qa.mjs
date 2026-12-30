@@ -51,6 +51,7 @@ export function formatUsage() {
     '  --browser <path>             Explicit Chromium/Chrome/Edge executable path',
     '  --timeout-ms <ms>            Per-navigation timeout in ms (default: 15000)',
     '  --json                       Emit structured JSON report to stdout',
+    '  --cleanup-orphans            Reap dead-owner opencode-browser-qa processes & temp dirs',
     '  --no-sandbox                 Pass --no-sandbox to Chromium',
     '  --version, -v                Print tool version and exit',
     '  --help, -h                   Print this help message and exit',
@@ -93,6 +94,7 @@ export function parseCliArgs(argv) {
     ignoreUrlPatterns: [],
     timeoutMs: DEFAULT_TIMEOUT_MS,
     json: false,
+    cleanupOrphans: false,
     noSandbox: false,
   };
 
@@ -238,6 +240,10 @@ export function parseCliArgs(argv) {
         opts.json = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
         break;
       }
+      case '--cleanup-orphans': {
+        opts.cleanupOrphans = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
+        break;
+      }
       case '--no-sandbox': {
         opts.noSandbox = inlineValue === undefined ? true : inlineValue !== 'false' && inlineValue !== '0';
         break;
@@ -247,7 +253,7 @@ export function parseCliArgs(argv) {
     }
   }
 
-  if (opts.help || opts.version) {
+  if (opts.help || opts.version || opts.cleanupOrphans) {
     return opts;
   }
 
@@ -789,41 +795,384 @@ function readDevToolsActivePort(userDataDir) {
   }
 }
 
-async function killProcessTree(child) {
-  if (!child || !child.pid) return;
-  if (child.exitCode !== null || child.killed) return;
-  if (process.platform === 'win32') {
+const activeBrowserHandles = new Set();
+let signalHandlersInstalled = false;
+
+function isPidAliveLocal(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildBrowserLaunchArgs(
+  userDataDir,
+  headlessFlag,
+  { noSandbox = false, platform = process.platform } = {}
+) {
+  const args = [
+    headlessFlag,
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-crash-reporter',
+    '--no-crash-upload',
+    '--metrics-recording-only',
+    '--mute-audio',
+  ];
+  if (platform === 'win32') {
+    args.push('--do-not-de-elevate');
+  }
+  if (noSandbox) {
+    args.push('--no-sandbox');
+  }
+  args.push('about:blank');
+  return args;
+}
+
+export function matchesUserDataDirCommandLine(commandLine, userDataDir) {
+  if (!commandLine || !userDataDir) return false;
+  const cmdLower = String(commandLine).toLowerCase();
+  if (!cmdLower.includes('--user-data-dir')) return false;
+
+  const dirNorm = String(userDataDir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const cmdNorm = cmdLower.replace(/\\/g, '/');
+  if (dirNorm && cmdNorm.includes(dirNorm)) return true;
+
+  const baseLower = path.win32.basename(String(userDataDir).replace(/\//g, '\\')).toLowerCase();
+  if (/^opencode-browser-qa-[a-z0-9_-]{4,}$/i.test(baseLower)) {
+    const boundaryRe = new RegExp(`(?:^|[\\\\/"'\\s=])${escapeRegExp(baseLower)}(?:$|[\\\\/"'\\s])`, 'i');
+    if (boundaryRe.test(cmdLower)) return true;
+  }
+  return false;
+}
+
+function killPidTreeSync(pid, platform = process.platform) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return;
+  if (platform === 'win32') {
     try {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(n)], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 5000,
+      });
     } catch {
       try {
-        child.kill('SIGKILL');
+        process.kill(n, 'SIGKILL');
       } catch {
         // ignore
       }
     }
     return;
   }
-
   try {
-    process.kill(-child.pid, 'SIGTERM');
+    process.kill(-n, 'SIGKILL');
   } catch {
     try {
-      child.kill('SIGTERM');
+      process.kill(n, 'SIGKILL');
     } catch {
-      return;
+      // ignore
     }
   }
-  await sleep(250);
-  if (child.exitCode === null) {
+}
+
+function killBrowsersByUserDataDirSync(userDataDir, platform = process.platform) {
+  if (!userDataDir) return [];
+  const killedPids = [];
+  if (platform === 'win32') {
+    const baseName = path.win32.basename(String(userDataDir).replace(/\//g, '\\'));
+    const psScript = [
+      "$dirNorm = ($env:OCF_TARGET_USER_DATA_DIR -replace '\\\\','/').TrimEnd('/').ToLowerInvariant()",
+      "$base = $env:OCF_TARGET_BASENAME.ToLowerInvariant()",
+      "$hasQaBase = $base -match '^opencode-browser-qa-[a-z0-9_-]{4,}$'",
+      "$names = @('chrome.exe','msedge.exe','chrome-headless-shell.exe','chromium.exe')",
+      "$procs = Get-CimInstance Win32_Process | Where-Object { ($names -contains $_.Name.ToLowerInvariant()) -and $_.CommandLine -and ($_.CommandLine.ToLowerInvariant().Contains('--user-data-dir')) }",
+      "$pids = @()",
+      "foreach ($p in $procs) {",
+      "  $cl = $p.CommandLine.ToLowerInvariant()",
+      "  $clNorm = $cl -replace '\\\\','/'",
+      "  $hit = ($dirNorm -and $clNorm.Contains($dirNorm))",
+      "  if (-not $hit -and $hasQaBase) {",
+      "    $pat = '(?:^|[\\\\/\"''\\s=])' + [regex]::Escape($base) + '(?:$|[\\\\/\"''\\s])'",
+      "    $hit = ($cl -match $pat)",
+      "  }",
+      "  if ($hit) {",
+      "    $pids += [int]$p.ProcessId",
+      "    Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/T','/F','/PID', [string]$p.ProcessId) -NoNewWindow -Wait -ErrorAction SilentlyContinue | Out-Null",
+      "  }",
+      "}",
+      "if ($pids.Count -gt 0) { Write-Output ($pids -join ',') }",
+    ].join('; ');
     try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // ignore
+      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+        env: { ...process.env, OCF_TARGET_USER_DATA_DIR: String(userDataDir), OCF_TARGET_BASENAME: baseName },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      if (res.status === 0 && res.stdout) {
+        for (const tok of String(res.stdout).trim().split(',')) {
+          const id = Number.parseInt(tok.trim(), 10);
+          if (Number.isInteger(id) && id > 0) killedPids.push(id);
+        }
       }
+    } catch {
+      // best-effort sweep
+    }
+    return killedPids;
+  }
+
+  try {
+    const res = spawnSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8', timeout: 5000 });
+    if (res.status === 0 && res.stdout) {
+      for (const line of String(res.stdout).split(/\r?\n/)) {
+        const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+        if (!m) continue;
+        const pid = Number.parseInt(m[1], 10);
+        const comm = m[2].toLowerCase();
+        const cmdArgs = m[3];
+        if (!/(?:chrome|chromium|msedge|headless_shell)/.test(comm)) continue;
+        if (!matchesUserDataDirCommandLine(cmdArgs, userDataDir)) continue;
+        try {
+          process.kill(pid, 'SIGKILL');
+          killedPids.push(pid);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // best-effort sweep
+  }
+  return killedPids;
+}
+
+function cleanupAllActiveBrowsersSync() {
+  for (const handle of [...activeBrowserHandles]) {
+    try {
+      if (handle.child && handle.child.pid) {
+        killPidTreeSync(handle.child.pid);
+      }
+      if (handle.userDataDir) {
+        killBrowsersByUserDataDirSync(handle.userDataDir);
+      }
+    } catch {
+      // ignore during shutdown
+    } finally {
+      activeBrowserHandles.delete(handle);
+    }
+  }
+}
+
+function installSignalHandlersOnce() {
+  if (signalHandlersInstalled) return;
+  signalHandlersInstalled = true;
+  const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
+  for (const sig of signals) {
+    process.once(sig, () => {
+      cleanupAllActiveBrowsersSync();
+      process.exit(130);
+    });
+  }
+  process.once('exit', () => {
+    cleanupAllActiveBrowsersSync();
+  });
+}
+
+export function shouldReapOrphanUserDataDir(
+  dirPath,
+  { isPidAliveFn = isPidAliveLocal, nowMs = Date.now(), legacyGraceMs = 60_000 } = {}
+) {
+  if (!dirPath || !fs.existsSync(dirPath)) return true;
+  const ownerFile = path.join(dirPath, '.owner.pid');
+  try {
+    if (fs.existsSync(ownerFile)) {
+      const raw = fs.readFileSync(ownerFile, 'utf8').trim();
+      const ownerPid = Number.parseInt(raw, 10);
+      if (Number.isInteger(ownerPid) && ownerPid > 0) {
+        return !isPidAliveFn(ownerPid);
+      }
+    }
+  } catch {
+    // fall through to mtime grace
+  }
+  try {
+    const stat = fs.statSync(dirPath);
+    return nowMs - stat.mtimeMs >= legacyGraceMs;
+  } catch {
+    return true;
+  }
+}
+
+function extractBrowserQaDirFromCmd(commandLine, tmpDir) {
+  const m = /--user-data-dir=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(String(commandLine || ''));
+  if (!m) return null;
+  const raw = m[1] || m[2] || m[3] || '';
+  if (!/opencode-browser-qa-[a-z0-9_-]{4,}/i.test(raw)) return null;
+  const baseMatch = /(opencode-browser-qa-[a-z0-9_-]{4,})/i.exec(raw);
+  if (tmpDir && baseMatch) {
+    const joined = path.join(tmpDir, baseMatch[1]);
+    if (fs.existsSync(joined)) return joined;
+  }
+  return raw;
+}
+
+export function cleanupOrphanedBrowserQaProcesses({
+  tmpDir = os.tmpdir(),
+  isPidAliveFn = isPidAliveLocal,
+  nowMs = Date.now(),
+  legacyGraceMs = 60_000,
+} = {}) {
+  const killedPids = [];
+  const removedDirs = [];
+  const seenPids = new Set();
+
+  if (process.platform === 'win32') {
+    const psScript = [
+      "$names = @('chrome.exe','msedge.exe','chrome-headless-shell.exe','chromium.exe')",
+      "$procs = @(Get-CimInstance Win32_Process | Where-Object { ($names -contains $_.Name.ToLowerInvariant()) -and $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains('--user-data-dir') -and $_.CommandLine.ToLowerInvariant().Contains('opencode-browser-qa-') } | Select-Object ProcessId, CommandLine)",
+      "if ($procs.Count -gt 0) { $procs | ConvertTo-Json -Compress }",
+    ].join('; ');
+    try {
+      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      if (res.status === 0 && res.stdout && res.stdout.trim()) {
+        const parsed = JSON.parse(res.stdout.trim());
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of list) {
+          const pid = Number(item && item.ProcessId);
+          const cmd = String((item && item.CommandLine) || '');
+          if (!Number.isInteger(pid) || pid <= 0 || seenPids.has(pid)) continue;
+          const dir = extractBrowserQaDirFromCmd(cmd, tmpDir);
+          if (!dir || shouldReapOrphanUserDataDir(dir, { isPidAliveFn, nowMs, legacyGraceMs })) {
+            killPidTreeSync(pid, 'win32');
+            seenPids.add(pid);
+            killedPids.push(pid);
+          }
+        }
+      }
+    } catch {
+      // best-effort orphan process scan
+    }
+  } else {
+    try {
+      const res = spawnSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8', timeout: 5000 });
+      if (res.status === 0 && res.stdout) {
+        for (const line of String(res.stdout).split(/\r?\n/)) {
+          const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+          if (!m) continue;
+          const pid = Number.parseInt(m[1], 10);
+          const comm = m[2].toLowerCase();
+          const cmdArgs = m[3];
+          if (!/(?:chrome|chromium|msedge|headless_shell)/.test(comm)) continue;
+          if (!cmdArgs.includes('--user-data-dir') || !/opencode-browser-qa-/i.test(cmdArgs)) continue;
+          if (seenPids.has(pid)) continue;
+          const dir = extractBrowserQaDirFromCmd(cmdArgs, tmpDir);
+          if (!dir || shouldReapOrphanUserDataDir(dir, { isPidAliveFn, nowMs, legacyGraceMs })) {
+            killPidTreeSync(pid, process.platform);
+            seenPids.add(pid);
+            killedPids.push(pid);
+          }
+        }
+      }
+    } catch {
+      // best-effort orphan process scan
+    }
+  }
+
+  try {
+    if (tmpDir && fs.existsSync(tmpDir)) {
+      for (const entry of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('opencode-browser-qa-')) continue;
+        const fullDir = path.join(tmpDir, entry.name);
+        if (!shouldReapOrphanUserDataDir(fullDir, { isPidAliveFn, nowMs, legacyGraceMs })) continue;
+        try {
+          fs.rmSync(fullDir, { recursive: true, force: true });
+          if (!fs.existsSync(fullDir)) removedDirs.push(fullDir);
+        } catch {
+          // locked by external process; ignore
+        }
+      }
+    }
+  } catch {
+    // best-effort temp dir scan
+  }
+
+  return { killedPids, removedDirs };
+}
+
+export async function killProcessTree(child, userDataDir = null, deps = {}) {
+  const platform = deps.platform || process.platform;
+  const killPidTreeFn = deps.killPidTree || ((pid) => killPidTreeSync(pid, platform));
+  const killByDirFn = deps.killByUserDataDir || ((dir) => killBrowsersByUserDataDirSync(dir, platform));
+
+  if (child && child.pid) {
+    if (platform === 'win32') {
+      try {
+        killPidTreeFn(child.pid);
+      } catch {
+        try {
+          child.kill?.('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+    } else if (deps.killPidTree) {
+      killPidTreeFn(child.pid);
+    } else {
+      try {
+        process.kill(-child.pid, 'SIGTERM');
+      } catch {
+        try {
+          child.kill?.('SIGTERM');
+        } catch {
+          // ignore
+        }
+      }
+      await sleep(250);
+      if (child.exitCode === null) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          try {
+            child.kill?.('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+
+  // Always sweep by userDataDir even if the launcher exited prematurely (e.g., Windows Chrome re-launch fork)
+  if (userDataDir) {
+    try {
+      killByDirFn(userDataDir);
+    } catch {
+      // best-effort
+    }
+  }
+
+  for (const h of [...activeBrowserHandles]) {
+    if ((child && h.child === child) || (userDataDir && h.userDataDir === userDataDir)) {
+      activeBrowserHandles.delete(h);
     }
   }
 }
@@ -846,29 +1195,18 @@ async function removeDirWithRetry(dirPath) {
 }
 
 async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, timeoutMs, noSandbox = false) {
-  const args = [
-    headlessFlag,
-    '--remote-debugging-port=0',
-    `--user-data-dir=${userDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-gpu',
-    '--disable-dev-shm-usage',
-    '--disable-background-networking',
-    '--disable-sync',
-    '--metrics-recording-only',
-    '--mute-audio',
-  ];
-  if (noSandbox) {
-    args.push('--no-sandbox');
-  }
-  args.push('about:blank');
+  installSignalHandlersOnce();
+  const args = buildBrowserLaunchArgs(userDataDir, headlessFlag, {
+    noSandbox,
+    platform: process.platform,
+  });
 
   const child = spawn(browserBin, args, {
     stdio: ['ignore', 'ignore', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
+  activeBrowserHandles.add({ child, userDataDir });
 
   let stderrBuffer = '';
   let exitCode = null;
@@ -918,7 +1256,7 @@ async function launchHeadlessBrowser(browserBin, userDataDir, headlessFlag, time
       throw new Error(`Timed out waiting for browser DevTools endpoint (${timeoutMs}ms). stderr: ${stderrBuffer.slice(-600)}`);
     }
   } catch (err) {
-    await killProcessTree(child);
+    await killProcessTree(child, userDataDir);
     throw err;
   }
 
@@ -1438,6 +1776,7 @@ export async function launchFirstWorkingBrowser(
     timeoutMs = DEFAULT_TIMEOUT_MS,
     noSandbox = false,
     launcher = launchHeadlessBrowser,
+    killTreeFn = null,
     createTempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-browser-qa-')),
     removeTempDir = removeDirWithRetry,
   } = {}
@@ -1455,10 +1794,21 @@ export async function launchFirstWorkingBrowser(
     for (const headlessFlag of flags) {
       const userDataDir = createTempDir();
       try {
+        if (userDataDir && fs.existsSync(userDataDir)) {
+          fs.writeFileSync(path.join(userDataDir, '.owner.pid'), String(process.pid), 'utf8');
+        }
+      } catch {
+        // ignore if test mock returns virtual path
+      }
+      try {
         const launched = await launcher(candidate, userDataDir, headlessFlag, timeoutMs, noSandbox);
         return { browserBin: candidate, launched, tempUserDataDir: userDataDir };
       } catch (err) {
         errors.push(`${candidate} (${headlessFlag}): ${err && err.message ? err.message : String(err)}`);
+        const cleanupFn = killTreeFn || (launcher === launchHeadlessBrowser ? killProcessTree : null);
+        if (cleanupFn) {
+          await cleanupFn(null, userDataDir);
+        }
         await removeTempDir(userDataDir);
       }
     }
@@ -1485,7 +1835,7 @@ export async function runBrowserQa(rawOptions) {
     noSandbox: Boolean(rawOptions?.noSandbox || process.env.OPENCODE_BROWSER_NO_SANDBOX === 'true'),
   };
 
-  if (opts.help || opts.version) {
+  if (opts.help || opts.version || opts.cleanupOrphans) {
     return opts;
   }
 
@@ -1503,6 +1853,11 @@ export async function runBrowserQa(rawOptions) {
   let cdp = null;
 
   try {
+    try {
+      cleanupOrphanedBrowserQaProcesses({ legacyGraceMs: 120_000 });
+    } catch {
+      // best-effort startup cleanup
+    }
     let baseUrl = opts.url;
     if (opts.dir) {
       staticServer = await startStaticServer(opts.dir);
@@ -1556,10 +1911,15 @@ export async function runBrowserQa(rawOptions) {
     };
   } finally {
     if (cdp) {
+      try {
+        await cdp.send('Browser.close', {}, 2000);
+      } catch {
+        // best-effort graceful shutdown before tree kill
+      }
       cdp.close();
     }
-    if (browserProc) {
-      await killProcessTree(browserProc);
+    if (browserProc || tempUserDataDir) {
+      await killProcessTree(browserProc, tempUserDataDir);
     }
     if (tempUserDataDir) {
       await removeDirWithRetry(tempUserDataDir);
@@ -1599,6 +1959,18 @@ async function main() {
         process.stdout.write(`${JSON.stringify({ name: 'arabic-rtl-qa', version: TOOL_VERSION })}\n`);
       } else {
         process.stdout.write(`arabic-rtl-qa ${TOOL_VERSION}\n`);
+      }
+      process.exitCode = 0;
+      return;
+    }
+    if (opts.cleanupOrphans) {
+      const cleanup = cleanupOrphanedBrowserQaProcesses();
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify({ ok: true, ...cleanup }, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `Orphan cleanup: killed ${cleanup.killedPids.length} process(es), removed ${cleanup.removedDirs.length} temp dir(s).\n`
+        );
       }
       process.exitCode = 0;
       return;

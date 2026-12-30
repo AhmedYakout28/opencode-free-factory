@@ -40,4 +40,5 @@ Maestro gives you: the phase text, `01-plan.md` path, acceptance criteria, and `
 - Never invent command output or test results. Paste the real output.
 - No secrets or credentials in code; follow existing config/env patterns.
 - Coder (`executor`) never joins Planner-Reviewer debate (`PLAN_REBUTTAL` / `PHASE_REBUTTAL` is blocked at runtime); implement only approved plans and confirmed `FIX` lists.
+- Never spawn raw headless `chrome`/`msedge` processes outside `browser-qa.mjs` (to prevent detached zombie browser leaks on Windows).
 - Report in the user's language (Arabic if brief/plan is Arabic); keep code/commands in English.
