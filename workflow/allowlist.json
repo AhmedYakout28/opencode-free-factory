@@ -24,6 +24,9 @@
     "opencode/big-pickle": "Excluded per v1 audit privacy/ZDR contradiction",
     "openrouter/google/gemma-4-31b-it:free": "Timed out (>25s) during live probe on 2026-12-05",
     "aihubmix/nemotron-3-ultra-550b-a55b-free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
+    "aihubmix/coding-glm-5.3-free": "Excluded v2.9.6: unpaid aihubmix accounts are capped at 10 lifetime tries then require top-up (console.aihubmix.com/topup)",
+    "aihubmix/coding-glm-5.3-flash-free": "Excluded v2.9.6: unpaid aihubmix accounts are capped at 10 lifetime tries then require top-up (console.aihubmix.com/topup)",
+    "aihubmix/coding-glm-5.2-free": "Excluded v2.9.6: unpaid aihubmix accounts are capped at 10 lifetime tries then require top-up (console.aihubmix.com/topup)",
     "aihubmix/qwen3.8-max-free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "kilo/openrouter/auto": "Failed live probe during sync-providers (exit=1, timedOut=False)",
     "kilo/particle-ai/particle-1:free": "Failed live probe during sync-providers (exit=1, timedOut=False)",
@@ -1710,60 +1713,6 @@
       "live_verified_at_utc": "2026-12-08T01:54:02Z",
       "notes": "Auto-synced & live-verified $0/0 tool-call model (1754ms)"
     },
-    "aihubmix/coding-glm-5.3-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "glm",
-      "efficiency": "high",
-      "quota_tier": "high",
-      "role_scores": {
-        "maestro": 91,
-        "executor": 92,
-        "auditor": 90
-      },
-      "score_provenance": {
-        "type": "live_probe_plus_heuristic",
-        "live_probe": "v2.7.1 --standalone PONG verified 2026-12-29 (3901ms, cost=0, exit=0, 1M ctx / 131K out, tool_call=true, reasoning=true)",
-        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
-      },
-      "notes": "1M-ctx coding GLM-5.3 free tier via AiHubMix (3.9s PONG, cost=0; excluded under /private)."
-    },
-    "aihubmix/coding-glm-5.3-flash-free": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "glm",
-      "efficiency": "high",
-      "quota_tier": "high",
-      "role_scores": {
-        "maestro": 88,
-        "executor": 90,
-        "auditor": 87
-      },
-      "score_provenance": {
-        "type": "live_probe_plus_heuristic",
-        "live_probe": "v2.7.1 --standalone PONG verified 2026-12-29 (4684ms, cost=0, exit=0, 1M ctx / 131K out, multimodal, tool_call=true, reasoning=true)",
-        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
-      },
-      "notes": "1M-ctx multimodal GLM-5.3-Flash free tier via AiHubMix (4.7s PONG, cost=0; excluded under /private)."
-    },
-    "aihubmix/coding-glm-5.2-free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "glm",
-      "efficiency": "high",
-      "quota_tier": "high",
-      "role_scores": {
-        "maestro": 86,
-        "executor": 88,
-        "auditor": 85
-      },
-      "score_provenance": {
-        "type": "live_probe_plus_heuristic",
-        "live_probe": "v2.7.1 --standalone PONG verified 2026-12-29 (6179ms, cost=0, exit=0, 1M ctx / 131K out, tool_call=true, reasoning=true)",
-        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
-      },
-      "notes": "1M-ctx coding GLM-5.2 free tier via AiHubMix (6.2s PONG, cost=0; excluded under /private)."
-    },
     "agnes/agnes-3.0-flash": {
       "cost_class": "zero_billing",
       "tier": 2,
@@ -2052,12 +2001,12 @@
     },
     "aihubmix": {
       "classification": "free_daily_quota",
-      "notes": "Zero-card free gateway (*-free $0/0 models only; 3 coding-glm-* models live-verified 2026-12-29 via --standalone PONG cost=0; retired models kept excluded; excluded under /private).",
+      "notes": "Excluded v2.9.6: unpaid accounts hit a hard 10-request lifetime wall requiring top-up (accounts that have not been recharged can only try 10 times; console.aihubmix.com/topup).",
       "card_required": false,
-      "billing_required": false,
-      "admission": "admitted",
-      "tos_policy": "allowed",
-      "hard_stop_verified": true,
+      "billing_required": true,
+      "admission": "excluded",
+      "tos_policy": "avoid",
+      "hard_stop_verified": false,
       "trains_on_data": "unknown",
       "quota_tier": "high"
     },

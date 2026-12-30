@@ -8706,10 +8706,12 @@ console.log("S46_NODE_OK=1");
 
         # 53d PS parity + probe isolation checks
         $al53 = Get-Allowlist -ConfigRoot $SourceRoot
-        foreach ($p53 in @('aihubmix', 'orcarouter', 'unorouter')) {
+        foreach ($p53 in @('orcarouter', 'unorouter')) {
             $psNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider $p53
             Assert-True ($psNorm53.Status -eq 'Admitted') "Suite 53d PS admits '$p53' in normal mode"
         }
+        $psAhNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider 'aihubmix'
+        Assert-True ($psAhNorm53.Status -ne 'Admitted') "Suite 53d PS excludes 'aihubmix' in normal mode (10-try recharge paywall)"
         $psMsNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider 'modelscope'
         Assert-True ($psMsNorm53.Status -ne 'Admitted') "Suite 53d PS excludes 'modelscope' in normal mode (Mainland China KYC)"
         $prevPriv53 = $env:OPENCODE_PRIVACY_MODE

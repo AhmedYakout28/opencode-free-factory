@@ -1,6 +1,6 @@
 {
   "name": "opencode-free-factory",
-  "version": "2.8.0",
+  "version": "2.9.6",
   "type": "module",
   "bin": {
     "arabic-rtl-qa": "./workflow/browser-qa.mjs",

@@ -62,6 +62,7 @@ $managedFiles = @(
     'workflow\common.ps1',
     'workflow\switch-models.ps1',
     'workflow\health-check.ps1',
+    'workflow\update.ps1',
     'workflow\factory-status.ps1',
     'workflow\v24-feature-proof.ps1',
     'workflow\deploy.ps1',

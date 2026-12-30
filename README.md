@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#safety)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#proof)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2093%20Node%20Tests-informational.svg)](#docs)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2098%20Node%20Tests-informational.svg)](#docs)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety](#safety) · [Proof](#proof) · [Docs](#docs)
 
@@ -50,6 +50,8 @@ Optional commands:
 ```powershell
 .\workflow\connect-free-providers.ps1                       # 26-provider free onboarding wizard
 .\workflow\connect-free-providers.ps1 -Providers unorouter  # Re-enter keys for specific provider(s)
+.\workflow\update.ps1 -CheckOnly                              # Check for updates without downloading full repo
+.\workflow\update.ps1                                         # Pull only the diff & deploy cleanly
 .\workflow\install-community-skills.ps1 -Pack Capability    # On-demand Pack (incl. agent-reach)
 ```
 
@@ -83,7 +85,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 
 | Check | Measured Result | Source |
 |---|---|---|
-| **Regression Tests** | **`53` PS suites + `93` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Regression Tests** | **`53` PS suites + `98` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Health Check** | **`PASS=14 WARN=0 FAIL=0`** (`104` model refs, live catalog match) | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
 | **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`70`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
 | **Model Benchmarks** | **`152` live runs** across **`24`** routes ( TTFT / `p50` / `p95` / tool rate ) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
@@ -112,6 +114,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 - **#4 `safa-care-portal` (`v2.3.7`)**: `36/36` automated checks + clean bilingual QA, `0` fallback budget exhaustions.
 
 #### Release History
+- **`v2.9.6`**: Excluded `aihubmix` (10-try unpaid recharge paywall), auto-fallback on recharge/top-up/insufficient-balance errors (`6h` provider cooldown), forbade top-up & audit-skip suggestions in `maestro.md`, added 1-command incremental updater (`workflow/update.ps1` + `-CheckOnly`), and added passive cached update notice in `/factory-status`.
 - **`v2.9.2`–`v2.9.5`**: Live telemetry fixes, Planner/Coder/Reviewer labels, runtime-capped 2-round Planner↔Reviewer debate (`DEADLOCK` escalation), Windows headless Chrome/Edge zombie prevention (`--do-not-de-elevate`, tree-kill, `--cleanup-orphans`), and NTFS transient lock-open retry.
 - **`v2.9` / `v2.9.1`**: Persisted atomic `/private` state, adaptive ranking default-ON, `tool_call_reliable` guard, `90%` daily quota pre-emption, `80`-line/`4000`-char compression, `1,941`-model catalog refresh, and all 12 Codex audit fixes (PR #54).
 - **`v2.8`**: Enhanced `/factory-status` (session tokens by role, paid-equivalent USD, quota left), standalone `arabic-rtl-qa` CLI, `-Pack Capability`.

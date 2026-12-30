@@ -104,18 +104,22 @@ test("v2.7.1 connect-free-providers.ps1 includes vaaya, ovhcloud, cloudflare-ai,
   }
 });
 
-test("v2.7.1 allowlist.json keeps agnes marked trains_on_data=true and admits 5 verified coding-glm/agnes models", () => {
+test("v2.7.1 allowlist.json keeps agnes marked trains_on_data=true/admitted and excludes aihubmix paywall models", () => {
   const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
   assert.equal(al.provider_policies.agnes.admission, "admitted");
   assert.equal(al.provider_policies.agnes.hard_stop_verified, true);
   assert.equal(al.provider_policies.agnes.trains_on_data, true);
+  assert.equal(al.provider_policies.aihubmix.admission, "excluded");
+  assert.equal(al.provider_policies.aihubmix.billing_required, true);
   for (const id of [
     "aihubmix/coding-glm-5.3-free",
     "aihubmix/coding-glm-5.3-flash-free",
     "aihubmix/coding-glm-5.2-free",
-    "agnes/agnes-3.0-flash",
-    "agnes/agnes-2.5-flash",
   ]) {
+    assert.equal(Boolean(al.models[id]), false, `Expected '${id}' removed from allowlist.models`);
+    assert.ok(al.excluded_broken_models[id], `Expected '${id}' documented in excluded_broken_models`);
+  }
+  for (const id of ["agnes/agnes-3.0-flash", "agnes/agnes-2.5-flash"]) {
     assert.ok(al.models[id], `Expected admitted model '${id}' in allowlist.json`);
     assert.equal(al.models[id].cost_class, "zero_billing");
     assert.equal(Boolean(al.excluded_broken_models[id]), false, `Expected '${id}' removed from excluded_broken_models`);

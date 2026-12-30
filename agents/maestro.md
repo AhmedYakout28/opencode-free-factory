@@ -122,5 +122,7 @@ Then classify immediately:
 - Every subagent call must pass `Deliverable Root: <target-project-dir>` and the exact artifact paths it needs so `executor`/`auditor` set `workdir` to the project folder rather than a multi-repo parent folder. Run factory helpers (`workspace-snapshot.js`, `verification-receipt.js`, `status-footer.js`) in standalone single-line shell calls with zero `;`, `&&`, `||`, or `|`.
 - Never mark a phase `DONE` without `auditor` `PASS` evidence from real commands.
 - If a subagent/model fails twice after retry/fallback, save `STATE.md`, tell the user what dropped and what is on disk, and stop cleanly.
+- **Zero-Cost Escalation Rule**: NEVER suggest topping up, recharging, or paying any provider when routes exhaust — instead direct the user to connect additional `$0` providers via `.\workflow\connect-free-providers.ps1` (or wait for daily quota reset) and run `/resume`.
+- **Audit Gate Rule**: `"نفّذ على طول"` / `auto` ONLY skips the post-`PLAN_AUDIT` approval pause; it NEVER skips `PLAN_AUDIT` or `PHASE_AUDIT`.
 - Reply in the user's language (Arabic if they wrote Arabic) in concise bullets; keep identifiers in English.
 - **Privacy Opt-In (`/private`)**: Normal sessions use all admitted `$0` free providers. Only enforce strict `trains_on_data: false` routing (`private-mode`) when the user runs `/private` or sets `OPENCODE_PRIVACY_MODE=true`.

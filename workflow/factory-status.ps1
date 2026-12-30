@@ -937,6 +937,32 @@ if ($Json) {
     Write-Host "=== OPENCODE FREE FACTORY STATUS ($overallStatus) ===" -ForegroundColor Cyan
     Write-Host ("ConfigRoot : {0}" -f $report.runtime.configRoot)
     Write-Host ("ProjectDir : {0}" -f $report.runtime.projectDir)
+    try {
+        $pkgUpd = $null
+        $pkgPathUpd = Join-Path $ConfigRoot 'package.json'
+        if (Test-Path $pkgPathUpd) { $pkgUpd = Get-Content -Path $pkgPathUpd -Raw -Encoding UTF8 | ConvertFrom-Json }
+        $curVerUpd = if ($pkgUpd -and $pkgUpd.version) { ([string]$pkgUpd.version).Trim().TrimStart('v', 'V') } else { $null }
+        $updCachePath = Join-Path $ConfigRoot 'factory-update.state.json'
+        $updAvailable = $false
+        $latestVerUpd = $null
+        if ($curVerUpd -and (Test-Path $updCachePath)) {
+            $updCache = Get-Content -Path $updCachePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($updCache -and $updCache.latestVersion) {
+                $candVer = ([string]$updCache.latestVersion).Trim().TrimStart('v', 'V')
+                if ($candVer -match '^\d+\.\d+\.\d+$' -and $curVerUpd -match '^\d+\.\d+\.\d+$') {
+                    if ([version]$candVer -gt [version]$curVerUpd) {
+                        $updAvailable = $true
+                        $latestVerUpd = $candVer
+                    }
+                }
+            }
+        }
+        if ($updAvailable) {
+            Write-Host ("Factory Update: v{0} -> v{1} available (run .\workflow\update.ps1)" -f $curVerUpd, $latestVerUpd) -ForegroundColor Yellow
+        } elseif ($curVerUpd) {
+            Write-Host ("Factory Version: v{0}" -f $curVerUpd)
+        }
+    } catch {}
     Write-Host ("Runtime    : PS={0} | Node={1} | OpenCode={2}" -f $report.runtime.powershell, $(if ($nodeVersion) { $nodeVersion } else { 'N/A' }), $(if ($cliVersion) { $cliVersion } else { 'Offline/Skipped' }))
     Write-Host ("Preset     : {0} (global chain={1} | dcp={2})" -f $activePreset, $globalChainLen, $(if ($dcpMaxContext) { $dcpMaxContext } else { 'N/A' }))
     if ($privacySummary.corrupt) {

@@ -88,6 +88,7 @@ import {
   DebateCapError,
   parseDebateDispatch,
 } from "../lib/checkpoint.js";
+import { compareSemver } from "../lib/status-footer.js";
 import { compressToolResult, detectRtkBinary, rewriteCommandForRtk, isConfirmedRtkLaunchFailure } from "../lib/output-compressor.js";
 import {
   DEFAULT_MAX_READONLY_CONCURRENCY,
@@ -5339,9 +5340,76 @@ export default {
       );
     }
 
+    let updateCheckTimer = null;
+    try {
+      const updateStatePath = path.join(configRoot, "factory-update.state.json");
+      const updateOptOut =
+        String(process.env.OPENCODE_UPDATE_CHECK || "").trim().toLowerCase() === "false" ||
+        String(process.env.OPENCODE_UPDATE_CHECK || "").trim() === "0" ||
+        String(process.env.OPENCODE_PRIVACY_MODE || "").trim().toLowerCase() === "true";
+      const bootCfg = readFallbackConfig(configRoot, projectDir);
+      if (!updateOptOut && bootCfg && bootCfg.enabled !== false) {
+        let needsCheck = true;
+        try {
+          if (fs.existsSync(updateStatePath)) {
+            const cached = JSON.parse(fs.readFileSync(updateStatePath, "utf8"));
+            if (cached && Number.isFinite(Number(cached.checkedAtMs)) && Date.now() - Number(cached.checkedAtMs) < 24 * 60 * 60 * 1000) {
+              needsCheck = false;
+            }
+          }
+        } catch {}
+        if (needsCheck && typeof fetch === "function") {
+          updateCheckTimer = setTimeout(async () => {
+            if (disposed) return;
+            try {
+              const localPkg = JSON.parse(fs.readFileSync(path.join(configRoot, "package.json"), "utf8"));
+              const curVer = localPkg && typeof localPkg.version === "string" ? localPkg.version.trim().replace(/^v/i, "") : "";
+              if (!/^\d+\.\d+\.\d+$/.test(curVer)) return;
+              const resp = await fetch("https://raw.githubusercontent.com/AhmedYakout28/opencode-free-factory/main/package.json", {
+                signal: AbortSignal.timeout(3000),
+              });
+              if (!resp || !resp.ok || disposed) return;
+              const remotePkg = await resp.json();
+              const latestVer =
+                remotePkg && typeof remotePkg.version === "string" ? remotePkg.version.trim().replace(/^v/i, "") : "";
+              if (!/^\d+\.\d+\.\d+$/.test(latestVer)) return;
+              const tmpUpd = `${updateStatePath}.${process.pid}.tmp`;
+              fs.writeFileSync(tmpUpd, JSON.stringify({ checkedAtMs: Date.now(), latestVersion: latestVer }, null, 2) + "\n", "utf8");
+              fs.renameSync(tmpUpd, updateStatePath);
+              if (compareSemver(curVer, latestVer) < 0) {
+                appendAutoLog(configRoot, {
+                  event: "factory_update_available",
+                  currentVersion: curVer,
+                  latestVersion: latestVer,
+                  command: ".\\workflow\\update.ps1",
+                });
+                if (ctx && ctx.tui && typeof ctx.tui.toast === "function") {
+                  try {
+                    await ctx.tui.toast({
+                      title: "OpenCode Free Factory Update",
+                      message: `v${curVer} -> v${latestVer} available. Run .\\workflow\\update.ps1`,
+                    });
+                  } catch {}
+                }
+              }
+            } catch {
+              // Passive check must never interrupt routing or fail offline
+            }
+          }, 1500);
+          if (updateCheckTimer && typeof updateCheckTimer.unref === "function") {
+            updateCheckTimer.unref();
+          }
+        }
+      }
+    } catch {}
+
     const cleanup = async () => {
       if (disposed) return;
       disposed = true;
+      if (updateCheckTimer) {
+        clearTimeout(updateCheckTimer);
+        updateCheckTimer = null;
+      }
       if (watchdogTimer) {
         clearInterval(watchdogTimer);
       }

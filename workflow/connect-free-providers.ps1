@@ -67,17 +67,6 @@ $providerCatalog = @(
         Hint        = 'Sign in -> Profile (personal account) -> scroll to bottom -> copy API Key.'
     },
     [pscustomobject]@{
-        Order       = 4
-        Id          = 'aihubmix'
-        Label       = 'AIHubMix'
-        CostClass   = 'zero_billing'
-        EnvName     = 'AIHUBMIX_API_KEY'
-        PrefixHint  = 'sk-'
-        KeyUrl      = 'https://aihubmix.com/'
-        SampleModel = 'aihubmix/coding-glm-5.3-free'
-        Hint        = 'Log in -> Console / Dashboard -> API Keys -> Create New Secret Key (live-verified coding-glm-5.3/5.2-free).'
-    },
-    [pscustomobject]@{
         Order       = 6
         Id          = 'zai'
         Label       = 'Z.AI'
