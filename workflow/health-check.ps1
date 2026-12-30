@@ -93,6 +93,7 @@ $requiredFiles = @(
     'skills\caveman\SKILL.md',
     'skills\graphify\SKILL.md',
     'skills\superpowers\SKILL.md',
+    'skills\prompt-master\SKILL.md',
     'agents\maestro.md',
     'agents\executor.md',
     'agents\auditor.md',

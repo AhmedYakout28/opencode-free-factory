@@ -92,7 +92,8 @@ $managedFiles = @(
     'skills\rtk\SKILL.md',
     'skills\caveman\SKILL.md',
     'skills\graphify\SKILL.md',
-    'skills\superpowers\SKILL.md'
+    'skills\superpowers\SKILL.md',
+    'skills\prompt-master\SKILL.md'
 )
 
 $v1ObsoleteFiles = @(
@@ -112,6 +113,11 @@ function Copy-FileEnsuringDir {
         [Parameter(Mandatory = $true)][string]$Src,
         [Parameter(Mandatory = $true)][string]$Dst
     )
+    $fullSrc = [System.IO.Path]::GetFullPath($Src)
+    $fullDst = [System.IO.Path]::GetFullPath($Dst)
+    if ($fullSrc -ieq $fullDst) {
+        return
+    }
     $parent = Split-Path -Parent $Dst
     if ($parent -and -not (Test-Path $parent)) {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null

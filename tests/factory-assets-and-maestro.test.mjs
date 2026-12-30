@@ -97,11 +97,12 @@ test("v2.7.1 agents/maestro.md stays strictly read-only with edit/shell denied o
   assert.match(raw, /delegate EVERY code\/file modification or implementation task to `executor`/);
 });
 
-test("v2.7.1 connect-free-providers.ps1 includes vaaya, ovhcloud, cloudflare-ai, pendra, llm7, and agnes", () => {
+test("v2.7.1 connect-free-providers.ps1 includes vaaya, ovhcloud, cloudflare-ai, pendra, and agnes (llm7 removed in v2.9.7)", () => {
   const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
-  for (const id of ["pendra", "llm7", "agnes", "vaaya", "ovhcloud", "cloudflare-ai"]) {
+  for (const id of ["pendra", "agnes", "vaaya", "ovhcloud", "cloudflare-ai"]) {
     assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected provider '${id}' in connect-free-providers.ps1`);
   }
+  assert.doesNotMatch(raw, /Id\s*=\s*'llm7'/, "llm7 removed in v2.9.7");
 });
 
 test("v2.7.1 allowlist.json keeps agnes marked trains_on_data=true/admitted and excludes aihubmix paywall models", () => {
@@ -157,8 +158,8 @@ test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implie
     );
     assert.equal(okRun.status, 0, `Expected exit 0 for valid -Providers list, got ${okRun.status}: ${okRun.stdout}\n${okRun.stderr}`);
     assert.match(okRun.stdout, /Target Group: All \(2 providers\)/);
-    assert.match(okRun.stdout, /\[1\/\d+\] Provider: nvidia /);
-    assert.match(okRun.stdout, /\[3\/\d+\] Provider: kilo /);
+    assert.match(okRun.stdout, /\[1\/2\] Provider: nvidia /);
+    assert.match(okRun.stdout, /\[2\/2\] Provider: kilo /);
     assert.match(okRun.stdout, /Reconnecting 'nvidia'/);
     assert.match(okRun.stdout, /Reconnecting 'kilo'/);
     assert.doesNotMatch(okRun.stdout, /\[SKIP\].*nvidia/);
@@ -177,30 +178,37 @@ test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implie
   }
 });
 
-test("v2.7.6 wizard excludes modelscope/bothub, admits requesty/kenari, and keeps tokenrouter/zenmux candidate", () => {
+test("v2.7.6 wizard excludes modelscope/bothub/requesty, admits kenari, and keeps tokenrouter/zenmux candidate", () => {
   const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
   assert.doesNotMatch(raw, /Id\s*=\s*'modelscope'/);
   assert.doesNotMatch(raw, /Id\s*=\s*'bothub'/);
-  for (const id of ["tokenrouter", "kenari", "zenmux", "requesty"]) {
+  assert.doesNotMatch(raw, /Id\s*=\s*'requesty'/);
+  for (const id of ["tokenrouter", "kenari", "zenmux"]) {
     assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected '${id}' in connect-free-providers.ps1`);
   }
   const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
   assert.equal(al.provider_policies.modelscope.admission, "excluded");
   assert.equal(al.provider_policies.bothub.admission, "excluded");
-  assert.equal(al.provider_policies.requesty.admission, "admitted");
+  assert.equal(al.provider_policies.requesty.admission, "excluded");
+  assert.equal(al.provider_policies.requesty.billing_required, true);
   assert.equal(al.provider_policies.kenari.admission, "admitted");
   assert.equal(al.provider_policies.kenari.quota_tier, "scarce");
   assert.equal(al.provider_policies.tokenrouter.admission, "candidate");
   assert.equal(al.provider_policies.zenmux.admission, "candidate");
   for (const id of [
-    "requesty/gemma-4-31b-it",
-    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
     "kenari/glm-4-7-flash:free",
     "kenari/solar-mini-4-5:free",
     "kenari/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   ]) {
     assert.ok(al.models[id], `Expected verified model '${id}' in allowlist.json`);
     assert.equal(al.models[id].cost_class, "zero_billing");
+  }
+  for (const id of [
+    "requesty/gemma-4-31b-it",
+    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
+  ]) {
+    assert.equal(Boolean(al.models[id]), false, `Expected '${id}' removed from allowlist.models`);
+    assert.ok(al.excluded_broken_models[id], `Expected '${id}' in excluded_broken_models`);
   }
 });
 

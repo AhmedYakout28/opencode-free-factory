@@ -1645,6 +1645,8 @@ function New-PresetFallbackConfig {
             'capacity',
             'unavailable',
             'model is unavailable',
+            'endpoint is unavailable',
+            'upstream request failed',
             'timeout',
             'timed out',
             'connection',

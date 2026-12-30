@@ -34,6 +34,8 @@
                                      "capacity",
                                      "unavailable",
                                      "model is unavailable",
+                                     "endpoint is unavailable",
+                                     "upstream request failed",
                                      "timeout",
                                      "timed out",
                                      "connection",
@@ -43,7 +45,6 @@
                                  ],
     "fallback_models":  [
                             "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
-                            "requesty/gemma-4-31b-it",
                             "amd-tokenlab/DeepSeek-V4-Flash",
                             "tokenharbor/deepseek-v4.1-flash:free",
                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -54,13 +55,14 @@
                             "zai/glm-4.5-flash",
                             "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                             "inferx/Qwen3-Coder-Next-FP8",
-                            "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "amd-tokenlab/Gemma-4-31B-IT",
                             "tokenharbor/deepseek-v4-flash:free",
                             "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                             "opencode/hy4-flash-free",
+                            "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                             "opencode/iceman-free",
-                            "opencode/flint-v1.1-free"
+                            "opencode/flint-v1.1-free",
+                            "opencode/mimo-v2.6-flash-free"
                         ],
     "agents":  {
                    "maestro":  {
@@ -70,7 +72,6 @@
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
                                                            "tokenharbor/deepseek-v4.1-flash:free",
                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
-                                                           "requesty/gemma-4-31b-it",
                                                            "opencode/nemotron-3.5-super-vl-free",
                                                            "inferx/gemma-4-31B-it-fp8",
                                                            "kilo/nvidia/nemotron-3.5-super-vl:free",
@@ -80,9 +81,10 @@
                                                            "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                            "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                            "tokenharbor/deepseek-v4-flash:free",
-                                                           "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
+                                                           "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                            "opencode/iceman-free",
-                                                           "opencode/hy4-flash-free"
+                                                           "opencode/hy4-flash-free",
+                                                           "opencode/flint-v1.1-free"
                                                        ]
                                },
                    "executor":  {
@@ -93,7 +95,6 @@
                                                             "amd-tokenlab/DeepSeek-V4-Flash",
                                                             "tokenharbor/deepseek-v4.1-flash:free",
                                                             "inferx/Qwen3-Coder-Next-FP8",
-                                                            "requesty/gemma-4-31b-it",
                                                             "agnes/agnes-3.0-flash",
                                                             "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                             "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -103,8 +104,9 @@
                                                             "opencode/iceman-free",
                                                             "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                             "tokenharbor/mimo-v2.5:free",
-                                                            "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
-                                                            "opencode/deepseek-v4.1-flash-free"
+                                                            "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
+                                                            "opencode/deepseek-v4.1-flash-free",
+                                                            "opencode/hy4-flash-free"
                                                         ]
                                 },
                    "auditor":  {
@@ -112,7 +114,6 @@
                                    "max_total_fallback_seconds":  210,
                                    "fallback_models":  [
                                                            "tokenharbor/deepseek-v4.1-flash:free",
-                                                           "requesty/gemma-4-31b-it",
                                                            "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
                                                            "amd-tokenlab/DeepSeek-V4-Flash",
                                                            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -123,10 +124,11 @@
                                                            "zai/glm-4.5-flash",
                                                            "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                            "tokenharbor/mimo-v2.5:free",
-                                                           "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                            "inferx/gemma-4-31B-it-fp8",
+                                                           "amd-tokenlab/Gemma-4-31B-IT",
                                                            "opencode/hy4-flash-free",
-                                                           "opencode/flint-v1.1-free"
+                                                           "opencode/flint-v1.1-free",
+                                                           "opencode/deepseek-v4.1-flash-free"
                                                        ]
                                },
                    "build":  {
@@ -137,7 +139,6 @@
                                                          "amd-tokenlab/DeepSeek-V4-Flash",
                                                          "tokenharbor/deepseek-v4.1-flash:free",
                                                          "inferx/Qwen3-Coder-Next-FP8",
-                                                         "requesty/gemma-4-31b-it",
                                                          "agnes/agnes-3.0-flash",
                                                          "kilo/nvidia/nemotron-3.5-super-vl:free",
                                                          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -147,8 +148,9 @@
                                                          "opencode/mimo-v2.6-flash-free",
                                                          "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                          "tokenharbor/mimo-v2.5:free",
-                                                         "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
-                                                         "opencode/iceman-free"
+                                                         "inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound",
+                                                         "opencode/iceman-free",
+                                                         "opencode/hy4-flash-free"
                                                      ]
                              },
                    "plan":  {
@@ -158,7 +160,6 @@
                                                         "amd-tokenlab/DeepSeek-V4-Flash",
                                                         "tokenharbor/deepseek-v4.1-flash:free",
                                                         "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
-                                                        "requesty/gemma-4-31b-it",
                                                         "opencode/nemotron-3.5-super-vl-free",
                                                         "inferx/gemma-4-31B-it-fp8",
                                                         "kilo/nvidia/nemotron-3.5-super-vl:free",
@@ -168,9 +169,10 @@
                                                         "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
                                                         "amd-tokenlab/DeepSeek-V4.1-Flash",
                                                         "tokenharbor/deepseek-v4-flash:free",
-                                                        "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
+                                                        "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
                                                         "opencode/iceman-free",
-                                                        "opencode/hy4-flash-free"
+                                                        "opencode/hy4-flash-free",
+                                                        "opencode/flint-v1.1-free"
                                                     ]
                             }
                }

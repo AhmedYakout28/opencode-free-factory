@@ -5948,9 +5948,10 @@ console.log("V241_POSTAUDIT_SUITE38_JS_OK");
     foreach ($pend in @('empiriolabs', 'amd', 'hetzner', 'zenmux', 'opencode-go', 'cloudflare-ai', 'gonka-broker', 'tokenrouter')) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $pend).Status -ne 'Admitted') "provider '$pend' is not admitted without verification"
     }
-    foreach ($verProv in @('requesty', 'kenari')) {
+    foreach ($verProv in @('kenari')) {
         Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider $verProv).Status -eq 'Admitted') "live-verified provider '$verProv' is admitted in normal mode"
     }
+    Assert-True ((Get-ProviderAdmission -Allowlist $v25Al -Provider 'requesty').Status -eq 'Blocked') "excluded provider 'requesty' is blocked fail-closed"
     Assert-True ($v25Al.provider_policies.ovhcloud.send_authorization_header -eq $false) 'ovhcloud policy sends NO Authorization header'
     Assert-True ($v25Al.provider_policies.ovhcloud.role -eq 'emergency_tail_only') 'ovhcloud is emergency-tail only'
     Assert-True ($v25Al.provider_policies.ovhcloud.allow_primary -eq $false) 'ovhcloud blocks primary routing'
@@ -6871,7 +6872,7 @@ console.log(JSON.stringify({ ok: true, jsQuota }));
     Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\design-hillclimb\scripts\council.mjs'))) 'deploy.ps1 -IncludeGeminiSkills preserves design-hillclimb SKILL.md and scripts/council.mjs'
     Assert-True ((Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\SKILL.md')) -and (Test-Path (Join-Path $r8HcTarget 'skills\anthropic-hillclimb\references\eval-hillclimb.md'))) 'deploy.ps1 -IncludeGeminiSkills preserves anthropic-hillclimb SKILL.md and references/eval-hillclimb.md'
     $r8AgentsMd = [System.IO.File]::ReadAllText((Join-Path $r8HcTarget 'AGENTS.md'), [System.Text.Encoding]::UTF8)
-    Assert-True (($r8AgentsMd -match 'bundles all 17 core skills') -and ($r8AgentsMd -notmatch '\|\s*`design-hillclimb`\s*\|') -and ($r8AgentsMd -notmatch '\|\s*`anthropic-hillclimb`\s*\|')) 'deployed AGENTS.md documents 17 bundled skills and does not duplicate hillclimb skills in auto-discovery'
+    Assert-True (($r8AgentsMd -match 'bundles all 18 core skills') -and ($r8AgentsMd -notmatch '\|\s*`design-hillclimb`\s*\|') -and ($r8AgentsMd -notmatch '\|\s*`anthropic-hillclimb`\s*\|')) 'deployed AGENTS.md documents 18 bundled skills and does not duplicate hillclimb skills in auto-discovery'
     if ($runJsTests) {
         Invoke-NodeTestFile -TestRelPath 'tests\output-compressor-and-skills.test.mjs' -Pattern '^44-skills:' -Label 'Suite 44 JS (skill-router routes design-hillclimb and anthropic-hillclimb)'
     }
@@ -8623,10 +8624,9 @@ console.log("S46_NODE_OK=1");
     try {
         $repoAl51 = Get-Allowlist -ConfigRoot $SourceRoot
         $llm7Pol51 = $repoAl51.provider_policies.PSObject.Properties['llm7'].Value
-        Assert-True ($null -ne $llm7Pol51) "Suite 51 allowlist defines optional candidate 'llm7'"
-        Assert-True ($llm7Pol51.admission -eq 'candidate') "Suite 51 'llm7' stays candidate (not auto-admitted)"
-        Assert-True ($llm7Pol51.card_required -eq $false -and $llm7Pol51.hard_stop_verified -eq $false) "Suite 51 'llm7' has card_required=false and hard_stop_verified=false"
-        Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider 'llm7' -CheckEnv).Status -eq 'Pending') "Suite 51 'llm7' stays Pending until -ProbeLive verifies it"
+        Assert-True ($null -ne $llm7Pol51) "Suite 51 allowlist tracks removed provider 'llm7'"
+        Assert-True ($llm7Pol51.admission -eq 'excluded') "Suite 51 'llm7' is excluded (removed in v2.9.7)"
+        Assert-True ((Get-ProviderAdmission -Allowlist $repoAl51 -Provider 'llm7' -CheckEnv).Status -eq 'Blocked') "Suite 51 'llm7' is Blocked fail-closed"
         Assert-True ($repoAl51.provider_policies.llm7.trains_on_data -eq 'unknown') 'Suite 51 llm7 marked trains_on_data=unknown'
 
         $agnesPol51 = $repoAl51.provider_policies.PSObject.Properties['agnes'].Value

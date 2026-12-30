@@ -1771,17 +1771,33 @@ export default {
       return false;
     };
 
+    const maybeRestoreParentAutoBadge = (childSessionID, explicitParentID = "") => {
+      const parentID = explicitParentID || (childSessionID ? childToParentSession.get(childSessionID) : "") || "";
+      if (!parentID || !autoSessions.has(parentID) || hasActiveBackgroundChildren(parentID)) return;
+      const pSt = fallbackSessions.get(parentID);
+      if (pSt && pSt.active) return;
+      restoreAutoBadgeIfSticky(parentID);
+    };
+
     const releaseReadOnlyByChild = (childId) => {
       if (!childId) return false;
       let removed = false;
-      if (activeBackgroundChildren.delete(childId)) {
+      let parentID = childToParentSession.get(childId) || "";
+      const bgEntry = activeBackgroundChildren.get(childId);
+      if (bgEntry) {
+        if (!parentID && bgEntry.parentSessionID) parentID = bgEntry.parentSessionID;
+        activeBackgroundChildren.delete(childId);
         removed = true;
       }
       for (const [slotId, entry] of activeReadOnlySubagents.entries()) {
         if (entry && entry.childSessionID === childId) {
+          if (!parentID && entry.parentSessionID) parentID = entry.parentSessionID;
           activeReadOnlySubagents.delete(slotId);
           removed = true;
         }
+      }
+      if (removed && parentID) {
+        maybeRestoreParentAutoBadge(childId, parentID);
       }
       return removed;
     };
@@ -1958,6 +1974,7 @@ export default {
               if (typeof sk === "string" && sk) activeBackgroundChildren.delete(sk);
             }
           }
+          maybeRestoreParentAutoBadge(lease.childSessionID || lease.sessionID, lease.parentSessionID || "");
         }
       })();
       return lease._finalizePromise;
@@ -2853,9 +2870,13 @@ export default {
       if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
       if (childToParentSession.has(sessionID)) return;
       if (hasActiveBackgroundChildren(sessionID)) return;
-      const activeSt = fallbackSessions.get(sessionID);
-      if (activeSt && (activeSt.dispatch || activeSt.pending || activeSt.awaitingExecution)) return;
       const nowMs = Date.now();
+      const activeSt = fallbackSessions.get(sessionID);
+      if (activeSt && activeSt.awaitingExecution && nowMs >= (activeSt.awaitingExecutionUntilMs || 0)) {
+        activeSt.awaitingExecution = false;
+        activeSt.awaitingExecutionUntilMs = 0;
+      }
+      if (activeSt && (activeSt.dispatch || activeSt.pending || activeSt.awaitingExecution)) return;
       const prevRestoreTs = recentAutoRestores.get(sessionID) || 0;
       if (nowMs - prevRestoreTs < 500) return;
       if (ctx.session && typeof ctx.session.switchModel === "function") {
@@ -4497,6 +4518,10 @@ export default {
                       code: cdErr && cdErr.code ? cdErr.code : "COOLDOWN_STATE_CORRUPT",
                       error: cdErr && cdErr.message ? cdErr.message : String(cdErr),
                     });
+                    st.pending = null;
+                    st.dispatch = null;
+                    st.awaitingExecution = false;
+                    st.awaitingExecutionUntilMs = 0;
                     releaseBackgroundSessionOnFailure(sessionID);
                     continue;
                   }
@@ -4564,6 +4589,10 @@ export default {
                   }
                 }
                 if (!dispatched) {
+                  st.pending = null;
+                  st.dispatch = null;
+                  st.awaitingExecution = false;
+                  st.awaitingExecutionUntilMs = 0;
                   releaseBackgroundSessionOnFailure(sessionID);
                 }
               } else if (

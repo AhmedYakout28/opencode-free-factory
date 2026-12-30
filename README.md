@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Verified DB Cost](https://img.shields.io/badge/DB%20Cost-%240.00-brightgreen.svg)](#safety)
 [![Stress Tested](https://img.shields.io/badge/Stress%20Tested-4%20Full%20Apps%20%7C%20152%20Benchmarks-orange.svg)](#proof)
-[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%2098%20Node%20Tests-informational.svg)](#docs)
+[![Regression Suite](https://img.shields.io/badge/Tests-53%20PS%20Suites%20%7C%20105%20Node%20Tests-informational.svg)](#docs)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety](#safety) · [Proof](#proof) · [Docs](#docs)
 
@@ -29,7 +29,7 @@
 - **Fail-Closed `$0` + `/private` Mode**: Only allowlisted `zero_billing` routes run by default; `/private` (or `OPENCODE_PRIVACY_MODE=true`) persists per-session privacy limiting calls strictly to `trains_on_data: false` providers.
 - **Token & Context Hygiene**: `opencode-dcp` prunes stale turns at `65%` context; `lib/output-compressor.js` trims noisy shell outputs (`> 80` lines / `4000` chars) while preserving 100% of errors, diffs, and exit codes.
 - **Deterministic Browser QA (`workflow/browser-qa.mjs`)**: Zero-dependency Node CDP runner checking console errors, failed requests, broken images, overflow, and Arabic RTL layout (`--arabic-rtl`).
-- **Skills Without Bloat**: `17` bundled core skills (`skills/`), zero-duplicate NTFS Junction reuse of local skills, `1–4` role-matched skills per task, and opt-in `-Pack Capability` (`agent-reach`, `playwright-skill`, `defuddle`, `context7-mcp`, `context-mode`).
+- **Skills Without Bloat**: `18` bundled core skills (`skills/`, incl. `prompt-master`), zero-duplicate NTFS Junction reuse of local skills, `1–4` role-matched skills per task, and opt-in `-Pack Capability` (`agent-reach`, `playwright-skill`, `defuddle`, `context7-mcp`, `context-mode`).
 - **Transparency, Receipts & Safe Rollback**: Code-generated live status footer (`lib/status-footer.js`), copy-paste PR receipts (`lib/verification-receipt.js`), and Windows-safe file snapshot rollback (`lib/workspace-snapshot.js` — preserves `node_modules/` and junctions).
 - **Capped 2-Round Planner ↔ Reviewer Debate**: Native `PLAN_REBUTTAL` / `PHASE_REBUTTAL` flow enforced at runtime in `factory-auto-router.js` (max 1 rebuttal per plan/phase, Coder excluded, objective failures non-contestable, zero self-certification, `DEADLOCK` escalates to the user, and `/private` + `$0` gates apply unchanged).
 
@@ -48,7 +48,7 @@ Set-Location .\opencode-free-factory
 Optional commands:
 
 ```powershell
-.\workflow\connect-free-providers.ps1                       # 26-provider free onboarding wizard
+.\workflow\connect-free-providers.ps1                       # 23-provider free onboarding wizard
 .\workflow\connect-free-providers.ps1 -Providers unorouter  # Re-enter keys for specific provider(s)
 .\workflow\update.ps1 -CheckOnly                              # Check for updates without downloading full repo
 .\workflow\update.ps1                                         # Pull only the diff & deploy cleanly
@@ -86,9 +86,9 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 
 | Check | Measured Result | Source |
 |---|---|---|
-| **Regression Tests** | **`53` PS suites + `98` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
+| **Regression Tests** | **`53` PS suites + `105` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Health Check** | **`PASS=14 WARN=0 FAIL=0`** (`104` model refs, live catalog match) | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
-| **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`70`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
+| **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`64`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
 | **Model Benchmarks** | **`152` live runs** across **`24`** routes ( TTFT / `p50` / `p95` / tool rate ) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
 | **Stress Tests (#1–#4)** | **`4` full apps**, **`132 events`** (`model-switched` in `opencode.db`), **`$0.00`** DB cost | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) |
 | **Output Compression** | **`94.3%`** shell / **`77.2%`** report reduction (**`100%`** protected lines kept) | [`workflow/compression-benchmark.mjs`](./workflow/compression-benchmark.mjs) |
@@ -115,6 +115,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 - **#4 `safa-care-portal` (`v2.3.7`)**: `36/36` automated checks + clean bilingual QA, `0` fallback budget exhaustions.
 
 #### Release History
+- **`v2.9.7`**: Excluded `requesty` (paid balance wall), removed `llm7` and stale `kilo/nvidia/nemotron-3-ultra-550b-a55b:free`, added failover for `"balance is too low"` (6h provider cooldown) and `"Model/Endpoint is unavailable"` (`400`/`404`/`422` model-only cooldown), fixed `[30/26]` wizard numbering & `deploy.ps1` self-copy, fixed sticky `Auto` restore on terminal failures and background-child completion, and bundled portable `prompt-master` (`18` core skills).
 - **`v2.9.6`**: Excluded `aihubmix` (10-try unpaid recharge paywall), auto-fallback on recharge/top-up/insufficient-balance errors (`6h` provider cooldown), forbade top-up & audit-skip suggestions in `maestro.md`, added 1-command incremental updater (`workflow/update.ps1` + `-CheckOnly`), and added passive cached update notice in `/factory-status`.
 - **`v2.9.2`–`v2.9.5`**: Live telemetry fixes, Planner/Coder/Reviewer labels, runtime-capped 2-round Planner↔Reviewer debate (`DEADLOCK` escalation), Windows headless Chrome/Edge zombie prevention (`--do-not-de-elevate`, tree-kill, `--cleanup-orphans`), and NTFS transient lock-open retry.
 - **`v2.9` / `v2.9.1`**: Persisted atomic `/private` state, adaptive ranking default-ON, `tool_call_reliable` guard, `90%` daily quota pre-emption, `80`-line/`4000`-char compression, `1,941`-model catalog refresh, and all 12 Codex audit fixes (PR #54).

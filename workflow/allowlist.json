@@ -93,7 +93,10 @@
     "kilo/liquid/lfm-3-1.7b:free": "Failed live probe during sync-providers (reason=nonzero_exit:1, exit=1, timedOut=False)",
     "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "Excluded in v2.6.9: NVIDIA NIM returns HTTP 404 Function Not found for account; use nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b or inferall/openrouter equivalents",
     "nvidia/mistralai/mistral-large-4-1t-a52b": "Removed from upstream OpenCode live catalog (2026-12-29)",
-    "requesty/nemotron-3.5-lightning-30b-a3b": "Requires paid balance on Requesty (balance too low hard-stop verified 2026-12-29)"
+    "requesty/nemotron-3.5-lightning-30b-a3b": "Requires paid balance on Requesty (balance too low hard-stop verified 2026-12-29)",
+    "requesty/gemma-4-31b-it": "Excluded in v2.9.7: Requesty requires paid organization balance ('Your organization's balance is too low' verified in live beta 2026-12-30).",
+    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning": "Excluded in v2.9.7: Requesty requires paid organization balance ('Your organization's balance is too low' verified in live beta 2026-12-30).",
+    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free": "Excluded in v2.9.7: removed from upstream OpenCode live catalog (2026-12-30)."
   },
   "presets": {
     "strict-free-no-copilot": {
@@ -708,48 +711,6 @@
       },
       "max_role_score": 69,
       "tool_call_reliable": true
-    },
-    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "nemotron",
-      "efficiency": "medium",
-      "role_scores": {
-        "maestro": 60,
-        "executor": 60,
-        "auditor": 60
-      },
-      "score_provenance": {
-        "type": "published_benchmark_plus_heuristic",
-        "published_benchmark": "Nemotron-3 Ultra/Super up to ~71.1% SWE-bench Verified class (published NVIDIA card)",
-        "live_probe": "v2.3.5 Benchmark 3 runs: pass=0%, tool=0%, p50=ms, p95=ms",
-        "role_score_basis": "evidence_backed_when_sample_count_ge_5_else_heuristic"
-      },
-      "notes": "Auto-synced & live-verified $0/0 tool-call model (2627ms)",
-      "benchmark_evidence": {
-        "sample_count": 3,
-        "confidence": "medium",
-        "stage2_quota_blocked": false,
-        "measured_scores": {
-          "maestro_score": 10,
-          "executor_score": 3,
-          "auditor_score": 0,
-          "writing_score": 0,
-          "sample_count": 3,
-          "confidence": "medium"
-        },
-        "latency_ms": {
-          "ttft_p50": null,
-          "p50": null,
-          "p95": null,
-          "tokens_per_sec": null
-        },
-        "task_pass_rate": 0,
-        "tool_call_success_rate": 0,
-        "reliability_rate": 0,
-        "benchmark_date_utc": "2026-12-13T20:27:26.066Z",
-        "external_billing_status": "UNVERIFIED_EXTERNAL_BILLING"
-      }
     },
     "kilo/nvidia/nemotron-3.5-super-vl:free": {
       "cost_class": "zero_billing",
@@ -1767,42 +1728,6 @@
       },
       "notes": "131K-ctx GLM-4.5-Flash free tier via UnoRouter (6.7s PONG, cost=0; excluded under /private)."
     },
-    "requesty/gemma-4-31b-it": {
-      "cost_class": "zero_billing",
-      "tier": 1,
-      "family": "gemma",
-      "efficiency": "high",
-      "quota_tier": "high",
-      "role_scores": {
-        "maestro": 87,
-        "executor": 87,
-        "auditor": 88
-      },
-      "score_provenance": {
-        "type": "live_probe_plus_heuristic",
-        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (5849ms, cost=0, exit=0, 262K ctx, tool_call=true, reasoning=true)",
-        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
-      },
-      "notes": "262K-ctx Gemma 4 31B via Requesty (5.8s PONG, cost=0; excluded under /private)."
-    },
-    "requesty/nemotron-3-nano-omni-30b-a3b-reasoning": {
-      "cost_class": "zero_billing",
-      "tier": 2,
-      "family": "nemotron",
-      "efficiency": "high",
-      "quota_tier": "high",
-      "role_scores": {
-        "maestro": 82,
-        "executor": 83,
-        "auditor": 82
-      },
-      "score_provenance": {
-        "type": "live_probe_plus_heuristic",
-        "live_probe": "v2.7.6 --standalone PONG verified 2026-12-29 (3576ms, cost=0, exit=0, 131K ctx, tool_call=true, reasoning=true)",
-        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
-      },
-      "notes": "131K-ctx fast Nemotron 3 Nano Omni reasoning via Requesty (3.6s PONG, cost=0; excluded under /private)."
-    },
     "kenari/glm-4-7-flash:free": {
       "cost_class": "zero_billing",
       "tier": 2,
@@ -2196,14 +2121,14 @@
     },
     "requesty": {
       "classification": "free_daily_quota",
-      "admission": "admitted",
-      "tos_policy": "allowed",
-      "hard_stop_verified": true,
+      "admission": "excluded",
+      "tos_policy": "avoid",
+      "hard_stop_verified": false,
       "card_required": false,
-      "billing_required": false,
-      "notes": "Unified gateway; 2 $0/0 models live-verified 2026-12-29 via --standalone PONG cost=0 (gemma-4-31b-it 5.8s, nemotron-3-nano-omni 3.6s); balance hard-stop confirmed on nemotron-3.5-lightning; excluded under /private.",
+      "billing_required": true,
+      "notes": "Excluded in v2.9.7: requires paid organization balance ('Your organization's balance is too low' verified in live beta 2026-12-30).",
       "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "quota_tier": "scarce"
     },
     "kenari": {
       "classification": "free_daily_quota",
@@ -2373,14 +2298,14 @@
     },
     "llm7": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
-      "tos_policy": "allowed",
+      "admission": "excluded",
+      "tos_policy": "avoid",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
       "trains_on_data": "unknown",
       "endpoint": "https://api.llm7.io/v1",
-      "notes": "Optional LLM7.io zero-card provider; candidate only - requires -ProbeLive and hard_stop_verified before admission into active models."
+      "notes": "Removed by user request in v2.9.7."
     },
     "agnes": {
       "classification": "free_daily_quota",

@@ -25,7 +25,8 @@ Load the matching skill via the `skill` tool automatically at the start of the r
 | Before claiming `PASS`, `DONE`, or `FIXED` | `strict-verification` | Fresh command proof and real diff verification |
 | Multi-file planning with open decisions | `grilling` | 2-4 focused design questions with defaults |
 | Non-trivial diff / test / doc audit (`auditor`) | `clean-code-guard`, `test-guard`, `docs-guard`, `ponytail` | On-demand quality, test, docs & YAGNI gates |
+| Writing/refining prompts or crisp inter-agent delegation briefs | `prompt-master` | Tight, zero-fluff briefs with binary acceptance checks |
 | Sensitive session via `/private` (opt-in) | `private-mode` | Restricts that session to `trains_on_data: false` free providers only (normal sessions use all admitted `$0` providers) |
 
 ## Local & Community Skills
-Running `.\workflow\deploy.ps1` bundles all 17 core skills directly in `skills/`, reuses already-installed skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate downloads), injects active local skills into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.
+Running `.\workflow\deploy.ps1` bundles all 18 core skills directly in `skills/`, reuses already-installed skills from `~/.agents/skills` and `~/.claude/skills` via NTFS Junctions (zero duplicate downloads), injects active local skills into the deployed `AGENTS.md`, and keeps IDE/platform-specific dormant skills unloaded unless explicitly requested.

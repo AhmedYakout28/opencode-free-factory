@@ -81,8 +81,9 @@
 | `huggingface` | `prepaid_or_paid` | *Not admitted* | Credit/PRO required | Free accounts **no longer receive monthly free Inference Providers credits**; requires PAYG credits or PRO (`$2/mo`) subscription credits. | **Not admitted** |
 | `github-copilot` | `subscription_entitlement` | `copilot_entitlement` | Subscription / budget | Requires Copilot subscription + `$0.00` AI Credits overage stop + explicit `OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true`. | **Gated Opt-In** |
 | `github-models` | **RETIRED** | *Removed* | N/A | **Officially retired on July 30, 2026** (catalog, playground, and inference endpoints shut down). | **Never add (retired)** |
-| `llm7` *(v2.6 candidate)* | `free_daily_quota` | `zero_billing` *(unprobed)* | No | Optional `LLM7.io` endpoint (`https://api.llm7.io/v1`); `trains_on_data: "unknown"` (excluded under `OPENCODE_PRIVACY_MODE=true`). | **Candidate only** (`-ProbeLive` + `hard_stop_verified` required) |
-| `aihubmix` | `free_daily_quota` | `zero_billing` | No | Live-verified `2026-12-29` via `--standalone` (**3** `1M`-ctx `coding-glm-*` models `cost=0`: `5.3-free` 3.9s, `5.3-flash-free` 4.7s, `5.2-free` 6.2s). Retired `*-free` models kept excluded. | Active (`allowlist.json`, non-private only) |
+| `llm7` *(removed v2.9.7)* | `free_daily_quota` | *Excluded* | No | Removed by user request in `v2.9.7` and dropped from `connect-free-providers.ps1`. | **Excluded** |
+| `aihubmix` *(excluded v2.9.6)* | `free_daily_quota` | *Excluded* | **Top-up required** | Unpaid accounts hit a hard 10-request lifetime wall (`console.aihubmix.com/topup`); excluded in `v2.9.6`. | **Excluded** |
+| `requesty` *(excluded v2.9.7)* | `free_daily_quota` | *Excluded* | **Balance required** | Live beta returned `"Your organization's balance is too low"`; excluded in `v2.9.7`. | **Excluded** |
 | `agnes` *(v2.7.1 admitted)* | `free_daily_quota` | `zero_billing` | No | Live-verified `2026-12-29` via `--standalone` (`agnes-3.0-flash` 3.8s, `agnes-2.5-flash` 22.4s, `cost=0`); **`trains_on_data: true`** (automatically excluded under `/private` and `OPENCODE_PRIVACY_MODE=true`). | Active (`allowlist.json`, non-private only) |
 
 ### `v2.6` Privacy Mode (`OPENCODE_PRIVACY_MODE=true`) & `trains_on_data`
@@ -90,7 +91,7 @@
 Every entry in `workflow/allowlist.json` `provider_policies` carries `trains_on_data` (`true` | `false` | `"unknown"`). When `OPENCODE_PRIVACY_MODE=true`:
 - **Allowed (`false`)**: `nvidia`, `groq`, `github-copilot` (strictly behind their existing billing/env gates).
 - **Blocked (`true`)**: `google`, `openrouter`, `cohere`, `agnes`.
-- **Blocked (`"unknown"`, fail-closed)**: all remaining providers (`opencode`, `tokenharbor`, `kilo`, `inferx`, `amd-tokenlab`, `inferall`, `zai`, `llm7`, `omniroute`, etc.).
+- **Blocked (`"unknown"`, fail-closed)**: all remaining providers (`opencode`, `tokenharbor`, `kilo`, `inferx`, `amd-tokenlab`, `inferall`, `zai`, `omniroute`, etc.).
 
 ---
 
@@ -447,7 +448,9 @@ Enforced fail-closed by `Get-ProviderAdmission` (`workflow/common.ps1`), `Test-A
 | `ovhcloud` | `candidate` | `allowed` | `false` | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` — Keyless anonymous **2 req/min/IP/model** (`429` beyond). Send **NO** `Authorization` header (`send_authorization_header: false`). Emergency tail fallback only. Listed in `connect-free-providers.ps1` (Order 23). |
 | `omniroute` | `candidate` *(opt-in)* | `allowed` | `false` | Optional local cloud proxy (`http://localhost:20128/v1`, MIT) — **NOT** a local GPU server. Connect via `.\workflow\connect-free-providers.ps1 -Group OmniRoute` with `OPENCODE_OMNIROUTE_FREE_CONFIRMED=true` + `freeAccessPolicy=strict` (or `$0` Free Stack combos only) + live `/v1/models` probe. |
 | `cloudflare-ai` | `pending` | `unverified` | `false` | **10K Neurons/day** hard-stop; excludes the 7 Workers-Paid-only models. Listed in `connect-free-providers.ps1` (Order 24). Not yet live-probed with hard-stop proof; blocked fail-closed until verified. |
-| `requesty` | `admitted` | `allowed` | `true` | Live-verified `2026-12-29` via `--standalone` (`gemma-4-31b-it` 5.8s, `nemotron-3-nano-omni-30b-a3b-reasoning` 3.6s, `cost=0`); balance hard-stop verified. Excluded under `/private`. |
+| `requesty` | `excluded` | `avoid` | `false` | Excluded in `v2.9.7`: live beta hit `"Your organization's balance is too low"`. |
+| `llm7` | `excluded` | `avoid` | `false` | Removed by user request in `v2.9.7`. |
+| `aihubmix` | `excluded` | `avoid` | `false` | Excluded in `v2.9.6`: unpaid accounts capped at 10 lifetime tries requiring top-up. |
 | `kenari` | `admitted` | `allowed` | `true` | Live-verified `2026-12-29` via `--standalone` (**3** `:free` models `cost=0`, `~50 RPD` scarce reserve: `glm-4-7-flash:free`, `solar-mini-4-5:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`). Excluded under `/private`. |
 | `meganova` | `admitted` | `allowed` | `true` | Live-verified `2026-12-29` via `--standalone` (`mistralai/Mistral-Small-3.2-24B-Instruct-2506` 5.1s, `cost=0`, `32K ctx`, Tier-1 free `<100B`). Listed in `connect-free-providers.ps1` (Order 30). Excluded under `/private`. |
 | `tokenrouter`, `zenmux` | `candidate` | `allowed` | `false` | Zero-card OpenCode catalog candidates in `connect-free-providers.ps1` (Orders 25, 27). Failed initial live probe (`unavailable`/`timeout`/`max_tokens`). |

@@ -208,18 +208,6 @@ $providerCatalog = @(
         Hint        = 'OPTIONAL local cloud proxy gateway. Enable freeAccessPolicy=strict or Free Stack ($0) combos ONLY in OmniRoute and set OPENCODE_OMNIROUTE_FREE_CONFIRMED=true.'
     },
     [pscustomobject]@{
-        Order       = 20
-        Id          = 'llm7'
-        Label       = 'LLM7.io (Optional Candidate)'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'LLM7_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://llm7.io/'
-        SampleModel = 'llm7/default'
-        Hint        = 'OPTIONAL zero-card candidate (trains_on_data=unknown). Requires -ProbeLive and hard_stop_verified before admission into active routing.'
-    },
-    [pscustomobject]@{
         Order       = 21
         Id          = 'agnes'
         Label       = 'Agnes AI (Optional Candidate)'
@@ -302,18 +290,6 @@ $providerCatalog = @(
         KeyUrl      = 'https://zenmux.ai/'
         SampleModel = 'zenmux/z-ai/glm-4.7-flash-free'
         Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free). Requires -ProbeLive and hard_stop_verified.'
-    },
-    [pscustomobject]@{
-        Order       = 29
-        Id          = 'requesty'
-        Label       = 'Requesty (Optional Candidate)'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'REQUESTY_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://app.requesty.ai/api-keys'
-        SampleModel = 'requesty/gemma-4-31b-it'
-        Hint        = 'OPTIONAL unified gateway candidate (nemotron-3-ultra-550b-a55b, gemma-4-31b-it). Requires -ProbeLive and hard_stop_verified.'
     },
     [pscustomobject]@{
         Order       = 30
@@ -640,7 +616,9 @@ if ($StatusOnly) {
     $googleGateConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -eq 'true')
     Write-Host '=== OPENCODE FREE PROVIDERS CONNECTION STATUS ===' -ForegroundColor Cyan
     Write-Host ("  00. {0,-12} | {1,-16} | {2,-21} | Built-in free models (no key required; resetting 00:00 UTC)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
+    $statusIdx = 0
     foreach ($p in $providerCatalog) {
+        $statusIdx++
         $isConn = $credsByProvider.ContainsKey($p.Id)
         $statusText = if ($isConn) { 'CONNECTED' } else { 'NOT CONNECTED' }
         $color = if ($isConn) { 'Green' } else { 'Yellow' }
@@ -653,7 +631,7 @@ if ($StatusOnly) {
             $orStr = if ($orGate) { 'OPENCODE_OMNIROUTE_FREE_CONFIRMED=true' } else { 'gate=LOCKED (opt-in cloud proxy; freeAccessPolicy=strict required)' }
             $extraNote = " [$orStr]"
         }
-        Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-21} | {4}{5}" -f $p.Order, $p.Id, $statusText, $p.CostClass, $p.KeyUrl, $extraNote) -ForegroundColor $color
+        Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-21} | {4}{5}" -f $statusIdx, $p.Id, $statusText, $p.CostClass, $p.KeyUrl, $extraNote) -ForegroundColor $color
     }
     Write-Host ''
     Write-Host '  Note: Google Free Tier requires Billing DISABLED on the GCP project and explicit OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true opt-in.' -ForegroundColor Gray
@@ -738,13 +716,15 @@ Write-Host ''
 $storedNow = [System.Collections.Generic.List[string]]::new()
 $skippedNow = [System.Collections.Generic.List[string]]::new()
 $quitEarly = $false
+$displayIdx = 0
 
 foreach ($prov in $selected) {
     if ($quitEarly) { break }
+    $displayIdx++
 
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $effectiveReconnect) {
-        Write-Host ("[SKIP] {0}/{1} {2,-12} already connected in OpenCode." -f $prov.Order, $totalProviders, $prov.Id) -ForegroundColor Green
+        Write-Host ("[SKIP] {0}/{1} {2,-12} already connected in OpenCode." -f $displayIdx, $selected.Count, $prov.Id) -ForegroundColor Green
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -781,7 +761,7 @@ foreach ($prov in $selected) {
     }
 
     Write-Host '----------------------------------------------------------------------' -ForegroundColor DarkCyan
-    Write-Host ("[{0}/{1}] Provider: {2} ({3}) | Policy: {4}" -f $prov.Order, $totalProviders, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
+    Write-Host ("[{0}/{1}] Provider: {2} ({3}) | Policy: {4}" -f $displayIdx, $selected.Count, $prov.Id, $prov.Label, $prov.CostClass) -ForegroundColor Cyan
     if ($alreadyConn -and $effectiveReconnect) {
         Write-Host "  [INFO] Reconnecting '$($prov.Id)' (replacing existing key; press Enter to keep current key)." -ForegroundColor Yellow
     }
