@@ -16,6 +16,7 @@ import { classifyCommand, compressToolResult } from "../lib/output-compressor.js
 import { selectSkillsForTask } from "../lib/skill-router.js";
 import { buildFullFactoryStatus, formatFullFactoryStatus } from "../lib/status-footer.js";
 import { readRecentTelemetryEvents } from "../lib/telemetry.js";
+import { CooldownPersistenceError, saveCooldownState } from "../lib/cooldown-fallback.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -654,6 +655,52 @@ test("v2.9.4 privacy visibility: status-footer, factory-status.ps1, private.md, 
       if (typeof dispose === "function") await dispose();
       else if (dispose && typeof dispose.dispose === "function") await dispose.dispose();
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.5 acquireSidecarLock retries transient NTFS EPERM/EBUSY open errors and still fails closed on persistent EPERM", () => {
+  const tmp = makeTempDir("ocf-v295-lock-retry-");
+  const statePath = path.join(tmp, "cd-state.json");
+  try {
+    // 1. Two transient EPERM errors on .lock (Windows delete-pending window) -> succeeds
+    let transientHits = 0;
+    const transientFs = {
+      ...fs,
+      openSync(targetPath, flags, mode) {
+        if (String(targetPath).endsWith(".lock") && flags === "wx" && transientHits < 2) {
+          transientHits += 1;
+          const err = new Error("transient delete-pending lock");
+          err.code = "EPERM";
+          throw err;
+        }
+        return fs.openSync(targetPath, flags, mode);
+      },
+    };
+    const nowMs = Date.now();
+    const map = new Map([["provA/demo", nowMs + 60_000]]);
+    saveCooldownState(statePath, map, nowMs, { fsOps: transientFs, lockTimeoutMs: 2000 });
+    assert.equal(transientHits, 2);
+    const saved = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    assert.equal(saved["provA/demo"], nowMs + 60_000);
+
+    // 2. Persistent EPERM (real permission denied) -> fails closed with COOLDOWN_WRITE_ERROR
+    const permDeniedFs = {
+      ...fs,
+      openSync(targetPath, flags, mode) {
+        if (String(targetPath).endsWith(".lock") && flags === "wx") {
+          const err = new Error("permission denied");
+          err.code = "EPERM";
+          throw err;
+        }
+        return fs.openSync(targetPath, flags, mode);
+      },
+    };
+    assert.throws(
+      () => saveCooldownState(path.join(tmp, "denied.json"), map, nowMs, { fsOps: permDeniedFs, lockTimeoutMs: 2000 }),
+      (err) => err instanceof CooldownPersistenceError && err.code === "COOLDOWN_WRITE_ERROR"
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
