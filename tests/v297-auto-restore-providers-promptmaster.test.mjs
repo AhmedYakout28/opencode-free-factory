@@ -402,6 +402,24 @@ test("Factory run confirms the recovered reply and keeps unrelated or incomplete
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("retired providers stay out of released and stale fallback routes even with saved keys", () => {
+  const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow/allowlist.json"), "utf8"));
+  const fallback = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode-fallback.jsonc"), "utf8").replace(/^\/\/.*$/gm, ""));
+  const wizard = fs.readFileSync(path.join(REPO_ROOT, "workflow/connect-free-providers.ps1"), "utf8");
+  const refs = [fallback, ...Object.values(fallback.agents)].flatMap(entry => entry.fallback_models || []);
+  for (const provider of ["llm7", "requesty", "orcarouter", "tokenrouter", "zenmux", "grexlabs", "malibu", "kitani"]) {
+    assert.equal(allowlist.provider_policies[provider].admission, "excluded", provider);
+    assert.ok(!refs.some(ref => ref.startsWith(provider + "/")), provider);
+    assert.doesNotMatch(wizard, new RegExp(`Id\\s*=\\s*'${provider}'`));
+    const stale = provider + "/stale:free";
+    allowlist.models[stale] = { cost_class: "zero_billing", role_scores: { maestro: 99 } };
+    assert.equal(validateRuntimeModelAdmission(stale, {
+      allowlist, env: { [provider.toUpperCase() + "_API_KEY"]: "fixture-key" },
+    }).valid, false, provider);
+  }
+  assert.ok(refs.includes("apisfreellm/free-ai"));
+});
+
 test("verified free gateways preserve exact IDs, free-only restrictions and privacy", () => {
   const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
   const cfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode.json"), "utf8"));

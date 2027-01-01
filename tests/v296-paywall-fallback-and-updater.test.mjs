@@ -123,6 +123,59 @@ test("v2.9.6 compareSemver, readUpdateNotice, and formatFullFactoryStatus handle
   }
 });
 
+test("update catalog validation uses the selected root and still rejects partial provider drift", {
+  skip: process.platform !== "win32",
+}, () => {
+  const temp = makeTempDir("ocf-update-catalog-");
+  try {
+    const fallback = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode-fallback.jsonc"), "utf8").replace(/^\/\/.*$/gm, ""));
+    const config = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode.json"), "utf8"));
+    const primaries = ["maestro", "executor", "auditor"].map(agent =>
+      fs.readFileSync(path.join(REPO_ROOT, "agents", agent + ".md"), "utf8").match(/^model:\s*(\S+)/m)[1]);
+    const ids = [...new Set([config.model, config.small_model, ...primaries, ...fallback.fallback_models,
+      ...Object.values(fallback.agents).flatMap(value => value.fallback_models || [])].filter(Boolean).map(ref => ref.split("#")[0]))];
+    const coarena = ids.filter(id => id.startsWith("coarena/"));
+    assert.ok(coarena.length > 1);
+    const shim = '@echo off\r\nif "%~1"=="--version" (echo 2.7.0& exit /b 0)\r\n' +
+      'if /i not "%OPENCODE_CONFIG_DIR%"=="%FACTORY_EXPECT_ROOT%" exit /b 41\r\n' +
+      'type "%FACTORY_CATALOG%"\r\n';
+    fs.writeFileSync(path.join(temp, "opencode.cmd"), shim);
+    const catalog = path.join(temp, "models.txt");
+    const cleanPath = process.env.PATH.split(path.delimiter)
+      .filter(dir => !fs.existsSync(path.join(dir, "opencode-cli.exe")));
+    const check = (models, allowDisconnected) => {
+      fs.writeFileSync(catalog, models.join("\r\n") + "\r\n");
+      const extra = allowDisconnected ? ["-AllowDisconnectedProviders"] : [];
+      return spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+        path.join(REPO_ROOT, "workflow", "health-check.ps1"), "-ConfigRoot", REPO_ROOT, ...extra], {
+        cwd: temp,
+        env: {
+          ...process.env,
+          PATH: [temp, ...cleanPath].join(path.delimiter),
+          APPDATA: temp,
+          LOCALAPPDATA: temp,
+          OPENCODE_CONFIG_DIR: path.join(temp, "stale"),
+          FACTORY_EXPECT_ROOT: REPO_ROOT,
+          FACTORY_CATALOG: catalog,
+        },
+        encoding: "utf8", timeout: 60_000,
+      });
+    };
+    const disconnected = ids.filter(id => !id.startsWith("coarena/"));
+    const ok = check(disconnected, true);
+    assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+    assert.match(ok.stdout, /DisconnectedProviders.*coarena/);
+    const strict = check(disconnected, false);
+    assert.equal(strict.status, 1, strict.stderr || strict.stdout);
+    assert.match(strict.stdout, /LiveCatalogCheck.*missing.*coarena/);
+    const missingModel = check(ids.filter(id => id !== coarena[0]), true);
+    assert.equal(missingModel.status, 1, missingModel.stderr || missingModel.stdout);
+    assert.match(missingModel.stdout, /LiveCatalogCheck.*missing.*coarena/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incrementally, and refuses dirty clones", () => {
   const updPath = path.join(REPO_ROOT, "workflow", "update.ps1");
   assert.equal(fs.existsSync(updPath), true, "workflow/update.ps1 must exist");

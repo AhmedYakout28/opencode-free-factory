@@ -51,12 +51,14 @@ Every model allowed in `opencode.json`, `agents/*.md`, and `opencode-fallback.js
 **Explicit Limitation**: Workspace Guard operates strictly as **application-layer defense-in-depth inside OpenCode tool hooks — it is NOT a complete OS, kernel, VM, or container security boundary**. While shell execution remains OS-unrestricted (no OS filesystem namespaces, chroot, seccomp, or container sandbox), indirect or obfuscated shell payloads and child processes spawned by permitted scripts retain host OS permissions. Use an OS container, VM, or dedicated unprivileged user account when hard isolation is required.
 
 ## PowerShell Workflow Commands (PS 5.1 Compatible)
+The connection wizard currently lists 29 entries, including the separately selected OmniRoute relay. Its default group selects 28. The strict preset has 19 providers and 70 fallback routes per role. Saved keys and gated routes remain visible in the wizard without joining that preset. The optional local file `factory-provider-wizard.state.json` can set `connectedOnly` and `hiddenProviders` to restrict the displayed list. That setting does not remove credentials or change routing.
+
 
 ```powershell
 # 1. Validate 3-role crew, billing gates, full round-robin interleaving, secret hygiene, and live catalog
 powershell -NoProfile -ExecutionPolicy Bypass -File .\workflow\health-check.ps1
 
-# 2. Interactive batch wizard: connect 18 providers/gateways (including -Group GoogleOnly), auto-sync, deploy & audit skills
+# 2. Open the existing connection wizard, inspect status, or select a provider group
 .\workflow\connect-free-providers.ps1 -StatusOnly
 .\workflow\connect-free-providers.ps1 -Group ExtraGateways
 .\workflow\connect-free-providers.ps1 -AuditSkills

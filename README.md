@@ -49,7 +49,7 @@ Set-Location .\opencode-free-factory
 Optional commands:
 
 ```powershell
-.\workflow\connect-free-providers.ps1                       # 23-provider free onboarding wizard
+.\workflow\connect-free-providers.ps1                       # Interactive provider connection wizard
 .\workflow\connect-free-providers.ps1 -Providers unorouter  # Re-enter keys for specific provider(s)
 # Run from your existing checkout, without re-cloning.
 .\workflow\update.ps1
@@ -125,6 +125,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 - **#4 `safa-care-portal` (`v2.3.7`)**: `36/36` automated checks + clean bilingual QA, `0` fallback budget exhaustions.
 
 #### Release History
+- **`v2.9.8`**: The existing updater still fetches and applies GitHub updates from any directory. Existing credentials stay in OpenCode. Retired gateways are blocked in routing and provider discovery even if an older installation still has their keys. The connection wizard supports a local connected-only view. Browser QA and updater tests cover isolated upgrade and cleanup cases.
 - **Provider and quota update**: Coarena and LiteRouter join InferDex and FLOP Testnet in the strict preset. The router checks Coarena's sponsored daily allowance and LiteRouter's hourly, four-hour and per-model daily free counters before sending requests. The default threshold is 90%. If LiteRouter cannot report a counter, the explicit free route still applies and server rate limits trigger fallback. Malibu and Kitani are no longer in the connection wizard.
 - **Recovery and images**: Quota and account failures rotate through eligible providers, with local recovery for failed context summaries. Auto returns after recovery and the Factory launcher verifies replies even if the native CLI reports the initial error. Attachments require an image-capable route through retries. Maestro can create previews via the free NVIDIA developer endpoint or render local SVG/PNG. Private mode disables remote generation.
 - **Incremental update**: Run `.\workflow\update.ps1` from your existing checkout to pull and deploy. Use `-Redeploy` to retry installation from the current checkout.

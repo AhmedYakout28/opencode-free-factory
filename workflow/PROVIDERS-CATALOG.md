@@ -68,7 +68,7 @@ The wizard saves credentials to OpenCode. InferDex and FLOP have verified free r
 |---|---|
 | [NaraRouter](https://router.bynara.id/) | Tier 0 advertises 30M tokens per day shared by eligible models. With a zero paid balance, GLM 5.3 Flash and Mistral Medium returned the expected tool call. GPT-6 Luna returned 403. The gateway can use paid balance for billable requests. Keep the key in the wizard pending a documented free-only guard. |
 | [SilvR AI](https://silvrai.net/free) | $3.50 daily shared allowance across listed models. The public catalog is reachable. Account access and tool calls still need verification. |
-| [GrexLabs](https://www.grexlabs.in/free-anonymous-api) | Anonymous explicit `:free` routes. The public catalog returned zero prices for the tested IDs, while generation returned 403 from the gateway firewall. |
+| [GrexLabs](https://www.grexlabs.in/free-anonymous-api) | Anonymous explicit `:free` routes. The public catalog returned zero prices for the tested IDs, while generation returned 403 from the gateway firewall. Removed from onboarding and blocked in routing. |
 | [Coarena](https://coarena.ai/docs) | GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna and DeepSeek V4.1 Flash passed live tool calls. The connected Free account had a $1 daily sponsored allowance and 10 requests/min. The router checks the Free plan, absence of paid credits, remaining allowance and zero model pricing on each request. The router moves away at 90% of the sponsored daily allowance. Coarena may use prompts in licensed datasets. Blocked in private mode. |
 | [LiteRouter](https://docs.literouter.com/credits) | GLM 5.4, DeepSeek V4.1 Flash 1214 Thinking, Qwen3 Coder and Qwen3.8 Flash passed tool calls on explicit `:free` routes. The Basic account reported 100 requests/day per selected model, 200/hour and 600 per four hours shared. Blocked in private mode. |
 
@@ -623,7 +623,7 @@ Enforced fail-closed by `Get-ProviderAdmission` (`workflow/common.ps1`), `Test-A
 | `aihubmix` | `excluded` | `avoid` | `false` | Excluded in `v2.9.6`: unpaid accounts capped at 10 lifetime tries requiring top-up. |
 | `kenari` | `admitted` | `allowed` | `true` | Live-verified `2026-12-29` via `--standalone` (**3** `:free` models `cost=0`, `~50 RPD` scarce reserve: `glm-4-7-flash:free`, `solar-mini-4-5:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`). Excluded under `/private`. |
 | `meganova` | `admitted` | `allowed` | `true` | Live-verified `2026-12-29` via `--standalone` (`mistralai/Mistral-Small-3.2-24B-Instruct-2506` 5.1s, `cost=0`, `32K ctx`, Tier-1 free `<100B`). Listed in `connect-free-providers.ps1` (Order 30). Excluded under `/private`. |
-| `tokenrouter`, `zenmux` | `candidate` | `allowed` | `false` | Zero-card OpenCode catalog candidates in `connect-free-providers.ps1` (Orders 25, 27). Failed initial live probe (`unavailable`/`timeout`/`max_tokens`). |
+| `orcarouter`, `tokenrouter`, `zenmux`, `grexlabs`, `malibu`, `kitani` | `excluded` | Existing policy | `false` | Removed gateways. Previously saved keys are preserved. Provider discovery and fallback cannot select these IDs. |
 | `bothub` | `excluded` | `avoid` | `false` | Excluded: requires prepaid credits. |
 | `empiriolabs`, `amd`, `hetzner`, `opencode-go`, `gonka-broker` | `pending` | `unverified` | `false` | Not yet live-probed with hard-stop proof; blocked fail-closed until verified. |
 | `modelscope` | `excluded` | `avoid` | `false` | OpenCode targets `api-inference.modelscope.cn/v1`, which requires Mainland China Alibaba Cloud real-name KYC. |

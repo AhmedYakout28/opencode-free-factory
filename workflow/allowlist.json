@@ -2321,14 +2321,38 @@
       "hard_stop_verified": false,
       "trains_on_data": "unknown"
     },
-    "orcarouter": {
+    "grexlabs": {
       "classification": "free_daily_quota",
-      "notes": "Zero-card Hacker free tier (:free and /free $0/0 models only; excluded under /private).",
+      "admission": "excluded",
+      "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
-      "admission": "admitted",
+      "notes": "Free generation returned a firewall HTTP 403 in v2.9.8 verification."
+    },
+    "malibu": {
+      "classification": "free_daily_quota",
+      "admission": "excluded",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "notes": "Removed from onboarding and automatic discovery by request."
+    },
+    "kitani": {
+      "classification": "free_daily_quota",
+      "admission": "excluded",
+      "hard_stop_verified": false,
+      "card_required": false,
+      "billing_required": false,
+      "notes": "Removed from onboarding and automatic discovery by request."
+    },
+    "orcarouter": {
+      "classification": "free_daily_quota",
+      "notes": "Removed from onboarding and blocked from fallback discovery in v2.9.8 after unsuccessful free-route probes. Previously saved credentials are preserved.",
+      "card_required": false,
+      "billing_required": false,
+      "admission": "excluded",
       "tos_policy": "allowed",
-      "hard_stop_verified": true,
+      "hard_stop_verified": false,
       "trains_on_data": "unknown",
       "quota_tier": "high"
     },
@@ -2553,12 +2577,12 @@
     },
     "zenmux": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
+      "admission": "excluded",
       "tos_policy": "allowed",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
-      "notes": "Optional ZenMux (zenmux.ai): email-only zero-card signup; z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free. Requires -ProbeLive and hard_stop_verified before admission.",
+      "notes": "Removed from onboarding and blocked from fallback discovery in v2.9.8 after unsuccessful free-route probes. Previously saved credentials are preserved.",
       "trains_on_data": "unknown"
     },
     "opencode-go": {
@@ -2697,13 +2721,13 @@
     },
     "tokenrouter": {
       "classification": "free_daily_quota",
-      "admission": "candidate",
+      "admission": "excluded",
       "tos_policy": "allowed",
       "hard_stop_verified": false,
       "card_required": false,
       "billing_required": false,
       "trains_on_data": "unknown",
-      "notes": "Optional TokenRouter (tokenrouter.com): email-only zero-card signup; offers z-ai/glm-5.3-free ($0/0 tool-call). Requires -ProbeLive and hard_stop_verified before admission."
+      "notes": "Removed from onboarding and blocked from fallback discovery in v2.9.8 after unsuccessful free-route probes. Previously saved credentials are preserved."
     },
     "bothub": {
       "classification": "free_daily_quota",

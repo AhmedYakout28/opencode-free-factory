@@ -172,18 +172,18 @@ test("v2.7.3 connect-free-providers.ps1 -Providers normalizes comma list, implie
     );
     assert.notEqual(badRun.status, 0, "Expected non-zero exit for unknown provider ID");
     assert.match(badRun.stdout, /Unknown provider\(s\): nonexistent_xyz/);
-    assert.match(badRun.stdout, /Valid IDs:.*unorouter.*tokenrouter/);
+    assert.match(badRun.stdout, /Valid IDs:.*unorouter.*kenari/);
   } finally {
     fs.rmSync(tmpBin, { recursive: true, force: true });
   }
 });
 
-test("v2.7.6 wizard excludes modelscope/bothub/requesty, admits kenari, and keeps tokenrouter/zenmux candidate", () => {
+test("wizard excludes retired gateways and keeps Kenari available", () => {
   const raw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
   assert.doesNotMatch(raw, /Id\s*=\s*'modelscope'/);
   assert.doesNotMatch(raw, /Id\s*=\s*'bothub'/);
   assert.doesNotMatch(raw, /Id\s*=\s*'requesty'/);
-  for (const id of ["tokenrouter", "kenari", "zenmux"]) {
+  for (const id of ["kenari"]) {
     assert.match(raw, new RegExp(`Id\\s*=\\s*'${id}'`), `Expected '${id}' in connect-free-providers.ps1`);
   }
   const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
@@ -193,8 +193,8 @@ test("v2.7.6 wizard excludes modelscope/bothub/requesty, admits kenari, and keep
   assert.equal(al.provider_policies.requesty.billing_required, true);
   assert.equal(al.provider_policies.kenari.admission, "admitted");
   assert.equal(al.provider_policies.kenari.quota_tier, "scarce");
-  assert.equal(al.provider_policies.tokenrouter.admission, "candidate");
-  assert.equal(al.provider_policies.zenmux.admission, "candidate");
+  assert.equal(al.provider_policies.tokenrouter.admission, "excluded");
+  assert.equal(al.provider_policies.zenmux.admission, "excluded");
   for (const id of [
     "kenari/glm-4-7-flash:free",
     "kenari/solar-mini-4-5:free",

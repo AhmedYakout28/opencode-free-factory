@@ -300,7 +300,7 @@ try {
             $env:XDG_CONFIG_HOME = Join-Path $isoHome '.config'
 
             $statusOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
-            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'groq') -and ($statusOut -notmatch '\bmistral\b') -and ($statusOut -notmatch '\bsambanova\b') -and ($statusOut -match 'inferx') -and ($statusOut -match 'orcarouter') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra') -and ($statusOut -match 'google')) 'connect-free-providers.ps1 -StatusOnly lists admitted external free/opt-in providers and excludes mistral/sambanova'
+            Assert-True (($LASTEXITCODE -eq 0) -and ($statusOut -match 'nvidia') -and ($statusOut -match 'groq') -and ($statusOut -notmatch '\bmistral\b') -and ($statusOut -notmatch '\bsambanova\b') -and ($statusOut -match 'inferx') -and ($statusOut -notmatch '\borcarouter\b') -and ($statusOut -match 'amd-tokenlab') -and ($statusOut -match 'inferall') -and ($statusOut -match 'pendra') -and ($statusOut -match 'google')) 'connect-free-providers.ps1 -StatusOnly lists admitted external free/opt-in providers and excludes mistral/sambanova'
 
             $prevErrPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -320,6 +320,19 @@ try {
 
             $isoList = (& $resolvedRealCli auth list --standalone 2>&1 | Out-String)
             Assert-True (($isoList -match 'Nvidia') -and ($isoList -match 'Kilo Gateway')) 'Isolated auth list confirms nvidia and kilo credentials stored'
+
+            $viewRoot = Join-Path $isoHome 'wizard-view'
+            $viewFile = Join-Path $viewRoot 'factory-provider-wizard.state.json'
+            New-Item -ItemType Directory -Path $viewRoot -Force | Out-Null
+            Write-Utf8NoBom -Path $viewFile -Content '{"connectedOnly":true,"hiddenProviders":["kilo"]}'
+            $priorViewConfig = $env:OPENCODE_CONFIG_DIR
+            try {
+                $env:OPENCODE_CONFIG_DIR = $viewRoot
+                $viewOut = (& $psExe @psBaseArgs -File $connectScript -ConfigRoot $SourceRoot -StatusOnly -CliPath $resolvedRealCli -ExtraCliArgs @('--standalone') 2>&1 | Out-String)
+                Assert-True (($LASTEXITCODE -eq 0) -and ($viewOut -match '\bnvidia\b.*CONNECTED') -and ($viewOut -notmatch '\bkilo\b|\bgroq\b|BUILT-IN ACTIVE')) 'Personal wizard shows only saved, non-hidden provider keys'
+            } finally {
+                $env:OPENCODE_CONFIG_DIR = $priorViewConfig
+            }
 
             # ReconnectExisting replacement test
             $prevErrPref = $ErrorActionPreference
@@ -671,6 +684,8 @@ console.log("AUTO_ROUTER_UNIT_TESTS_OK");
     }
 
     if (Test-ShouldRunSuite -Number 19 -IsJsOnly) {
+    $routerJsUri = ([System.Uri](Join-Path $SourceRoot 'plugins\factory-auto-router.js')).AbsoluteUri
+    $allowlistFsPath = (Join-Path $SourceRoot 'workflow\allowlist.json').Replace('\', '\\')
     # 19. retryAfterMs cooldown parsing, persistence & subagent pre-emption tests
     $cdStatePath = (Join-Path $tempRoot 'factory-auto-cooldown.state.json').Replace('\', '\\')
     $disabledProjDir = Join-Path $tempRoot 'disabled-proj'
@@ -747,6 +762,10 @@ const preemptRoute = selectOptimalRoute({
   allowlist,
   activePreset: "strict-free-no-copilot",
   env: {},
+  availableModels: new Map([
+    ["opencode/flint-v1.1-free", new Set(["medium", "high"])],
+    ["amd-tokenlab/DeepSeek-V4-Flash", new Set(["medium", "high"])],
+  ]),
   cooldownMap: loaded,
   nowMs: now,
 });
@@ -953,7 +972,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     } finally {
         $ErrorActionPreference = $prevErrPref
     }
-    Assert-True (($cdExit -eq 0) -and ($cdOut -match 'COOLDOWN_PREEMPT_TESTS_OK')) 'factory-auto-router.js persisted retryAfterMs cooldown, provider-wide lockout, and executor pre-emption tests passed'
+    Assert-True (($cdExit -eq 0) -and ($cdOut -match 'COOLDOWN_PREEMPT_TESTS_OK')) ("factory-auto-router.js cooldown and executor pre-emption (exit=$cdExit): $($cdOut.Trim())")
 
     }
 
@@ -964,7 +983,7 @@ console.log("COOLDOWN_PREEMPT_TESTS_OK");
     $executorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\executor.md'), [System.Text.Encoding]::UTF8)
     $auditorRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'agents\auditor.md'), [System.Text.Encoding]::UTF8)
     $agentsMdRaw = [System.IO.File]::ReadAllText((Join-Path $SourceRoot 'AGENTS.md'), [System.Text.Encoding]::UTF8)
-    $repoPatterns = @($repoFb.retryable_error_patterns)
+    $repoPatterns = @((Read-JsoncFile -Path (Join-Path $SourceRoot 'opencode-fallback.jsonc')).retryable_error_patterns)
     Assert-True ($designSkillRaw -match 'name:\s*arabic-web-design-media') 'skills/arabic-web-design-media/SKILL.md defines Tier-S Arabic design & media skill'
     Assert-True (($maestroRaw -match 'concise-output') -and ($maestroRaw -match 'arabic-web-design-media') -and ($maestroRaw -match 'Workspace Guard') -and ($maestroRaw -match '1-Strike')) 'agents/maestro.md enforces skills, workspace guard, ambiguity check, and 1-strike subagent hygiene'
     Assert-True (($executorRaw -match 'concise-output') -and ($executorRaw -match 'systematic-debugging') -and ($executorRaw -match 'arabic-web-design-media') -and ($executorRaw -match 'browser-automation') -and ($executorRaw -match 'prune')) 'agents/executor.md enforces skills, browser QA, batched verification, and mandatory prune'
@@ -2961,8 +2980,17 @@ console.log("P0C_EXECUTOR_CONCURRENCY_CLEANUP_TESTS_OK");
     $executorPrimary = $executorModelMatch.Groups[1].Value.Trim()
     $auditorPrimary = $auditorModelMatch.Groups[1].Value.Trim()
 
-    Assert-True ($executorPrimary -eq 'opencode/flint-v1.1-free') "agents/executor.md pins opencode/flint-v1.1-free (got: $executorPrimary)"
-    Assert-True (($maestroPrimary -match 'deepseek') -and ($executorPrimary -match 'flint') -and ($auditorPrimary -match 'iceman') -and ($maestroPrimary -ne $executorPrimary) -and ($executorPrimary -ne $auditorPrimary) -and ($maestroPrimary -ne $auditorPrimary)) "Cross-family primary models remain distinct (maestro=$maestroPrimary, executor=$executorPrimary, auditor=$auditorPrimary)"
+    $primaryAllowlist = Get-Allowlist -ConfigRoot $SourceRoot
+    $primaryFamilies = @(
+        foreach ($primary in @($maestroPrimary, $executorPrimary, $auditorPrimary)) {
+            $admission = Test-AllowedModelRef -ModelRef $primary -Allowlist $primaryAllowlist -PresetName 'strict-free-no-copilot' -IsPrimary
+            Assert-True $admission.Valid "Primary model is eligible for strict free routing: $primary"
+            $family = $primaryAllowlist.models.PSObject.Properties[$admission.Parts.BaseId].Value.family
+            Assert-True ([bool]$family) "Primary model has an explicit family: $primary"
+            $family
+        }
+    )
+    Assert-True (@($primaryFamilies | Select-Object -Unique).Count -eq 3) 'Three roles use distinct primary families'
 
     Assert-True (($maestroP1Raw -match 'Acceptance Checks') -and ($maestroP1Raw -match 'browser-qa\.mjs')) 'agents/maestro.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
     Assert-True (($executorP1Raw -match 'Acceptance Checks') -and ($executorP1Raw -match 'browser-qa\.mjs')) 'agents/executor.md enforces Contract-First Acceptance Checks and browser-qa.mjs'
@@ -3948,7 +3976,10 @@ const availV233 = new Map([
   ["tokenharbor/deepseek-v4-flash:free", new Set(["medium", "high"])],
   ["kilo/recursive/flint-v1.1:free", new Set(["medium", "high"])],
 ]);
-const cdV233 = new Map([["provider:opencode", Date.now() + 300000]]);
+const cdV233 = new Map([
+  ["provider:opencode", Date.now() + 300000],
+  ["provider:kilo", Date.now() + 300000],
+]);
 const maestroPreemptRoute = selectOptimalRoute({
   agent: "maestro",
   promptText: "Design Phase 3 architecture across multiple files",
@@ -5826,6 +5857,7 @@ const boostedMetrics = {
 };
 const fastSelected = selectOptimalRoute({
   agent: "executor",
+  promptText: "Fix a typo",
   allowlist: weakFastAllow,
   env: { OPENCODE_ADAPTIVE_RANKING: "true" },
   adaptiveMetrics: boostedMetrics,
@@ -8265,7 +8297,9 @@ const makeProviderTransform = (entries) => ({
     emitEv({ type: "session.step.ended", data: { sessionID: "cap1", assistantMessageID: "cm1", tokens: { input: 2, output: 2, total: 4 } } });
     await new Promise((r) => setTimeout(r, 60));
     // 2nd failure after step completion -> MUST stop before 2nd dispatch!
-    emitEv({ type: "session.execution.failed", data: { sessionID: "cap1", agent: "executor", model: { providerID: "opencode", id: "flint-v1.1-free" }, error: { status: 503, message: "service unavailable" } } });
+    const resumedModel = sw[0].model;
+    emitEv({ type: "session.step.started", data: { sessionID: "cap1", agent: "executor", assistantMessageID: "cm2", model: resumedModel } });
+    emitEv({ type: "session.execution.failed", data: { sessionID: "cap1", agent: "executor", model: resumedModel, error: { status: 503, message: "service unavailable" } } });
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(sw.length, 1, "session with cap=1 (global Executor) MUST stop before 2nd dispatch even after step completion");
     const logTxt = fs.readFileSync(path.join(c, "factory-auto-router.log"), "utf8");
@@ -8708,7 +8742,7 @@ console.log("S46_NODE_OK=1");
 
         # 53d PS parity + probe isolation checks
         $al53 = Get-Allowlist -ConfigRoot $SourceRoot
-        foreach ($p53 in @('orcarouter', 'unorouter')) {
+        foreach ($p53 in @('unorouter')) {
             $psNorm53 = Get-ProviderAdmission -Allowlist $al53 -Provider $p53
             Assert-True ($psNorm53.Status -eq 'Admitted') "Suite 53d PS admits '$p53' in normal mode"
         }
@@ -8733,7 +8767,11 @@ console.log("S46_NODE_OK=1");
         if ($s53LinkPath -and (Test-Path $s53LinkPath)) {
             $li = Get-Item -Path $s53LinkPath -Force -ErrorAction SilentlyContinue
             if ($li -and ($li.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-                cmd /c "rmdir `"$s53LinkPath`"" | Out-Null
+                $expectedParent = [IO.Path]::GetFullPath($tgtRoot53)
+                if ((Split-Path -Parent $li.FullName) -ine $expectedParent) {
+                    throw 'Refusing to remove a junction outside the test skills directory.'
+                }
+                [IO.Directory]::Delete($li.FullName)
             }
         }
         Remove-Item -Path $s53Root -Recurse -Force -ErrorAction SilentlyContinue

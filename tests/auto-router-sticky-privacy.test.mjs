@@ -395,7 +395,7 @@ test("53b: 17 bundled skills, private-mode opt-in, grilling for maestro, guards 
 
 test("53d: zero-card free gateways enforce normal vs privacy parity and aihubmix/modelscope stay excluded in JS", () => {
   const al = JSON.parse(fs.readFileSync(path.join(SRC, "workflow", "allowlist.json"), "utf8"));
-  for (const prov of ["orcarouter", "unorouter"]) {
+  for (const prov of ["unorouter"]) {
     const norm = cfMod.evaluateProviderAdmission(al, prov, { env: {}, checkEnv: true });
     assert.equal(norm.status, "Admitted", `${prov} must be Admitted in normal mode`);
     const priv = cfMod.evaluateProviderAdmission(al, prov, { env: { OPENCODE_PRIVACY_MODE: "true" }, checkEnv: true });

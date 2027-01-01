@@ -12,6 +12,7 @@ param(
     [string]$OmniRouteEndpoint = 'http://localhost:20128/v1',
     [switch]$ReconnectExisting,
     [switch]$StatusOnly,
+    [switch]$ConnectedOnly,
     [switch]$AuditSkills,
     [switch]$NoBrowser,
     [switch]$NoSync,
@@ -122,18 +123,6 @@ $providerCatalog = @(
         KeyUrl      = 'https://tokenharbor.ai/'
         SampleModel = 'tokenharbor/deepseek-v4.1-flash:free'
         Hint        = 'Verify email -> Dashboard -> Data & privacy -> Free models (opt in ONLY if you accept prompt/response retention and review). Otherwise skip. Use :free only; shared 7-day allowance.'
-    },
-    [pscustomobject]@{
-        Order       = 13
-        Id          = 'orcarouter'
-        Label       = 'OrcaRouter'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'ORCAROUTER_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://www.orcarouter.ai/'
-        SampleModel = 'orcarouter/free'
-        Hint        = 'Hacker tier -> API Keys. Free routing does not imply free inference. No active model until verified.'
     },
     [pscustomobject]@{
         Order       = 14
@@ -256,18 +245,6 @@ $providerCatalog = @(
         Hint        = 'Workers Free -> Workers AI API token and account ID. 10K Neurons/day, no paid models or paid overage. Pending verification.'
     },
     [pscustomobject]@{
-        Order       = 25
-        Id          = 'tokenrouter'
-        Label       = 'TokenRouter (Optional Candidate)'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'TOKENROUTER_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://tokenrouter.com/'
-        SampleModel = 'tokenrouter/z-ai/glm-5.3-free'
-        Hint        = 'Check current model pricing before creating a key. Launch promotions expire. Pending verification, no paid fallback.'
-    },
-    [pscustomobject]@{
         Order       = 26
         Id          = 'kenari'
         Label       = 'Kenari (Optional Candidate)'
@@ -278,18 +255,6 @@ $providerCatalog = @(
         KeyUrl      = 'https://kenari.id/'
         SampleModel = 'kenari/glm-4-7-flash:free'
         Hint        = 'Dashboard -> API Keys. Use :free only. Without a top-up: 50 requests/day, 5/minute. Check current plan limits.'
-    },
-    [pscustomobject]@{
-        Order       = 27
-        Id          = 'zenmux'
-        Label       = 'ZenMux (Optional Candidate)'
-        CostClass   = 'zero_billing'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'ZENMUX_API_KEY'
-        PrefixHint  = ''
-        KeyUrl      = 'https://zenmux.ai/'
-        SampleModel = 'zenmux/z-ai/glm-4.7-flash-free'
-        Hint        = 'Confirm free API access to the specific model. A web chat plan is not proof of API access. Pending verification.'
     },
     [pscustomobject]@{
         Order       = 30
@@ -376,16 +341,6 @@ $providerCatalog = @(
         EnvName     = 'SILVRAI_API_KEY'
         KeyUrl      = 'https://dashboard.silvrai.net/'
         Hint        = 'Sign in, select API keys, create and copy a key. Stay on Free with zero paid balance and no auto-recharge. No card or top-up required. Check the daily allowance on the dashboard. All listed models share it and expensive models exhaust it faster.'
-    },
-    [pscustomobject]@{
-        Order       = 40
-        Id          = 'grexlabs'
-        Label       = 'GrexLabs'
-        CostClass   = 'candidate'
-        Tag         = 'ExtraGateway'
-        EnvName     = 'GREXLABS_API_KEY'
-        KeyUrl      = 'https://www.grexlabs.in/free-anonymous-api'
-        Hint        = 'No key needed for anonymous :free models. Press Enter to skip. If you want to save a key for later, sign up and create it in the dashboard. A saved key does not enable paid routing.'
     },
     [pscustomobject]@{
         Order       = 41
@@ -725,13 +680,40 @@ if ($AuditSkills -and -not $StatusOnly) {
 
 $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCliArgs
 
+# This preference is local to an installation and contains provider IDs only.
+$profileRoot = Join-Path (Get-OpenCodeHomeDir) '.config\opencode'
+if ($env:OPENCODE_CONFIG_DIR) { $profileRoot = $env:OPENCODE_CONFIG_DIR }
+$viewPath = Join-Path $profileRoot 'factory-provider-wizard.state.json'
+$hiddenProviders = @()
+if (Test-Path -LiteralPath $viewPath -PathType Leaf) {
+    try {
+        $view = Get-Content -LiteralPath $viewPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($view.connectedOnly -eq $true) { $ConnectedOnly = $true }
+        $hiddenProviders = @($view.hiddenProviders | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9-]+$' })
+    } catch {
+        Write-Warning 'The local wizard view could not be read. No credentials were changed.'
+        exit 1
+    }
+}
+if ($ConnectedOnly) {
+    # Manage existing keys without probing the unfiltered account catalog.
+    $NoSync = $true
+    $providerCatalog = @($providerCatalog | Where-Object {
+        $id = $_.Id
+        if ($id -in $hiddenProviders -or -not $credsByProvider.ContainsKey($id)) { return $false }
+        return [bool]($credsByProvider[$id] | Where-Object { $_.Active -and $_.Type -eq 'key' } | Select-Object -First 1)
+    })
+}
+
 $totalProviders = $providerCatalog.Count
 
 
 if ($StatusOnly) {
     $googleGateConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -eq 'true')
     Write-Host '=== OPENCODE FREE PROVIDERS CONNECTION STATUS ===' -ForegroundColor Cyan
-    Write-Host ("  00. {0,-12} | {1,-16} | {2,-21} | Built-in free models (no key required; resetting 00:00 UTC)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
+    if (-not $ConnectedOnly) {
+        Write-Host ("  00. {0,-12} | {1,-16} | {2,-21} | Built-in free models (no key required; resetting 00:00 UTC)" -f 'opencode', 'BUILT-IN ACTIVE', 'zero_billing') -ForegroundColor Green
+    }
     $statusIdx = 0
     foreach ($p in $providerCatalog) {
         $statusIdx++
