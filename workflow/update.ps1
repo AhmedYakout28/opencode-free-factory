@@ -228,8 +228,8 @@ if ($shouldReload -and (Test-Path $lockPath)) {
     }
 }
 
-$deployArgs = @('-AllowDisconnectedProviders')
-if ($shouldReload) { $deployArgs += '-ReloadService' }
+$deployArgs = @{ AllowDisconnectedProviders = $true }
+if ($shouldReload) { $deployArgs.ReloadService = $true }
 & $deployScript @deployArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Host '[FAIL] Deploy after update failed; use deploy.ps1 -Rollback latest if needed.' -ForegroundColor Red

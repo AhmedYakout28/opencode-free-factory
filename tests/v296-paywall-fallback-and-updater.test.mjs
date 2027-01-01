@@ -152,7 +152,9 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     git(["config", "user.name", "Test"], seedDir);
     git(["checkout", "-b", "main"], seedDir);
     fs.mkdirSync(path.join(seedDir, "workflow"), { recursive: true });
-    fs.writeFileSync(path.join(seedDir, "workflow", "deploy.ps1"), "# stub deploy\n", "utf8");
+    fs.writeFileSync(path.join(seedDir, "workflow", "deploy.ps1"),
+      "param([string]$SourceRoot, [switch]$AllowDisconnectedProviders, [switch]$ReloadService)\n" +
+      "if ($SourceRoot -or -not $AllowDisconnectedProviders -or $ReloadService) { exit 42 }\nexit 0\n", "utf8");
     fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ name: "opencode-free-factory", version: "2.9.6" }), "utf8");
     git(["add", "."], seedDir);
     git(["commit", "-m", "initial"], seedDir);
