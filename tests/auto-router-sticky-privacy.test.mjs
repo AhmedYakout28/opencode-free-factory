@@ -1909,7 +1909,7 @@ test("57a: scarce-quota protection, benchmark-calibrated chains, and fixed famil
   const avail57 = new Map([
     ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", new Set(["medium"])],
     ["inferall/nvidia/nemotron-3-ultra-550b-a55b", new Set(["medium"])],
-    ["inferx/Qwen3-Coder-Next-FP8", new Set(["medium", "high"])],
+    ["nvidia/qwen/qwen4-35b-a3b", new Set(["medium", "high"])],
   ]);
   const pickHigh = pluginMod.selectOptimalRoute({
     agent: "executor",
@@ -1919,11 +1919,11 @@ test("57a: scarce-quota protection, benchmark-calibrated chains, and fixed famil
     env: {},
     availableModels: avail57,
   });
-  assert.equal(pickHigh.providerID, "inferx", "57a: high-headroom inferx must beat scarce openrouter/inferall");
+  assert.equal(pickHigh.providerID, "nvidia", "57a: executor NVIDIA capacity must beat scarce openrouter/inferall");
   assert.ok(pickHigh.explanation.excludedCounts.scarceQuota >= 2, "57a: scarceQuota exclusion count must reflect reserved providers");
 
   // 2. When all high-headroom providers are cooled, scarce reserve steps in cleanly (no deadlock)
-  const coolHigh = new Map([["inferx/Qwen3-Coder-Next-FP8", Date.now() + 60000]]);
+  const coolHigh = new Map([["nvidia/qwen/qwen4-35b-a3b", Date.now() + 60000]]);
   const pickReserve = pluginMod.selectOptimalRoute({
     agent: "executor",
     promptText: "implement feature",
@@ -1935,20 +1935,25 @@ test("57a: scarce-quota protection, benchmark-calibrated chains, and fixed famil
   });
   assert.ok(pickReserve.providerID === "openrouter" || pickReserve.providerID === "inferall", "57a: scarce reserve must step in when high-headroom pool is cooled");
 
-  // 3. Shipped chains exclude toy 1.7B and auto-routers from top 10, promote coding heavyweights, and place Wave 0 before Wave 1
-  const isScarce = (id) => {
+  // 3. Shipped chains exclude toy 1.7B and auto-routers from top 10, promote coding heavyweights, and prioritize headroom in each round
+  const isScarce = (id, role) => {
     const pol = repoAllow.provider_policies[id.split("/")[0]];
-    return Boolean(pol && (pol.quota_tier === "scarce" || pol.quota_tier === "trial" || pol.non_commercial_trial === true));
+    const tier = pol.quota_tier_by_role?.[role] ?? pol.quota_tier;
+    return tier === "scarce" || tier === "trial" || pol.non_commercial_trial === true;
   };
   for (const role of ["maestro", "executor", "auditor"]) {
     const chain = repoFb.agents[role].fallback_models;
     const top10 = chain.slice(0, 10);
     assert.ok(!top10.includes("openrouter/liquid/lfm-3-1.7b:free"), `57a: ${role} top 10 must not include 1.7B toy model`);
     assert.ok(!top10.includes("kilo/kilo-auto/free"), `57a: ${role} top 10 must not include opaque kilo-auto/free`);
-    let seenScarce = false;
+    const rounds = new Map();
+    const reserveRounds = new Set();
     for (const id of chain) {
-      if (isScarce(id)) seenScarce = true;
-      else assert.equal(seenScarce, false, `57a: ${role} chain must place all Wave 0 providers before scarce provider '${id}'`);
+      const provider = id.split("/")[0];
+      const round = (rounds.get(provider) || 0) + 1;
+      rounds.set(provider, round);
+      if (isScarce(id, role)) reserveRounds.add(round);
+      else assert.ok(!reserveRounds.has(round), `57a: ${role} round ${round} placed ${id} after reserves`);
     }
   }
   assert.ok(repoFb.agents.executor.fallback_models.includes("inferx/Qwen3-Coder-Next-FP8"), "57a: executor chain must include Qwen3-Coder-Next-FP8");

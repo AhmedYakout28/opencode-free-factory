@@ -193,6 +193,7 @@ foreach ($prov in ($liveByProvider.Keys | Sort-Object)) {
 
     $candidates = [System.Collections.Generic.List[object]]::new()
     foreach ($baseId in $liveByProvider[$prov]) {
+        if ($prov -eq 'inferdex' -and $baseId -cnotmatch ':free$') { continue }
         if (($prov -eq 'openrouter' -or $prov -eq 'unorouter') -and ($baseId -notmatch ':free$')) { continue }
         if ($prov -eq 'orcarouter' -and ($baseId -notmatch '(:free|/free|-free)$')) { continue }
         if ($prov -eq 'aihubmix' -and ($baseId -notmatch '(:free|-free)$')) { continue }

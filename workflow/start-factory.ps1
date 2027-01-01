@@ -5,6 +5,7 @@
 
 param(
     [string]$ConfigRoot,
+    [ValidateNotNullOrEmpty()][string]$Run,
     [switch]$SyncProviders,
     [switch]$NoOpenCode,
     [switch]$SkipHealthCheck
@@ -15,13 +16,16 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $ConfigRoot) {
     $liveDefault = Join-Path (Get-OpenCodeHomeDir) '.config\opencode'
-    if (Test-Path (Join-Path $liveDefault 'workflow\allowlist.json')) {
+    if (-not $Run -and (Test-Path (Join-Path $liveDefault 'workflow\allowlist.json'))) {
         $ConfigRoot = $liveDefault
     } else {
         $ConfigRoot = Split-Path -Parent $PSScriptRoot
     }
 }
 [void](Initialize-OpenCodeEnv -TargetConfigRoot $ConfigRoot)
+if ($Run -and -not $NoOpenCode) {
+    $env:OPENCODE_CONFIG_DIR = (Resolve-Path -LiteralPath $ConfigRoot).Path
+}
 $psExe = Resolve-PowerShellExecutable
 $psBaseArgs = Get-PowerShellBaseArgs
 
@@ -47,6 +51,49 @@ if (-not $SkipHealthCheck) {
     if ($LASTEXITCODE -ne 0) {
         Write-Host '[FAIL] Health check failed. Fix reported issues before launching.' -ForegroundColor Red
         exit 1
+    }
+}
+
+if ($Run -and -not $NoOpenCode) {
+    $cli = Resolve-OpenCodeCli
+    $oldEncoding = [Console]::OutputEncoding
+    $OutputEncoding = Get-Utf8NoBomEncoding
+    $sid = $reply = $runError = $null
+    $invalid = $false
+    try {
+        [Console]::OutputEncoding = $OutputEncoding
+        $Run | & $cli run --standalone --format json --agent maestro -m opencode/auto | ForEach-Object {
+            try { $event = $_ | ConvertFrom-Json -ErrorAction Stop }
+            catch { $invalid = $true; Write-Warning 'Unexpected OpenCode output. Exit code will be preserved.'; return }
+            if (-not $sid) { $sid = $event.sessionID }
+            if ($event.sessionID -cne $sid) { $invalid = $true }
+            if ($event.type -eq 'text' -and $event.part.text) {
+                $reply = $event.part.messageID
+                Write-Output $event.part.text
+            } elseif ($event.type -eq 'error') {
+                if ($runError) { $invalid = $true }
+                $runError = $event.error
+            }
+        }
+        $code = $LASTEXITCODE
+        if ($code -eq 1 -and -not $invalid -and $sid -cmatch '^ses_[A-Za-z0-9]+$' -and $runError) {
+            try {
+                # The CLI can close its event stream before printing the resumed answer.
+                $saved = (& $cli session export --standalone $sid | Out-String) | ConvertFrom-Json -ErrorAction Stop
+                $lastReply = $saved.messages | Where-Object { $_.type -eq 'assistant' } | Select-Object -Last 1
+                $text = ($lastReply.content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join ''
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($text) -and
+                    (Test-FactoryRunRecovery -Session $saved -SessionId $sid -MessageId $lastReply.id -ErrorType $runError.type)) {
+                    if ($reply -cne $lastReply.id) { Write-Output $text }
+                    Write-Host "[RECOVERED] $sid completed after automatic recovery." -ForegroundColor Green
+                    $code = 0
+                }
+            } catch { Write-Warning 'Could not verify recovery. Keeping original exit code.' }
+        }
+        if ($code -ne 0 -and $runError) { [Console]::Error.WriteLine([string]$runError.message) }
+        exit $code
+    } finally {
+        [Console]::OutputEncoding = $oldEncoding
     }
 }
 

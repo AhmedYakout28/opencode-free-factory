@@ -5,6 +5,177 @@
 - **Links Verified**: Live HTTP check completed on `2026-12-05` (see status column; `403 Browser-Only` indicates anti-bot challenge that works in a normal browser)
 - **See Also**: [MODEL-BENCHMARKS-GUIDE.md](./MODEL-BENCHMARKS-GUIDE.md) (ranked 3-stage model tables) & [SKILLS-AND-PLUGINS-GUIDE.md](./SKILLS-AND-PLUGINS-GUIDE.md) (skills & plugins efficiency guide)
 
+## Image inputs and previews
+
+Auto and retries require an explicit image capability for attachments. Capability metadata comes from [models.dev](https://models.dev/api.json) and the InferDex Batch image probe. Availability depends on the connected account. InferDex Flex remains text-only here after image timeouts.
+
+On explicit request, Maestro can call `factory_image` for a 1024 × 1024 [NVIDIA FLUX.2 Klein 4B](https://build.nvidia.com/black-forest-labs/flux_2-klein-4b/build) prototype using the connected NVIDIA key. Only the model-written description goes to the image endpoint. Files are saved under `.opencode/work/images/`. Private mode disables this endpoint. Use local SVG or PNG rendering for private work, precise UI diagrams or unavailable service.
+
+## Free routing by role
+
+The strict preset lists 19 providers including one keyless public endpoint. A saved key alone does not confirm free access. The sign-up table and full catalog below are historical snapshots. The current routing source is [allowlist.json](./allowlist.json), and the generated order is in [opencode-fallback.jsonc](../opencode-fallback.jsonc).
+
+| Role | Default without extra keys | How Auto chooses |
+|---|---|---|
+| Maestro | DeepSeek V4.1 Flash Free, medium | Save NVIDIA developer capacity and trial points for harder work. Prefer a quick response for simple prompts. |
+| Executor | Nemotron 3.5 Super VL Free | Prefer coding quality for substantial work. Latency breaks ties. A slower measured coder remains eligible. |
+| Auditor | MiMo V2.6 Flash Free | Prefer an independent family. Token Harbor is a review option when enabled. If another role already used DeepSeek, prefer a different family. |
+
+Each round gives priority to providers with more headroom for that role. The router skips disabled, disconnected, cooling or disallowed routes and prefers an untried provider within the family rules. A project can set tighter limits. Each role has 62 listed backups before availability and privacy checks. A successful response ends recovery.
+
+### Account settings and limits
+
+| Provider | Check before use |
+|---|---|
+| [OpenCode](https://opencode.ai/docs/console/models/) | Use the free IDs inside OpenCode. Offers can expire. The paid IDs look similar. |
+| [Token Harbor](https://tokenharbor.ai/docs/api/allowance) | Verify email. Dashboard → Data & privacy → Free models. Enable only after reviewing [retention and data use](https://tokenharbor.ai/privacy). Shared 7-day allowance. Otherwise skip the provider. |
+| [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b) | Free development endpoint only. Check current entitlement and limits. |
+| [Kilo](https://kilo.ai/docs/getting-started/using-kilo-for-free) and [Z.ai](https://docs.z.ai/guides/overview/pricing) | Choose the free route explicitly. Upstream limits and availability vary. |
+| [AMD Token Lab](https://notebooks.amd.com/tokenlab) | New accounts start with 5 points over 30 days. No daily refill. |
+| [InferAll](https://inferall.ai/) | 25 initial open NIM calls, then 25/day without payment. |
+| [OpenRouter](https://openrouter.ai/docs/api/reference/limits) and [Kenari](https://kenari.id/en/docs/free-models) | 50/day each without a top-up. Budget 20 and 5 requests/minute respectively. Model-specific limits may be lower. |
+| [UnoRouter](https://unorouter.com/en) and [Cohere](https://docs.cohere.com/docs/rate-limits) | About one request/minute per free UnoRouter model. Cohere trial is for evaluation, 1,000 requests/month. |
+| [InferX](https://www.inferx.net/pricing/faq), [Agnes](https://wiki.agnes-ai.com/en/docs/faqs), [MegaNova](https://docs.meganova.ai/tiers/tier-1) | Check tenant and model limits. InferX recorded repeated quota errors. Agnes is excluded from private mode. |
+
+If a free route is disabled at account level, the router cools the provider and continues elsewhere. A missing endpoint cools only that model. After a summary failure, the next compaction can use bounded local excerpts. Check the checkpoint and phase artifacts before repeating work. Excerpts may omit earlier details. No API key or privacy setting is changed automatically.
+
+### Live checks on 2027-01-01
+
+Each added route returned HTTP 200 with its exact requested model ID and a valid echo tool call on synthetic input. Individual timings include catalog lookup. They cannot establish typical latency or code quality. No quota was intentionally exhausted.
+
+For one-off prompts use [start-factory.ps1](./start-factory.ps1) with `-Run`. OpenCode 2.7.0 can return exit 1 for the original request even after successful recovery. The launcher checks the same session for the matching error, a Factory continuation, a completed reply and a successful idle event. It returns 0 for that recovery and keeps the failure code if verification fails. Direct `opencode run` and isolated cost probes keep their original exit codes.
+
+```powershell
+.\workflow\start-factory.ps1 -Run "Summarize this project"
+```
+
+| Added route | Evidence and use |
+|---|---|
+| [OpenRouter GLM 5.3 Free](https://openrouter.ai/z-ai/glm-5.3:free) | Zero price limits on the probe and server-reported cost 0. Shared daily pool. [Model report](https://huggingface.co/zai-org/GLM-5.3) lists 66.9 on DeepSWE. |
+| [NVIDIA Qwen 4 35B A3B](https://build.nvidia.com/qwen/qwen4-35b-a3b) | Developer endpoint, zero catalog price. No per-call receipt. Prefer for implementation over routine planning. |
+| [Kenari Lightning and GLM 4.6V Flash](https://kenari.id/en/docs/free-models) | Both listed as free and requested by explicit `:free` ID. No per-call receipts. Lightning took 1.5 s and GLM took 27 s on these probes. |
+| [APIsFreeLLM free-ai](https://apisfreellm.com/) | No account, wallet or real key. Tested streamed tool call, tool response and isolated OpenCode 2.7.0 PONG with local cost 0. Single IP shares 10M tokens or 10,000 requests per day, whichever runs out first. One request/s, two concurrent, 32K context. |
+| [InferDex](https://inferdex.dev/docs) | DeepSeek V4.1 Flash 1214 Flex and Batch passed tool calls with exact IDs, API cost 0 and OpenCode PONG using stored keys. Only explicit `:free` routes. Flex is capacity dependent. Batch may queue. The repeated `inferdex/` in the full reference is the provider prefix plus the upstream ID. |
+| [FLOP testnet](https://docs.flop.network/docs/testnet-free-broker) | Qwen3 14B passed tool calls and OpenCode PONG using a sponsored key. Zero catalog pricing and local cost, no per-request dollar receipt. Uses `max_tokens`. Shared pool, 10 FLOP per rolling day per key, 10 new requests/minute. |
+
+[APIsFreeLLM](https://apisfreellm.com/) is available automatically in normal mode. It needs no account or key. Use `/private` before sending sensitive work to exclude this route. Provider limits and billing safeguards still apply.
+
+The wizard saves credentials to OpenCode. InferDex and FLOP have verified free routes. AetherComputee and Munito remain key-storage candidates. Neither candidate is used for generation.
+
+### Additional free API candidates
+
+| Candidate | Free access and test result |
+|---|---|
+| [NaraRouter](https://router.bynara.id/) | Tier 0 advertises 30M tokens per day shared by eligible models. With a zero paid balance, GLM 5.3 Flash and Mistral Medium returned the expected tool call. GPT-6 Luna returned 403. The gateway can use paid balance for billable requests. Keep the key in the wizard pending a documented free-only guard. |
+| [SilvR AI](https://silvrai.net/free) | $3.50 daily shared allowance across listed models. The public catalog is reachable. Account access and tool calls still need verification. |
+| [GrexLabs](https://www.grexlabs.in/free-anonymous-api) | Anonymous explicit `:free` routes. The public catalog returned zero prices for the tested IDs, while generation returned 403 from the gateway firewall. |
+| [Coarena](https://coarena.ai/docs) | GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna and DeepSeek V4.1 Flash passed live tool calls. The connected Free account had a $1 daily sponsored allowance and 10 requests/min. The router checks the Free plan, absence of paid credits, remaining allowance and zero model pricing on each request. The router moves away at 90% of the sponsored daily allowance. Coarena may use prompts in licensed datasets. Blocked in private mode. |
+| [LiteRouter](https://docs.literouter.com/credits) | GLM 5.4, DeepSeek V4.1 Flash 1214 Thinking, Qwen3 Coder and Qwen3.8 Flash passed tool calls on explicit `:free` routes. The Basic account reported 100 requests/day per selected model, 200/hour and 600 per four hours shared. Blocked in private mode. |
+
+For the two NaraRouter models that passed the tool smoke test, start evaluation with GLM for Maestro and Executor and Mistral for an independent Auditor. [Artificial Analysis](https://artificialanalysis.ai/models/glm-5-3-flash) has a coding evaluation for GLM. The smoke test confirms tool compatibility, and it does not establish coding quality or sustained throughput.
+
+```powershell
+.\workflow\connect-free-providers.ps1 -Providers aethercomputee,munito,inferdex,flop-broker -NoSync
+```
+
+- [AetherComputee](https://www.aethercomputee.com/cursor-setup) — sign up for Free, claim the daily quota in the console and copy the active key under API Keys.
+- [Munito](https://docs.munito.ai/quickstart) — verify your phone, create an [inference-only key](https://console.munito.ai/keys) and stay on Free without adding credits.
+- [InferDex](https://inferdex.dev/docs) — verify email and link Google or GitHub. Create a requests-only key restricted to the Flex and Batch free IDs. No deposit required.
+- [FLOP testnet](https://docs.flop.network/docs/testnet-free-broker) — complete verification on the [broker page](https://broker.testnet.flop.network/) and generate a reusable sponsored key. No wallet needed.
+
+### Candidates outside the active preset
+
+| Candidate | Reason to keep it out |
+|---|---|
+| [AetherComputee](https://www.aethercomputee.com/docs) | Advertises GLM 5.3 Flash, DeepSeek V4.1 Flash and MiMo 2.6 Flash. Claim 5M daily in console, 50M monthly cap and 5 RPM. [Terms](https://aethercomputee.com/terms) permit prompt logging. The balance check required an authenticated console session. Verify the daily claim and exclude paid overage before testing. |
+| [Munito AI](https://docs.munito.ai/rate-limits) | [Phone verification](https://docs.munito.ai/pricing), spare capacity. 1M tokens/day per listed DeepSeek V4.1 Flash variant. Other chat models list 4M but the [changelog](https://docs.munito.ai/changelog) gives lower limits for some models. Confirm per account and keep paid credits separate. |
+| Other InferDex and FLOP models | Muse Ember rejected tools. FLOP DeepSeek returned 503 and Qwen2.5 14B omitted the requested tool. Qwen3 8B passed an isolated check but hit rate limits and timed out on the installed profile. |
+| [Draqee listing for APInex](https://draqee.com/tools/apinex) | [APInex](https://apinex.bond/) requires at least $7 in top-ups for the 25M daily allowance. |
+| [OVHcloud](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities) | GPT-OSS 20B, 120B and Qwen3.6 35B passed **anonymous** tool probes. Two requests/minute per IP per model. The regular configured provider can send an account key to priced routes. |
+| [Vaaya](https://vaaya.ai/free-llm-api) | Disable Keep going on credit before using free quota. Account setting unverified, no generation attempted. |
+| [InferAll Qwen 4 35B](https://inferall.ai/models) | Returned Nemotron Ultra instead of the requested Qwen model. |
+| OpenRouter Gemma 4 31B, Intellect 4 and ZenMux GLM 4.7 Flash / 4.6V Flash | HTTP 429 on these probes. No new admissions. |
+| [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | 10,000 Neurons/day on Workers Free. Exclude paid-only models. |
+
+### Model order and latency
+
+The three position columns are the static backup numbers for this snapshot. Auto can reorder them for the live inventory, task, recent performance and family separation. Scores are routing weights in planner, coder, reviewer order. A partial run hit quota. Estimates are discounted toward 70. P95 is historical response time in seconds, not a guaranteed delay. Blocked rows have unreliable tools. Opt-in rows require another preset. See [raw runs](./MODEL-BENCHMARK-RESULTS.md).
+
+| Model | Plan | Code | Review | Weights P/C/R | P95 s | Evidence |
+|---|---:|---:|---:|---:|---:|---|
+| `opencode/nemotron-3.5-super-vl-free` | 1 | primary | 3 | 78/77/78 | - | estimate |
+| `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | 8 | 1 | 2 | 89/82/86 | 52.3 | measured |
+| `agnes/agnes-3.0-flash` | 2 | 2 | 5 | 77/78/76 | - | estimate |
+| `opencode/hy4-flash-free` | 30 | 3 | 20 | 77/77/77 | - | estimate |
+| `kilo/nvidia/nemotron-3.5-super-vl:free` | 3 | 4 | 4 | 77/76/77 | - | estimate |
+| `meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506` | 5 | 5 | 7 | 74/75/74 | - | estimate |
+| `zai/glm-4.5-flash` | 4 | 6 | 6 | 75/75/75 | - | estimate |
+| `amd-tokenlab/DeepSeek-V4-Flash` | 6 | 7 | 8 | 92/81/86 | 28.6 | measured |
+| `tokenharbor/deepseek-v4.1-flash:free` | 7 | 8 | 1 | 90/81/88 | 39.9 | measured |
+| `openrouter/z-ai/glm-5.3:free` | 9 | 9 | 9 | 80/81/81 | - | estimate |
+| `inferdex/inferdex/deepseek-v4.1-flash-1214-flex:free` | 25 | 10 | 25 | 79/80/79 | - | estimate |
+| `inferx/Qwen3-Coder-Next-FP8` | 36 | 11 | 36 | 76/80/78 | - | estimate |
+| `kenari/glm-4-7-flash:free` | 12 | 12 | 27 | 75/76/75 | - | estimate |
+| `unorouter/glm-4.5-flash:free` | 13 | 13 | 13 | 75/76/75 | - | estimate |
+| `flop-broker/qwen/qwen3-14b` | 15 | 14 | 16 | 70/71/69 | - | estimate |
+| `inferall/nvidia/nemotron-3.5-lightning-30b-a3b` | 38 | 15 | 14 | 72/71/72 | - | estimate |
+| `cohere/north-mini-code-1.0` | 16 | 16 | 15 | 69/69/69 | 36.8 | measured |
+| `apisfreellm/free-ai` | 17 | 17 | 17 | 64/66/63 | - | estimate |
+| `nvidia/qwen/qwen4-35b-a3b` | 34 | 18 | 31 | 75/77/75 | - | estimate |
+| `agnes/agnes-2.5-flash` | 19 | 19 | 22 | 74/75/74 | - | estimate |
+| `opencode/nemotron-3.5-lightning-free` | 53 | 20 | 54 | 73/76/72 | - | estimate |
+| `kilo/nvidia/nemotron-3.5-lightning:free` | 31 | 21 | 33 | 73/75/72 | - | estimate |
+| `amd-tokenlab/Gemma-4-31B-IT` | 32 | 22 | 23 | 77/77/78 | - | estimate |
+| `tokenharbor/deepseek-v4-flash:free` | 22 | 23 | 18 | 86/77/79 | 55.7 | measured |
+| `openrouter/google/gemma-4-26b-a4b-it:free` | 56 | 24 | 56 | 73/75/74 | - | estimate |
+| `inferdex/inferdex/deepseek-v4.1-flash-1214-batch:free` | 10 | 25 | 10 | 79/79/79 | - | estimate |
+| `inferx/Devstral-2-123B-Instruct-2512-int4-AutoRound` | 11 | 26 | 11 | 77/79/78 | - | estimate |
+| `kenari/nemotron-3-5-lightning:free` | 52 | 27 | 52 | 73/75/72 | - | estimate |
+| `inferall/nvidia/nemotron-3-ultra-550b-a55b` | 14 | 28 | 28 | 72/70/71 | 29.9 | partial |
+| `cohere/command-a-plus-05-2026` | 29 | 29 | 29 | 69/69/69 | - | estimate |
+| `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` | 50 | 30 | 47 | 73/75/72 | - | estimate |
+| `opencode/iceman-free` | 18 | 31 | 32 | 77/73/73 | 8.9 | partial |
+| `kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 20 | 32 | 21 | 75/75/75 | - | estimate |
+| `amd-tokenlab/DeepSeek-V4.1-Flash` | 21 | 33 | 34 | 86/75/77 | 44.6 | measured |
+| `tokenharbor/mimo-v2.5:free` | 33 | 34 | 30 | 75/75/75 | - | estimate |
+| `openrouter/nvidia/nemotron-3.5-lightning:free` | 59 | 35 | 59 | 73/75/72 | - | estimate |
+| `inferx/gemma-4-31B-it-fp8` | 26 | 36 | 26 | 77/77/78 | - | estimate |
+| `kenari/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 27 | 37 | 37 | 75/75/75 | - | estimate |
+| `inferall/nvidia/nemotron-3.5-super-vl-120b-a12b` | 28 | 38 | 38 | 72/70/71 | 31.1 | partial |
+| `nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | 23 | 39 | 19 | 75/75/75 | - | estimate |
+| `opencode/flint-v1.1-free` | 39 | 40 | 41 | 76/73/72 | 10.3 | partial |
+| `kilo/reflection/beam-contributor` | 40 | 41 | 42 | 68/70/68 | - | estimate |
+| `amd-tokenlab/MiniCPM-V-4.7-35B-A3B` | 41 | 42 | 43 | 75/74/74 | - | estimate |
+| `tokenharbor/mimo-v2.6-flash:free` | 42 | 43 | 39 | 75/75/75 | - | estimate |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free` | 24 | 44 | 24 | 75/75/75 | - | estimate |
+| `inferx/Agents-A1` | 45 | 45 | 45 | 71/72/71 | - | estimate |
+| `kenari/solar-mini-4-5:free` | 37 | 46 | 46 | 74/75/74 | - | estimate |
+| `nvidia/stepfun-ai/step-5-preview` | 43 | 47 | 40 | 75/75/75 | - | estimate |
+| `opencode/mimo-v2.6-flash-free` | 47 | 48 | primary | 74/73/72 | 26.2 | partial |
+| `kilo/stealth/glyph-cluster` | 48 | 49 | 49 | 68/70/68 | - | estimate |
+| `amd-tokenlab/Qwen3.8-27B` | 49 | 50 | 50 | 21/72/12 | 58.2 | measured |
+| `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 35 | 51 | 35 | 75/75/75 | - | estimate |
+| `kenari/glm-4-6v-flash:free` | 46 | 52 | 12 | 73/74/76 | - | estimate |
+| `nvidia/poolside/laguna-xs-2.1` | 55 | 53 | 53 | 62/66/62 | - | estimate |
+| `opencode/deepseek-v4.1-flash-free` | primary | 54 | 48 | 80/72/72 | 31.1 | partial |
+| `kilo/recursive/flint-v1.1:free` | 54 | 55 | 55 | 60/60/60 | - | estimate |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 44 | 56 | 44 | 75/75/75 | - | estimate |
+| `nvidia/nvidia/nemotron-3.5-bolt-e4b` | 58 | 57 | 57 | 58/62/58 | - | estimate |
+| `kilo/kilo-auto/free` | 57 | 58 | 58 | 65/65/65 | - | estimate |
+| `openrouter/recursive/flint-v1.1:free` | 51 | 59 | 51 | 75/75/75 | - | estimate |
+| `nvidia/minimaxai/minimax-m3.1-flash` | 61 | 60 | 60 | 25/55/15 | 38.7 | measured |
+| `kilo/openrouter/free` | 60 | 61 | 61 | 64/64/64 | - | estimate |
+| `openrouter/liquid/lfm-3-1.7b:free` | 62 | 62 | 62 | 52/55/52 | - | estimate |
+| `github-copilot/gpt-5.4-nano` | opt-in | opt-in | opt-in | 75/75/75 | - | estimate |
+| `github-copilot/mai-code-2-flash` | opt-in | opt-in | opt-in | 75/75/75 | - | estimate |
+| `github-copilot/gpt-5.3-codex` | opt-in | opt-in | opt-in | 75/75/75 | - | estimate |
+| `google/gemini-3.5-flash-lite` | opt-in | opt-in | opt-in | 22/76/92 | 60.8 | measured |
+| `google/gemini-3.8-flash` | opt-in | opt-in | opt-in | 75/75/75 | - | estimate |
+| `google/gemma-4-26b-a4b-it` | blocked | blocked | blocked | 65/55/55 | 4.1 | estimate |
+| `google/gemma-4-31b-it` | opt-in | opt-in | opt-in | 75/75/75 | - | estimate |
+| `nvidia/moonshotai/kimi-k3.1-pro` | blocked | blocked | blocked | 65/40/53 | 25.6 | estimate |
+| `inferx/Qwen3.6-35B-A3B-FP8` | blocked | blocked | blocked | 45/35/35 | - | estimate |
+
 ## Quick-Start: How to Register, Connect Keys in OpenCode & Auto-Sync
 
 0. **Recommended Single-Command Batch Wizard (Opens Each Key Page, Syncs & Audits Skills)**:
@@ -38,7 +209,7 @@
 
 | # | Provider ID | Env Var(s) | Sign-Up / Portal | Direct API Key Page | Docs | HTTP Status (2026-12-05) | Click-Path, Models & Cost Notes |
 |---|---|---|---|---|---|---|---|
-| 1 | ``opencode`` | ``OPENCODE_API_KEY`` *(optional)* | [Portal](https://opencode.ai/console) | [Console](https://opencode.ai/console) | [Models](https://opencode.ai/docs/console/models/) | HTTP 200 Verified | Built-in free tier works out of the box (``56`` ``$0/0`` tool-call models, resets ``00:00 UTC``). API key optional for console tracking. |
+| 1 | ``opencode`` | ``OPENCODE_API_KEY`` *(optional)* | [Portal](https://opencode.ai/console) | [Console](https://opencode.ai/console) | [Models](https://opencode.ai/docs/console/models/) | HTTP 200 Verified | Check the currently listed free IDs. No key required for built-in free models. |
 | 2 | ``nvidia`` | ``NVIDIA_API_KEY`` | [Sign Up](https://build.nvidia.com/) | [Get API Key](https://build.nvidia.com/settings/api-keys) | [NIM Docs](https://docs.api.nvidia.com/nim/docs/introduction) | HTTP 200 Verified | **#1 External Priority (Zero-Card, ~40 RPM)**: Sign in -> click **Generate API Key** -> copy ``nvapi-...``. **31** ``$0/0`` models (**12** tool-call: ``moonshotai/kimi-k3.1-pro``, ``z-ai/glm-5.3-flash``, ``minimaxai/minimax-m3.1-flash``, ``nvidia/nemotron-3-ultra-550b-a55b``). |
 | 3 | ``openrouter`` | ``OPENROUTER_API_KEY`` | [Sign Up](https://openrouter.ai/) | [Get API Key](https://openrouter.ai/settings/keys) | [Free Models](https://openrouter.ai/models?q=:free) | HTTP 200 Verified *(keys redirects to login)* | Zero-card free tier (50 req/day without $10 credit). Use only ``:free`` suffix models (``nvidia/nemotron-3.5-super-vl:free``, ``nvidia/nemotron-3-ultra-550b-a55b:free``). |
 | 4 | ``kilo`` | ``KILO_API_KEY`` | [Sign Up](https://kilo.ai/) | [Dashboard](https://app.kilo.ai/) | [Home](https://kilo.ai/) | HTTP 200 Verified *(app redirects to login)* | Sign in at ``app.kilo.ai`` -> **Profile** (personal account) -> scroll to bottom to copy API Key. **19** ``$0/0`` models (**16** tool-call: ``kilo-auto/free``, ``recursive/flint-v1.1:free``, ``nvidia/nemotron-3-ultra-550b-a55b:free``). |
@@ -50,7 +221,7 @@
 | 10 | ``cerebras`` *(Card Required)* | ``CEREBRAS_API_KEY`` | [Cloud](https://cloud.cerebras.ai/) | [Get API Key](https://cloud.cerebras.ai/) | [Models](https://inference-docs.cerebras.ai/models/overview) | HTTP 200 Verified | ``free_trial_credit`` (**Credit card required**: one-time **$5 promotional credit** expiring in 30 days, then pauses unless PAYG added; NOT a permanent free tier; skipped by default). |
 | 11 | ``sambanova`` / ``mistral`` | ``SAMBANOVA_API_KEY`` / ``MISTRAL_API_KEY`` | [SambaNova](https://cloud.sambanova.ai/apis) / [Mistral](https://console.mistral.ai/api-keys) | [SambaNova Keys](https://cloud.sambanova.ai/apis) / [Mistral Keys](https://console.mistral.ai/api-keys) | [SambaNova](https://docs.sambanova.ai/cloud/docs/get-started/supported-models) | HTTP 200 Verified *(Mistral redirects to v2.auth.mistral.ai)* | ``sambanova``: Developer Tier requires credit card (**$5 credit for 3 months**, then capped PAYG). ``mistral``: Free Mode is **web-only** in 2026 (API returns **HTTP 402** without prepaid credits). Both remain gated behind `dev_free_tier_only`. |
 | 12 | ``inferx`` / ``tokenharbor`` / ``orcarouter`` / ``unorouter`` | ``INFERX_API_KEY`` / ``TOKENHARBOR_API_KEY`` / ``ORCAROUTER_API_KEY`` / ``UNOROUTER_API_KEY`` | [InferX](https://model.inferx.net/catalog/endpoints) / [TokenHarbor](https://tokenharbor.ai/) / [Orca](https://www.orcarouter.ai/) / [Uno](https://unorouter.com/) | Same portal Dashboards -> API Keys | [TokenHarbor](https://tokenharbor.ai/docs) / [Orca](https://docs.orcarouter.ai/) | HTTP 200 Verified | **Extra Gateways (`-Group ExtraGateways`)**: ``tokenharbor`` & ``inferx`` support `$0/0` tool-call models (verify live latency; `inferx/Qwen3.6-35B-A3B-FP8` timed out in Stage 1). |
-| 13 | ``amd-tokenlab`` / ``inferall`` / ``pendra`` | ``AMD_TOKENLAB_API_KEY`` / ``INFERALL_API_KEY`` / ``PENDRA_API_KEY`` | [AMD Token Lab](https://notebooks.amd.com/tokenlab) / [InferAll](https://inferall.ai/) / [Pendra](https://pendra.ai/) | Same portals -> API Keys | [InferAll Docs](https://inferall.ai/docs) / [Pendra Docs](https://pendra.ai/docs/integrations/opencode) | HTTP 200 Verified | ``amd-tokenlab``: zero-card Developer Program (**30-day points budget, ~20 RPM**, `tl-...`). ``inferall``: zero-card **25 trial calls -> 25–50/day** open NIM cap (`HTTP 402` if exhausted). ``pendra``: **personal-use restricted** & per-account workers (`deepseek-v4-flash` failed live `3/3`). |
+| 13 | ``amd-tokenlab`` / ``inferall`` / ``pendra`` | ``AMD_TOKENLAB_API_KEY`` / ``INFERALL_API_KEY`` / ``PENDRA_API_KEY`` | [AMD Token Lab](https://notebooks.amd.com/tokenlab) / [InferAll](https://inferall.ai/) / [Pendra](https://pendra.ai/) | Same portals -> API Keys | [InferAll Docs](https://inferall.ai/docs) / [Pendra Docs](https://pendra.ai/docs/integrations/opencode) | HTTP 200 Verified | ``amd-tokenlab``: zero-card Developer Program (**5 starting points over 30 days**, `tl-...`). ``inferall``: zero-card **25 trial calls -> 25/day without payment** open NIM cap (`HTTP 402` if exhausted). ``pendra``: **personal-use restricted** & per-account workers (`deepseek-v4-flash` failed live `3/3`). |
 | 14 | ``qwen`` *(OAuth plugin — v1 SDK)* | OAuth *(no API key)* | [Qwen Chat](https://chat.qwen.ai/) | [Plugin Repo](https://github.com/foxswat/opencode-qwen-auth) | [README](https://github.com/foxswat/opencode-qwen-auth) | HTTP 200 Verified | **Compatibility Note**: ``opencode-qwen-auth`` v0.3.4 targets OpenCode v1 SDK (``@opencode-ai/plugin ^1.0.150``); wait for a V2 plugin release before adding to OpenCode v2.4.5 ``opencode.json``. |
 | Gated | ``google`` / ``github-copilot`` | ``GEMINI_API_KEY`` / GitHub OAuth | [AI Studio](https://aistudio.google.com/apikey) / [Copilot](https://github.com/settings/copilot) | [AI Studio Keys](https://aistudio.google.com/apikey) / [Copilot](https://github.com/settings/copilot) | [Gemini Docs](https://aistudio.google.com/docs/models) | HTTP 200 Verified *(redirects to login)* | **Fail-closed by default**: ``google`` (`-Group GoogleOnly` in wizard) requires **GCP Billing DISABLED** + ``OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true`` (free-tier data may be used by Google to improve products); ``github-copilot`` requires ``OPENCODE_COPILOT_ZERO_OVERAGE_CONFIRMED=true`` + ``$0.00`` AI Credits budget. |
 
@@ -62,14 +233,14 @@
 
 | Provider ID | Official Classification | Repo `cost_class` | Card Required? | Current Verified Limits & Restrictions | Routing Eligibility |
 |---|---|---|---|---|---|
-| `opencode` | `free_daily_quota` | `zero_billing` | No | Built-in free models; dynamic quota & hourly/daily bursts reset `00:00 UTC`. | Active default |
-| `nvidia` | `developer_free_tier` | `zero_billing` | No | Developer Program prototyping tier; **credit system replaced by dynamic `~40 RPM` limit**; non-commercial evaluation; triggers `429` under heavy concurrent agent loops. | Active (`allowlist.json`) |
-| `tokenharbor` | `free_daily_quota` | `zero_billing` | No | Free gateway `:free` routes (`deepseek-v4.1-flash:free`, `deepseek-v4-flash:free`); per-model rate windows. | Active (`allowlist.json`) |
+| `opencode` | `free_daily_quota` | `zero_billing` | No | Built-in free models; dynamic limits and temporary offers. | Active default |
+| `nvidia` | `developer_free_tier` | `zero_billing` | No | Developer Program prototyping tier; check current rate limits; non-commercial evaluation; triggers `429` under heavy concurrent agent loops. | Active (`allowlist.json`) |
+| `tokenharbor` | `free_daily_quota` | `zero_billing` | No | Free gateway `:free` routes (`deepseek-v4.1-flash:free`, `deepseek-v4-flash:free`); enable Free models under Data & privacy after reviewing data use, shared weekly allowance. | Active (`allowlist.json`) |
 | `openrouter` | `free_daily_quota` | `zero_billing` | No | Strict `:free` suffix only: **20 RPM / 50 RPD** without `$10` lifetime credit (`1,000 RPD` after `$10`); failed calls can count toward pool; resets `00:00 UTC`. | Active (`allowlist.json`) |
 | `kilo` | `free_daily_quota` | `zero_billing` | No | Free gateway routes; `kilo/recursive/flint-v1.1:free` & `nemotron-3-ultra:free` timed out `3/3` in live Stage 1 screening. | Demoted by latency |
-| `inferx` | `free_daily_quota` | `zero_billing` | No | Free gateway models; `inferx/Qwen3.6-35B-A3B-FP8` timed out `3/3` in live Stage 1 screening. | Demoted by latency |
-| `amd-tokenlab` | `free_trial_credit` / `developer_free_tier` | `zero_billing` | No | AMD AI Developer Program (`notebooks.amd.com/tokenlab`): **30-day access period with points budget, `~20 RPM`**, `tl-` key prefix. Not unlimited. | Active (`allowlist.json`, trial-window aware) |
-| `inferall` | `free_trial_credit` + `free_daily_quota` | `zero_billing` | No | **25 initial free trial calls** on open NIM models, then **25–50 chat requests/day** resetting `00:00 UTC`; returns **HTTP 402** on trial/billing lock. | Active (`allowlist.json`, tight RPD) |
+| `inferx` | `free_daily_quota` | `zero_billing` | No | Free gateway models; `inferx/Qwen3.6-35B-A3B-FP8` timed out `3/3` in live Stage 1 screening. | Reserve for tenant limits |
+| `amd-tokenlab` | `free_trial_credit` / `developer_free_tier` | `zero_billing` | No | AMD AI Developer Program (`notebooks.amd.com/tokenlab`): **5 starting points over 30 days**, `tl-` key prefix. Not unlimited. | Active (`allowlist.json`, trial reserve) |
+| `inferall` | `free_trial_credit` + `free_daily_quota` | `zero_billing` | No | **25 initial free trial calls** on open NIM models, then **25 chat requests/day without payment** resetting `00:00 UTC`; returns **HTTP 402** on trial/billing lock. | Active (`allowlist.json`, tight RPD) |
 | `pendra` | `personal_use_restricted` | `zero_billing` *(unproven)* | No | Free plan is **personal-use restricted**; per-account worker models differ and `pendra/deepseek-v4-flash` failed `3/3` live probes. | **Excluded / Pending** (do not route commercial/unverified workloads) |
 | `cohere` | `free_trial_credit` *(non-commercial Trial)* | `zero_billing` | No | **Non-commercial Trial key capped at `1,000` requests/month** (rate-limited evaluation); `north-mini-code-1.0` passed `3/3` Stage 1 cleanly (Stress Test #4 saw burst limits on multi-turn Executor). | **Tier 3 overflow backup** (not default primary; `allowlist.json`) |
 | `zai` | `free_daily_quota` | `zero_billing` | No | Free Flash models (`glm-4.5-flash`) with rate caps. | Active (`allowlist.json`) |
@@ -295,7 +466,6 @@ Every entry in `workflow/allowlist.json` `provider_policies` carries `trains_on_
 | `jzstoken` | JZSTOKEN | 22 | `JZSTOKEN_API_KEY` | [Docs](https://jzstoken.com) |
 | `keln` | Keln | 13 | `KELN_API_KEY` | [Docs](https://docs.keln.ai/models-pricing/) |
 | `kimchi` | Kimchi Inference | 12 | `KIMCHI_API_KEY` | [Docs](https://docs.kimchi.dev/docs/model-apis-pricing) |
-| `kitani` | Kitani | 9 | `KITANI_API_KEY` | [Docs](https://kitani.ai/docs) |
 | `klavo` | Klavo AI | 10 | `KLAVO_API_KEY` | [Docs](https://ai.klavo.ru/docs) |
 | `klokintegration` | klokintegration.se | 3 | `KLOKINTEGRATION_API_KEY` | [Docs](https://klokintegration.se/docs/ai-api) |
 | `korouter` | KoRouter | 19 | `KOROUTER_API_KEY` | [Docs](https://korouter.ai/docs) |

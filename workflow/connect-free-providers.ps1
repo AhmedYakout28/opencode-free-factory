@@ -42,7 +42,7 @@ $providerCatalog = @(
         PrefixHint  = 'nvapi-'
         KeyUrl      = 'https://build.nvidia.com/settings/api-keys'
         SampleModel = 'nvidia/minimaxai/minimax-m3.1-flash'
-        Hint        = 'Sign in -> click Generate API Key -> copy nvapi-... key (~40 RPM, 31 $0/0 models).'
+        Hint        = 'NVIDIA Developer Program -> Generate API Key. Use free development endpoints only, not paid deployment. Rate limits vary.'
     },
     [pscustomobject]@{
         Order       = 2
@@ -53,7 +53,7 @@ $providerCatalog = @(
         PrefixHint  = 'sk-or-v1-'
         KeyUrl      = 'https://openrouter.ai/settings/keys'
         SampleModel = 'openrouter/nvidia/nemotron-3.5-super-vl:free'
-        Hint        = 'Sign in -> Keys -> Create Key (only :free models used, 50 req/day without $10 credit).'
+        Hint        = 'Keys -> Create Key. Use :free only. Allow the selected endpoint in privacy settings only if acceptable. No top-up: 20 RPM, 50 requests/day shared.'
     },
     [pscustomobject]@{
         Order       = 3
@@ -64,7 +64,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://app.kilo.ai/'
         SampleModel = 'kilo/kilo-auto/free'
-        Hint        = 'Sign in -> Profile (personal account) -> scroll to bottom -> copy API Key.'
+        Hint        = 'Personal account -> Profile -> API Key. Choose free routes only. Check account limits and upstream availability.'
     },
     [pscustomobject]@{
         Order       = 6
@@ -75,7 +75,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://z.ai/manage-apikey/apikey-list'
         SampleModel = 'zai/glm-4.7-flash'
-        Hint        = 'Sign in -> Create API Key (free GLM Flash models).'
+        Hint        = 'Create API Key for free GLM Flash only. Confirm the exact model is available in your region.'
     },
     [pscustomobject]@{
         Order       = 7
@@ -97,7 +97,7 @@ $providerCatalog = @(
         PrefixHint  = 'gsk_'
         KeyUrl      = 'https://console.groq.com/keys'
         SampleModel = 'groq/openai/gpt-oss-120b'
-        Hint        = 'Sign in (Free Developer tier, no card) -> API Keys -> Create API Key.'
+        Hint        = 'Free Developer tier -> API Keys. Confirm the dev-tier preset and token limits. No active model until one fits agent context.'
     },
     [pscustomobject]@{
         Order       = 9
@@ -109,7 +109,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://model.inferx.net/catalog/endpoints'
         SampleModel = 'inferx/Qwen3-Coder-Next-FP8-no-thinking'
-        Hint        = 'Sign up on inferx.net -> Dashboard -> API Keys (11 $0/0 tool-call models).'
+        Hint        = 'Dashboard -> API Keys. Confirm access to each free model. A working key does not guarantee endpoint availability or tenant quota.'
     },
     [pscustomobject]@{
         Order       = 12
@@ -121,7 +121,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://tokenharbor.ai/'
         SampleModel = 'tokenharbor/deepseek-v4.1-flash:free'
-        Hint        = 'Sign up -> Dashboard -> API Keys (deepseek-v4.1-flash:free, mimo-v2.6-flash:free).'
+        Hint        = 'Verify email -> Dashboard -> Data & privacy -> Free models (opt in ONLY if you accept prompt/response retention and review). Otherwise skip. Use :free only; shared 7-day allowance.'
     },
     [pscustomobject]@{
         Order       = 13
@@ -133,7 +133,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://www.orcarouter.ai/'
         SampleModel = 'orcarouter/free'
-        Hint        = 'Sign up (no card, Hacker free tier) -> Dashboard -> API Keys.'
+        Hint        = 'Hacker tier -> API Keys. Free routing does not imply free inference. No active model until verified.'
     },
     [pscustomobject]@{
         Order       = 14
@@ -145,7 +145,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://unorouter.com/'
         SampleModel = 'unorouter/nemotron-3-ultra-550b-a55b:free'
-        Hint        = 'Sign up -> Dashboard -> API Keys (free rotating models).'
+        Hint        = 'Dashboard -> API Keys. Use :free only. About 1 request/minute/model. Reserve for short work.'
     },
     [pscustomobject]@{
         Order       = 15
@@ -157,7 +157,7 @@ $providerCatalog = @(
         PrefixHint  = 'tl-'
         KeyUrl      = 'https://notebooks.amd.com/tokenlab'
         SampleModel = 'amd-tokenlab/DeepSeek-V4.1-Flash'
-        Hint        = 'Join AMD AI Developer Program (no card, 30-day points budget, 20 RPM) -> Token Lab -> create API key (tl-...).'
+        Hint        = 'AMD AI Developer Program -> Token Lab -> create tl- key. New accounts start with 5 points over 30 days, no daily refill. Check points and key expiry.'
     },
     [pscustomobject]@{
         Order       = 16
@@ -169,7 +169,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://inferall.ai/'
         SampleModel = 'inferall/nvidia/nemotron-3.5-super-vl-120b-a12b'
-        Hint        = 'Sign up (no card: 25 free trial calls, then 25-50 open-NIM req/day; returns HTTP 402 if trial/billing state blocks) -> API Keys.'
+        Hint        = 'API Keys -> open NIM models only. 25 initial calls then budget 25/day without payment. Check eligibility after trial.'
     },
     [pscustomobject]@{
         Order       = 17
@@ -193,7 +193,7 @@ $providerCatalog = @(
         PrefixHint  = 'AIza'
         KeyUrl      = 'https://aistudio.google.com/apikey'
         SampleModel = 'google/gemini-3.5-flash-lite'
-        Hint        = 'Create GEMINI_API_KEY in Google AI Studio on a project with GCP Billing DISABLED (free-tier RPM/TPM/RPD quotas; prompts may be used by Google to improve products).'
+        Hint        = 'Google AI Studio -> API key, GCP Billing DISABLED. Check regional eligibility and limits, then use the Google opt-in preset only after confirming free tier. Prompts may be used for training.'
     },
     [pscustomobject]@{
         Order       = 19
@@ -217,7 +217,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://agnes-ai.com/en/docs/overview'
         SampleModel = 'agnes/agnes-2.5-flash'
-        Hint        = 'OPTIONAL zero-card candidate (WARNING: trains_on_data=true; automatically excluded under OPENCODE_PRIVACY_MODE=true). Requires -ProbeLive and hard_stop_verified before admission.'
+        Hint        = 'Create a developer API key. Free RPM limits vary. Prompts may be used for training. Excluded in privacy mode.'
     },
     [pscustomobject]@{
         Order       = 22
@@ -229,7 +229,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://vaaya.ai/'
         SampleModel = 'vaaya/default:free'
-        Hint        = 'OPTIONAL zero-card candidate (GitHub sign-in >=90d, 200K TPD / 30 RPM, :free models only). Requires -ProbeLive and hard_stop_verified before admission.'
+        Hint        = 'Candidate only. Disable Keep going on credit to prevent wallet use after the free quota (200K TPD / 30 RPM). Requires eligible GitHub account and confirmed free-only access.'
     },
     [pscustomobject]@{
         Order       = 23
@@ -253,7 +253,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://dash.cloudflare.com/'
         SampleModel = 'cloudflare-ai/default'
-        Hint        = 'OPTIONAL zero-card candidate (10K Neurons/day hard-stop; excludes the 7 Workers-Paid-only models). Requires -ProbeLive and hard_stop_verified before admission.'
+        Hint        = 'Workers Free -> Workers AI API token and account ID. 10K Neurons/day, no paid models or paid overage. Pending verification.'
     },
     [pscustomobject]@{
         Order       = 25
@@ -265,7 +265,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://tokenrouter.com/'
         SampleModel = 'tokenrouter/z-ai/glm-5.3-free'
-        Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-5.3-free $0/0 tool-call). Requires -ProbeLive and hard_stop_verified before admission.'
+        Hint        = 'Check current model pricing before creating a key. Launch promotions expire. Pending verification, no paid fallback.'
     },
     [pscustomobject]@{
         Order       = 26
@@ -277,7 +277,7 @@ $providerCatalog = @(
         PrefixHint  = 'kn-'
         KeyUrl      = 'https://kenari.id/'
         SampleModel = 'kenari/glm-4-7-flash:free'
-        Hint        = 'OPTIONAL zero-card candidate (~50 RPD, kn- prefix, :free models: nemotron-3-ultra-550b-a55b:free, glm-4-7-flash:free). Requires -ProbeLive and hard_stop_verified.'
+        Hint        = 'Dashboard -> API Keys. Use :free only. Without a top-up: 50 requests/day, 5/minute. Check current plan limits.'
     },
     [pscustomobject]@{
         Order       = 27
@@ -289,7 +289,7 @@ $providerCatalog = @(
         PrefixHint  = ''
         KeyUrl      = 'https://zenmux.ai/'
         SampleModel = 'zenmux/z-ai/glm-4.7-flash-free'
-        Hint        = 'OPTIONAL email-only zero-card candidate (z-ai/glm-4.7-flash-free, z-ai/glm-4.6v-flash-free). Requires -ProbeLive and hard_stop_verified.'
+        Hint        = 'Confirm free API access to the specific model. A web chat plan is not proof of API access. Pending verification.'
     },
     [pscustomobject]@{
         Order       = 30
@@ -301,7 +301,111 @@ $providerCatalog = @(
         PrefixHint  = 'sk-'
         KeyUrl      = 'https://meganova.ai/'
         SampleModel = 'meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506'
-        Hint        = 'OPTIONAL zero-card Tier-1 free open-weight models (<100B, $0/0 models only). Requires -ProbeLive and hard_stop_verified.'
+        Hint        = 'Use a Tier 1 API key. Check the free model list and per-model limits. Do not enable paid overage.'
+    },
+    [pscustomobject]@{
+        Order       = 31
+        Id          = 'apisfreellm'
+        Label       = 'APIsFreeLLM'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = ''
+        KeyUrl      = 'https://apisfreellm.com/'
+        Hint        = 'No signup or key. Automatic in normal mode, blocked in /private. Public endpoint, 32K context. Shared per IP: 1 request/s, 2 concurrent, up to 10M tokens or 10K requests per day.'
+    },
+    [pscustomobject]@{
+        Order       = 32
+        Id          = 'aethercomputee'
+        Label       = 'AetherComputee'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'AETHERCOMPUTEE_API_KEY'
+        KeyUrl      = 'https://aethercomputee.com/signup'
+        Hint        = 'Create a Free account. In Developer Console select Claim Daily 5M Quota each day (50M/month), then API Keys and copy the active ae_live_ key. Check the Free pool before use. Prompts may be logged.'
+    },
+    [pscustomobject]@{
+        Order       = 33
+        Id          = 'munito'
+        Label       = 'Munito AI'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'MUNITO_API_KEY'
+        KeyUrl      = 'https://console.munito.ai/keys'
+        Hint        = 'Sign up and verify your phone. Select Create API key, grant Inference only and copy the key once. Use the Free tier on spare capacity. Do not add credits. DeepSeek V4.1 Flash 1214: 1M tokens/day.'
+    },
+    [pscustomobject]@{
+        Order       = 34
+        Id          = 'inferdex'
+        Label       = 'InferDex'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'INFERDEX_API_KEY'
+        PrefixHint  = ''
+        KeyUrl      = 'https://inferdex.dev/docs'
+        SampleModel = 'inferdex/inferdex/deepseek-v4.1-flash-1214-flex:free'
+        Hint        = 'Verify email and link Google or GitHub. Create a requests-only key restricted to the DeepSeek Flex and Batch :free IDs. No deposit. Flex may be unavailable. Batch starts with one queued session.'
+    },
+    [pscustomobject]@{
+        Order       = 35
+        Id          = 'flop-broker'
+        Label       = 'FLOP Testnet'
+        CostClass   = 'zero_billing'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'FLOP_BROKER_KEY'
+        PrefixHint  = ''
+        SampleModel = 'flop-broker/qwen/qwen3-14b'
+        KeyUrl      = 'https://broker.testnet.flop.network/'
+        Hint        = 'Complete browser verification and choose Generate API key. Use the sponsored Testnet broker only. No wallet or deposit. Reuse the same key. Up to 10 FLOP per rolling day from a shared pool.'
+    },
+    [pscustomobject]@{
+        Order       = 36
+        Id          = 'nararouter'
+        Label       = 'NaraRouter'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'NARAROUTER_API_KEY'
+        KeyUrl      = 'https://router.bynara.id/keys'
+        Hint        = 'Sign in, open API Keys, create a key and copy it once. Use Tier 0 with zero paid balance, no top-up or auto-recharge. Only eligible free models share the daily quota (resets 00:00 UTC). Check the dashboard for your limit.'
+    },
+    [pscustomobject]@{
+        Order       = 37
+        Id          = 'silvrai'
+        Label       = 'SilvR AI'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'SILVRAI_API_KEY'
+        KeyUrl      = 'https://dashboard.silvrai.net/'
+        Hint        = 'Sign in, select API keys, create and copy a key. Stay on Free with zero paid balance and no auto-recharge. No card or top-up required. Check the daily allowance on the dashboard. All listed models share it and expensive models exhaust it faster.'
+    },
+    [pscustomobject]@{
+        Order       = 40
+        Id          = 'grexlabs'
+        Label       = 'GrexLabs'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'GREXLABS_API_KEY'
+        KeyUrl      = 'https://www.grexlabs.in/free-anonymous-api'
+        Hint        = 'No key needed for anonymous :free models. Press Enter to skip. If you want to save a key for later, sign up and create it in the dashboard. A saved key does not enable paid routing.'
+    },
+    [pscustomobject]@{
+        Order       = 41
+        Id          = 'coarena'
+        Label       = 'Coarena'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'COARENA_API_KEY'
+        KeyUrl      = 'https://coarena.ai/account/api'
+        Hint        = 'Sign in and create a key on the API page. Keep the Free plan with no card or credits. Check the free models and current account limits. Keep any free-limit upgrade unapproved for the test.'
+    },
+    [pscustomobject]@{
+        Order       = 42
+        Id          = 'literouter'
+        Label       = 'LiteRouter'
+        CostClass   = 'candidate'
+        Tag         = 'ExtraGateway'
+        EnvName     = 'LITEROUTER_API_KEY'
+        KeyUrl      = 'https://literouter.com/api_dashboard_api_keys.php'
+        Hint        = 'Sign in on Basic and create an API key. Open key Settings and disable permanent credits. Keep no paid balance or auto-recharge and use explicit :free model IDs only.'
     }
 )
 
@@ -521,7 +625,18 @@ function Test-StoredProviderKey {
     $prevProbeCfgEnv = [Environment]::GetEnvironmentVariable('OPENCODE_CONFIG_DIR')
     try {
         New-Item -ItemType Directory -Path $probeCfgDir -Force | Out-Null
-        Write-Utf8NoBom -Path (Join-Path $probeCfgDir 'opencode.json') -Content '{"plugins":[]}'
+        $probeConfig = @{ plugins = @() }
+        $providerId = ($SampleModel -split '/', 2)[0]
+        if ($providerId -in @('inferdex', 'flop-broker')) {
+            # Load only the verified custom gateway. Keep title requests on the same free ID.
+            $cfg = Read-JsonFile -Path (Join-Path $ConfigRoot 'opencode.json')
+            $probeConfig.providers = @{ $providerId = $cfg.providers.PSObject.Properties[$providerId].Value }
+            $probeConfig.enabled_providers = @($providerId)
+            $probeConfig.model = $probeConfig.small_model = $SampleModel
+            $probeConfig.permission = @{ '*' = 'deny' }
+            $argsList = @($argsList | Where-Object { $_ -ne '--auto' })
+        }
+        Write-Utf8NoBom -Path (Join-Path $probeCfgDir 'opencode.json') -Content ($probeConfig | ConvertTo-Json -Depth 16 -Compress)
         $env:OPENCODE_CONFIG_DIR = $probeCfgDir
         $probe = Invoke-OpenCodeCaptured -CliPath $Cli -Arguments $argsList -WorkingDirectory $ConfigRoot -TimeoutSeconds 18
     } catch {
@@ -612,6 +727,7 @@ $credsByProvider = Get-ExportedCredentialsSafe -Cli $CliPath -ExtraArgs $ExtraCl
 
 $totalProviders = $providerCatalog.Count
 
+
 if ($StatusOnly) {
     $googleGateConfirmed = ([Environment]::GetEnvironmentVariable('OPENCODE_GOOGLE_FREE_TIER_CONFIRMED') -eq 'true')
     Write-Host '=== OPENCODE FREE PROVIDERS CONNECTION STATUS ===' -ForegroundColor Cyan
@@ -621,6 +737,9 @@ if ($StatusOnly) {
         $statusIdx++
         $isConn = $credsByProvider.ContainsKey($p.Id)
         $statusText = if ($isConn) { 'CONNECTED' } else { 'NOT CONNECTED' }
+        if ($p.Id -eq 'apisfreellm') {
+            $statusText = if ($env:OPENCODE_PRIVACY_MODE -eq 'true') { 'PRIVATE: BLOCKED' } else { 'AUTO / NO KEY' }
+        } elseif ($p.CostClass -eq 'candidate' -and $isConn) { $statusText = 'KEY ONLY' }
         $color = if ($isConn) { 'Green' } else { 'Yellow' }
         $extraNote = ''
         if ($p.Id -eq 'google') {
@@ -632,6 +751,9 @@ if ($StatusOnly) {
             $extraNote = " [$orStr]"
         }
         Write-Host ("  {0,2}. {1,-12} | {2,-16} | {3,-21} | {4}{5}" -f $statusIdx, $p.Id, $statusText, $p.CostClass, $p.KeyUrl, $extraNote) -ForegroundColor $color
+        if ($p.CostClass -eq 'candidate' -or $p.Id -in @('apisfreellm','inferdex','flop-broker')) {
+            Write-Host ("      {0}" -f $p.Hint) -ForegroundColor DarkCyan
+        }
     }
     Write-Host ''
     Write-Host '  Note: Google Free Tier requires Billing DISABLED on the GCP project and explicit OPENCODE_GOOGLE_FREE_TIER_CONFIRMED=true opt-in.' -ForegroundColor Gray
@@ -707,6 +829,8 @@ Write-Host ("   OPENCODE FREE PROVIDERS BATCH SETUP WIZARD ({0} PROVIDERS)      
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host "CLI: $CliPath"
 Write-Host "Target Group: $Group ($($selected.Count) providers)"
+Write-Host 'A saved key does not enable free inference. Check each account below. Skip any data-sharing or billing settings you do not accept.' -ForegroundColor Yellow
+Write-Host 'Built-in OpenCode: keep free models enabled. Check organization policy and free-model availability if they are missing.' -ForegroundColor Gray
 if (-not $NonInteractiveKeys) {
     Write-Host 'Tips: Keys are masked on input. Type "c" + Enter to paste from Clipboard, Enter to skip, or "q" to finish.' -ForegroundColor Gray
     Write-Host 'Tip: To replace an existing key for specific provider(s), run: .\workflow\connect-free-providers.ps1 -Providers <id1>,<id2>' -ForegroundColor Gray
@@ -722,9 +846,18 @@ foreach ($prov in $selected) {
     if ($quitEarly) { break }
     $displayIdx++
 
+    if ($prov.Id -eq 'apisfreellm') {
+        Write-Host ("[{0}/{1}] Provider: {2} | {3}" -f $displayIdx, $selected.Count, $prov.Id, $prov.Hint) -ForegroundColor Cyan
+        continue
+    }
+    $candidateOnly = $prov.CostClass -eq 'candidate'
+    if ($candidateOnly) {
+        Write-Host "  $($prov.Id): Key storage only. No generation or automatic routing until free access and tools pass verification." -ForegroundColor Yellow
+    }
     $alreadyConn = $credsByProvider.ContainsKey($prov.Id)
     if ($alreadyConn -and -not $effectiveReconnect) {
         Write-Host ("[SKIP] {0}/{1} {2,-12} already connected in OpenCode." -f $displayIdx, $selected.Count, $prov.Id) -ForegroundColor Green
+        Write-Host "  Check   : $($prov.Hint)" -ForegroundColor DarkCyan
         $skippedNow.Add($prov.Id)
         continue
     }
@@ -734,6 +867,7 @@ foreach ($prov in $selected) {
             $skippedNow.Add($prov.Id)
             continue
         }
+        Write-Host "  Check $($prov.Id) : $($prov.Hint)" -ForegroundColor DarkCyan
         $rawKey = [string]$NonInteractiveKeys[$prov.Id]
         $cleaned = Format-CleanedApiKey -RawInput $rawKey -EnvName $prov.EnvName
         if (-not $cleaned.Valid) {
@@ -747,7 +881,7 @@ foreach ($prov in $selected) {
             Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds $credsByProvider[$prov.Id] -ExtraArgs $ExtraCliArgs
         }
         $newCredId = Import-ProviderApiKey -Cli $CliPath -ProviderId $prov.Id -Label $prov.Label -CleanKey $cleaned.CleanKey -ExtraArgs $ExtraCliArgs
-        if (-not $SkipKeyVerify) {
+        if (-not $SkipKeyVerify -and -not $candidateOnly) {
             $ver = Test-StoredProviderKey -Cli $CliPath -SampleModel $prov.SampleModel -ExtraArgs $ExtraCliArgs
             if ($ver.AuthFailed) {
                 Remove-ProviderCredentials -Cli $CliPath -ProviderId $prov.Id -ExistingCreds @([pscustomobject]@{ Id = $newCredId }) -ExtraArgs $ExtraCliArgs
@@ -843,7 +977,9 @@ foreach ($prov in $selected) {
         }
         $gateOk = (-not $gateRequiredEnv) -or ([Environment]::GetEnvironmentVariable($gateRequiredEnv) -eq 'true')
 
-        if (-not $SkipKeyVerify -and -not $gateOk) {
+        if ($candidateOnly) {
+            Write-Host "  [PASS] Stored $($prov.Id) key only. No generation sent." -ForegroundColor Yellow
+        } elseif (-not $SkipKeyVerify -and -not $gateOk) {
             Write-Host "  [PASS] Stored $($prov.Id): $($cleaned.MaskedPreview) | Stored (live probe skipped until $gateRequiredEnv=true)" -ForegroundColor Yellow
         } elseif (-not $SkipKeyVerify) {
             Write-Host "  [INFO] Verifying key against $($prov.SampleModel)..." -ForegroundColor Gray

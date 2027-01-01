@@ -170,6 +170,10 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     assert.equal(upToDate.status, 0, upToDate.stderr || upToDate.stdout);
     assert.match(upToDate.stdout, /Already up to date/i);
 
+    const redeploy = runPs(["-Redeploy", "-RepoDir", cloneDir, "-NoReload"]);
+    assert.equal(redeploy.status, 0, redeploy.stderr || redeploy.stdout);
+    assert.match(redeploy.stdout, /Reapplying the installed configuration/);
+
     // 2. Remote advances by 1 commit -> CheckOnly reports 1 new commit without modifying clone
     fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ version: "2.9.7" }), "utf8");
     git(["add", "package.json"], seedDir);

@@ -131,6 +131,39 @@ function Read-SharedTempText {
     return ''
 }
 
+function Test-FactoryRunRecovery {
+    param($Session, [string]$SessionId, [string]$MessageId, [string]$ErrorType)
+
+    # A standalone run can emit its original error after the recovery reply.
+    # Only trust OpenCode's persisted sequence for this exact session and reply.
+    if (-not $SessionId -or $Session.info.id -cne $SessionId -or -not $MessageId) { return $false }
+    if ($ErrorType -cnotmatch '^(provider\.|compaction\.failed$)') { return $false }
+    $failed = $false
+    $resumed = $false
+    $completed = $false
+    $success = $false
+    foreach ($msg in $Session.messages) {
+        if ($msg.type -eq 'model-switched') { continue }
+        if ($success) { return $false }
+        if ($msg.type -eq 'idle') {
+            if ($msg.outcome -eq 'failed') {
+                $failed = $failed -or ($msg.error.type -ceq $ErrorType)
+                $resumed = $completed = $false
+            } elseif ($msg.outcome -eq 'succeeded' -and $completed -and -not $msg.error) {
+                $success = $true
+            } else { return $false }
+        } elseif ($msg.type -eq 'user') {
+            $resumed = $failed -and ($msg.metadata.'factory-auto-router' -is [bool]) -and $msg.metadata.'factory-auto-router'
+            if (-not $resumed) { $failed = $false }
+            $completed = $false
+        } elseif ($msg.type -eq 'assistant') {
+            $completed = $resumed -and $msg.id -ceq $MessageId -and $msg.finish -eq 'stop' -and
+                $msg.time.completed -and -not $msg.error
+        } elseif ($completed -or $msg.type -eq 'interrupted') { return $false }
+    }
+    return $success
+}
+
 function Invoke-OpenCodeCaptured {
     param(
         [Parameter(Mandatory = $true)][string]$CliPath,
@@ -1040,6 +1073,12 @@ function Test-AllowedModelRef {
         return [pscustomobject]@{ Valid = $false; Reason = "Model '$($parts.BaseId)' blocked: $($providerAdmission.Reason)."; Parts = $parts }
     }
 
+    if ($parts.Provider -eq 'inferdex' -and $parts.BaseId -cnotmatch ':free$') {
+        return [pscustomobject]@{ Valid = $false; Reason = 'InferDex requires an explicit :free model ID.'; Parts = $parts }
+    }
+    if ($parts.Provider -eq 'literouter' -and $parts.BaseId -cnotmatch ':free$') {
+        return [pscustomobject]@{ Valid = $false; Reason = 'LiteRouter requires an explicit :free model ID.'; Parts = $parts }
+    }
     if ($parts.Provider -eq 'openrouter' -and ($parts.BaseId -notmatch ':free$')) {
         return [pscustomobject]@{ Valid = $false; Reason = "OpenRouter model '$($parts.BaseId)' does not end with ':free'."; Parts = $parts }
     }
@@ -1281,6 +1320,16 @@ function Get-ModelRoleScore {
                 }
             }
         }
+        # Shrink optimistic, unmeasured weights towards neutral. Match the JS router.
+        $unreliable = if ($ModelMeta -is [System.Collections.IDictionary]) {
+            $ModelMeta.Contains('tool_call_reliable') -and $ModelMeta['tool_call_reliable'] -eq $false
+        } else {
+            $ModelMeta -and $ModelMeta.PSObject.Properties['tool_call_reliable'] -and $ModelMeta.tool_call_reliable -eq $false
+        }
+        if ($score -gt 70 -and -not $unreliable) {
+            $weight = if ($be -and $blocked -and $Role -ne 'maestro') { 0.25 } else { 0.5 }
+            $score = 70 + [int][Math]::Floor(($score - 70) * $weight)
+        }
     }
 
     # Enforce explicit model & non-commercial Trial caps AFTER measured_scores
@@ -1360,7 +1409,6 @@ function Build-ChainForPool {
     $byTier = @{ 1 = @(); 2 = @(); 3 = @(); 4 = @() }
     $scoreByBase = @{}
     $latByBase = @{}
-    $fastByBase = @{}
     $isAutoByBase = @{}
     $quotaWaveByProv = @{}
 
@@ -1370,6 +1418,7 @@ function Build-ChainForPool {
         if ($baseId -eq $ExcludeBaseId) { continue }
         if ($allowedClasses -notcontains $meta.cost_class) { continue }
         $provForScore = (Split-ModelRef -ModelRef $baseId).Provider
+        if ($meta.PSObject.Properties['tool_call_reliable'] -and $meta.tool_call_reliable -eq $false) { continue }
         $provPolForScore = if ($Allowlist.PSObject.Properties['provider_policies'] -and $Allowlist.provider_policies -and $Allowlist.provider_policies.PSObject.Properties[$provForScore]) {
             $Allowlist.provider_policies.PSObject.Properties[$provForScore].Value
         } else { $null }
@@ -1377,13 +1426,16 @@ function Build-ChainForPool {
             $qTier = if ($provPolForScore -and $provPolForScore.PSObject.Properties['quota_tier'] -and $provPolForScore.quota_tier) {
                 [string]$provPolForScore.quota_tier
             } else { '' }
+            if ($provPolForScore -and $provPolForScore.PSObject.Properties['quota_tier_by_role']) {
+                $override = $provPolForScore.quota_tier_by_role.PSObject.Properties[$Role]
+                if ($override) { $qTier = [string]$override.Value }
+            }
             $isTrial = ($provPolForScore -and $provPolForScore.PSObject.Properties['non_commercial_trial'] -and ($provPolForScore.non_commercial_trial -eq $true))
             $quotaWaveByProv[$provForScore] = if ($qTier -in @('scarce', 'trial') -or $isTrial) { 1 } else { 0 }
         }
         $isAutoByBase[$baseId] = if ($meta.PSObject.Properties['is_auto_router'] -and ($meta.is_auto_router -eq $true)) { 1 } else { 0 }
         $scoreByBase[$baseId] = Get-ModelRoleScore -ModelMeta $meta -Role $Role -ProviderPolicy $provPolForScore
         $latByBase[$baseId] = Get-ModelLatencyP95 -ModelMeta $meta
-        $fastByBase[$baseId] = if ($Role -eq 'executor' -and (-not [double]::IsPositiveInfinity($latByBase[$baseId])) -and $latByBase[$baseId] -le 45000 -and $scoreByBase[$baseId] -ge 70) { 1 } else { 0 }
         $t = [int]$meta.tier
         if (-not $byTier.ContainsKey($t)) { $byTier[$t] = @() }
         $byTier[$t] += $baseId
@@ -1404,17 +1456,16 @@ function Build-ChainForPool {
         $tProvStats = [System.Collections.Generic.List[object]]::new()
         $tBuckets = @{}
         foreach ($prov in $tBucketsRaw.Keys) {
-            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
-            $topFast = [int]$fastByBase[$sortedProvCands[0]]
+            $sortedProvCands = @($tBucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
             $topScore = [int]$scoreByBase[$sortedProvCands[0]]
             $topLat = [double]$latByBase[$sortedProvCands[0]]
             $qWave = if ($quotaWaveByProv.ContainsKey($prov)) { [int]$quotaWaveByProv[$prov] } else { 0 }
-            $tProvStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
+            $tProvStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopScore = $topScore; TopLat = $topLat })
             $q = [System.Collections.Generic.Queue[string]]::new()
             foreach ($sc in $sortedProvCands) { $q.Enqueue($sc) }
             $tBuckets[$prov] = $q
         }
-        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+        $tProvOrder = @($tProvStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
         $tierMixed = [System.Collections.Generic.List[string]]::new()
         foreach ($wave in @(0, 1)) {
             $waveProvs = @($tProvOrder | Where-Object { ([int]$quotaWaveByProv[$_]) -eq $wave })
@@ -1471,33 +1522,28 @@ function Build-ChainForPool {
     $provStats = [System.Collections.Generic.List[object]]::new()
     $buckets = @{}
     foreach ($prov in $bucketsRaw.Keys) {
-        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $fastByBase[$_] }; Descending = $true }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
-        $topFast = [int]$fastByBase[$sortedItems[0]]
+        $sortedItems = @($bucketsRaw[$prov] | Sort-Object -Property @{ Expression = { $isAutoByBase[$_] }; Descending = $false }, @{ Expression = { $scoreByBase[$_] }; Descending = $true }, @{ Expression = { $latByBase[$_] }; Descending = $false }, @{ Expression = { $_ }; Descending = $false })
         $topScore = [int]$scoreByBase[$sortedItems[0]]
         $topLat = [double]$latByBase[$sortedItems[0]]
         $qWave = if ($quotaWaveByProv.ContainsKey($prov)) { [int]$quotaWaveByProv[$prov] } else { 0 }
-        $provStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopFast = $topFast; TopScore = $topScore; TopLat = $topLat })
+        $provStats.Add([pscustomobject]@{ Prov = $prov; QuotaWave = $qWave; TopScore = $topScore; TopLat = $topLat })
         $q = [System.Collections.Generic.Queue[string]]::new()
         foreach ($si in $sortedItems) { $q.Enqueue($si) }
         $buckets[$prov] = $q
     }
-    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopFast'; Descending = $true }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
+    $providerOrder = @($provStats | Sort-Object -Property @{ Expression = 'QuotaWave'; Descending = $false }, @{ Expression = 'TopScore'; Descending = $true }, @{ Expression = 'TopLat'; Descending = $false }, @{ Expression = 'Prov'; Descending = $false } | ForEach-Object { $_.Prov })
 
     $interleaved = [System.Collections.Generic.List[string]]::new()
-    foreach ($wave in @(0, 1)) {
-        $waveProvs = @($providerOrder | Where-Object { ([int]$quotaWaveByProv[$_]) -eq $wave })
-        if ($waveProvs.Count -eq 0) { continue }
-        $added = $true
-        while ($added) {
-            $added = $false
-            foreach ($prov in $waveProvs) {
-                if ($buckets[$prov].Count -gt 0) {
-                    $interleaved.Add($buckets[$prov].Dequeue())
-                    $added = $true
-                }
+    # Prefer headroom within each round, but visit every provider before its second model.
+    do {
+        $added = $false
+        foreach ($prov in $providerOrder) {
+            if ($buckets[$prov].Count -gt 0) {
+                $interleaved.Add($buckets[$prov].Dequeue())
+                $added = $true
             }
         }
-    }
+    } while ($added)
 
     return @($interleaved)
 }
@@ -1567,51 +1613,34 @@ function New-PresetFallbackConfig {
             throw "Unsupported preset '$PresetName'."
         }
     }
-
-    $allowedClassesForPreset = @($presetObj.allowed_cost_classes)
-    $tier2ProvSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($mProp in $Allowlist.models.PSObject.Properties) {
-        if (($allowedClassesForPreset -contains $mProp.Value.cost_class) -and ([int]$mProp.Value.tier -eq 2)) {
-            [void]$tier2ProvSet.Add((Split-ModelRef -ModelRef $mProp.Name).Provider)
-        }
-    }
-    $globalMaxLen = 10
-    $agentMaxLen = 8
-    if ($tier2ProvSet.Count -ge 2) {
-        $globalQuotas['2'] = [Math]::Min(14, [Math]::Max([int]$globalQuotas['2'], $tier2ProvSet.Count * 2))
-        $agentQuotas['2']  = [Math]::Min(12, [Math]::Max([int]$agentQuotas['2'], $tier2ProvSet.Count * 2))
-        $globalMaxLen = [Math]::Min(20, [int]$globalQuotas['1'] + [int]$globalQuotas['2'] + [int]$globalQuotas['3'] + [int]$globalQuotas['4'])
-        $agentMaxLen  = [Math]::Min(16, [int]$agentQuotas['1'] + [int]$agentQuotas['2'] + [int]$agentQuotas['3'] + [int]$agentQuotas['4'])
-    }
+    # Cover the complete eligible catalog. Runtime still filters by inventory, privacy and cooldown.
+    $globalMaxLen = @($Allowlist.models.PSObject.Properties).Count
+    $agentMaxLen = $globalMaxLen
 
     $defaultBase = (Split-ModelRef -ModelRef $opencodeCfg.model).BaseId
     $globalChain = Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $globalQuotas -MaxLength $globalMaxLen -Role 'global'
 
-    $roleBudgets = @{
-        maestro  = @{ timeout = 90; total = 240 }
-        executor = @{ timeout = 60; total = 180 }
-        auditor  = @{ timeout = 75; total = 210 }
-        build    = @{ timeout = 60; total = 180 }
-        plan     = @{ timeout = 90; total = 240 }
-    }
+    $roleTimeouts = @{ maestro = 90; executor = 60; auditor = 75; build = 60; plan = 90 }
+    # Each candidate gets its full first-token timeout plus dispatch overhead.
+    $budget = [Math]::Min(86400, [Math]::Max(240, $globalChain.Count * 105))
     $agentsSection = [ordered]@{}
     foreach ($agentName in @('maestro', 'executor', 'auditor')) {
         $primaryBase = (Split-ModelRef -ModelRef $primaries[$agentName]).BaseId
         $agentsSection[$agentName] = [ordered]@{
-            timeout_seconds             = $roleBudgets[$agentName].timeout
-            max_total_fallback_seconds  = $roleBudgets[$agentName].total
+            timeout_seconds             = $roleTimeouts[$agentName]
+            max_total_fallback_seconds  = $budget
             fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $primaryBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role $agentName)
         }
     }
     $agentsSection['build'] = [ordered]@{
-        timeout_seconds             = $roleBudgets['build'].timeout
-        max_total_fallback_seconds  = $roleBudgets['build'].total
+        timeout_seconds             = $roleTimeouts['build']
+        max_total_fallback_seconds  = $budget
         fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $defaultBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'executor')
     }
     $maestroBase = (Split-ModelRef -ModelRef $primaries['maestro']).BaseId
     $agentsSection['plan'] = [ordered]@{
-        timeout_seconds             = $roleBudgets['plan'].timeout
-        max_total_fallback_seconds  = $roleBudgets['plan'].total
+        timeout_seconds             = $roleTimeouts['plan']
+        max_total_fallback_seconds  = $budget
         fallback_models             = @(Build-ChainForPool -Allowlist $Allowlist -PresetName $PresetName -ExcludeBaseId $maestroBase -TierQuotas $agentQuotas -MaxLength $agentMaxLen -Role 'maestro')
     }
 
@@ -1627,8 +1656,8 @@ function New-PresetFallbackConfig {
         active_preset              = $PresetName
         cooldown_seconds           = 180
         timeout_seconds            = 90
-        max_total_fallback_seconds = 240
-        max_fallback_attempts      = [Math]::Max(10, $maxLen)
+        max_total_fallback_seconds = $budget
+        max_fallback_attempts      = [Math]::Max(10, $maxLen * 2)
         notify_on_fallback     = $true
         retry_on_errors        = @(401, 402, 408, 429, 500, 502, 503, 504, 529)
         retryable_error_patterns = @(

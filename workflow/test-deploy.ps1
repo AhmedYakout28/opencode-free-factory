@@ -4328,7 +4328,9 @@ console.log("V232_SUITE30_TESTS_OK");
     Assert-True ($repoFbCfg.active_preset -eq 'strict-free-no-copilot') 'Repo opencode-fallback.jsonc retains strict-free-no-copilot default'
     Assert-True ([int]$repoFbCfg.max_total_fallback_seconds -gt 0) "Repo fallback sets bounded max_total_fallback_seconds ($($repoFbCfg.max_total_fallback_seconds))"
     Assert-True ([int]$repoFbCfg.agents.executor.timeout_seconds -eq 60) "Repo executor role timeout_seconds=60 (got: $($repoFbCfg.agents.executor.timeout_seconds))"
-    Assert-True ([int]$repoFbCfg.agents.executor.max_total_fallback_seconds -eq 180) "Repo executor max_total_fallback_seconds=180 (got: $($repoFbCfg.agents.executor.max_total_fallback_seconds))"
+    $execCfg = $repoFbCfg.agents.executor
+    $requiredSeconds = @($execCfg.fallback_models).Count * [int]$execCfg.timeout_seconds
+    Assert-True ([Math]::Min([int]$repoFbCfg.max_total_fallback_seconds, [int]$execCfg.max_total_fallback_seconds) -ge $requiredSeconds) "Executor fallback budget covers every configured candidate"
 
     if ($resolvedRealCli) {
         $isoGHome = Join-Path $tempRoot 'iso-google-home'

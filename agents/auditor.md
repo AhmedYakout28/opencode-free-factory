@@ -1,7 +1,7 @@
 ---
 description: Reviewer role (auditor subagent). Independent cross-family verifier that reviews plans, handles capped Round 2 rebuttals, runs real tests, and checks git diffs. Never edits source code.
 mode: subagent
-model: opencode/iceman-free
+model: opencode/mimo-v2.6-flash-free
 permissions:
   - action: subagent
     resource: "*"

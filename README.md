@@ -25,7 +25,8 @@
 - **`auditor`** (*Reviewer*): Separate model family that re-runs checks, reviews the real `git diff`, and blocks fake `PASS` claims (capped 2-round debate + 1-strike fix cap).
 
 **What runs under the hood**:
-- **Smart Routing & Failover (`plugins/factory-auto-router.js`)**: `opencode/auto` picks the best healthy `$0/0` model per role, persists `retryAfterMs` cooldowns (`3m`–`12h`), pre-empts providers at `>= 90%` daily quota, and keeps `Auto` sticky after every turn.
+- **Smart routing and recovery** — `opencode/auto` ranks eligible routes by role, evidence and speed. Recovery favors untried providers, respects project limits and skips disabled free routes. Daily quota warnings are estimates where a daily limit is known. After a failed summary the next compaction can use partial local excerpts. See the [role rankings and account settings](workflow/PROVIDERS-CATALOG.md#free-routing-by-role).
+- **One-off prompts** — Run `.\workflow\start-factory.ps1 -Run "Summarize this project"` for a verified exit code after automatic recovery. Direct `opencode run` can still return the first failure. Normal routing includes the public APIsFreeLLM endpoint without a key. Use `/private` before sensitive work to exclude that endpoint.
 - **Fail-Closed `$0` + `/private` Mode**: Only allowlisted `zero_billing` routes run by default; `/private` (or `OPENCODE_PRIVACY_MODE=true`) persists per-session privacy limiting calls strictly to `trains_on_data: false` providers.
 - **Token & Context Hygiene**: `opencode-dcp` prunes stale turns at `65%` context; `lib/output-compressor.js` trims noisy shell outputs (`> 80` lines / `4000` chars) while preserving 100% of errors, diffs, and exit codes.
 - **Deterministic Browser QA (`workflow/browser-qa.mjs`)**: Zero-dependency Node CDP runner checking console errors, failed requests, broken images, overflow, and Arabic RTL layout (`--arabic-rtl`).
@@ -50,8 +51,10 @@ Optional commands:
 ```powershell
 .\workflow\connect-free-providers.ps1                       # 23-provider free onboarding wizard
 .\workflow\connect-free-providers.ps1 -Providers unorouter  # Re-enter keys for specific provider(s)
-.\workflow\update.ps1 -CheckOnly                              # Check for updates without downloading full repo
-.\workflow\update.ps1                                         # Pull only the diff & deploy cleanly
+# Run from your existing checkout, without re-cloning.
+.\workflow\update.ps1
+.\workflow\update.ps1 -CheckOnly     # Preview updates
+.\workflow\update.ps1 -Redeploy      # Reapply a checkout that is already current
 & "$env:USERPROFILE\.config\opencode\workflow\update.ps1"     # Update from ANY PowerShell directory
 .\workflow\install-community-skills.ps1 -Pack Capability    # On-demand Pack (incl. agent-reach)
 ```
@@ -88,7 +91,7 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 |---|---|---|
 | **Regression Tests** | **`53` PS suites + `105` Node tests** (PS 5.1 & PS 7 CI) | [`workflow/test-deploy.ps1`](./workflow/test-deploy.ps1) |
 | **Health Check** | **`PASS=14 WARN=0 FAIL=0`** (`104` model refs, live catalog match) | [`workflow/health-check.ps1`](./workflow/health-check.ps1) |
-| **Provider Inventory** | **`49`** audited policies · **`1,941`** pinned models · **`64`** allowlisted | [`workflow/allowlist.json`](./workflow/allowlist.json) |
+| **Provider Inventory** | **19** providers and **70** fallback routes per role in the strict preset | [Fallback order](./opencode-fallback.jsonc) · [Provider policies](./workflow/allowlist.json) |
 | **Model Benchmarks** | **`152` live runs** across **`24`** routes ( TTFT / `p50` / `p95` / tool rate ) | [`workflow/MODEL-BENCHMARK-RESULTS.md`](./workflow/MODEL-BENCHMARK-RESULTS.md) |
 | **Stress Tests (#1–#4)** | **`4` full apps**, **`132 events`** (`model-switched` in `opencode.db`), **`$0.00`** DB cost | [Round 004](./ai-collab/rounds/004/codex-review-brief.md) · [Round 006](./ai-collab/rounds/006/noor-dental-stress-test-report.md) |
 | **Output Compression** | **`94.3%`** shell / **`77.2%`** report reduction (**`100%`** protected lines kept) | [`workflow/compression-benchmark.mjs`](./workflow/compression-benchmark.mjs) |
@@ -115,6 +118,9 @@ Generated from AST via `graphify update .` and exported to Obsidian — **`1,013
 - **#4 `safa-care-portal` (`v2.3.7`)**: `36/36` automated checks + clean bilingual QA, `0` fallback budget exhaustions.
 
 #### Release History
+- **Provider and quota update**: Coarena and LiteRouter join InferDex and FLOP Testnet in the strict preset. The router checks Coarena's sponsored daily allowance and LiteRouter's hourly, four-hour and per-model daily free counters before sending requests. The default threshold is 90%. If LiteRouter cannot report a counter, the explicit free route still applies and server rate limits trigger fallback. Malibu and Kitani are no longer in the connection wizard.
+- **Recovery and images**: Quota and account failures rotate through eligible providers, with local recovery for failed context summaries. Auto returns after recovery and the Factory launcher verifies replies even if the native CLI reports the initial error. Attachments require an image-capable route through retries. Maestro can create previews via the free NVIDIA developer endpoint or render local SVG/PNG. Private mode disables remote generation.
+- **Incremental update**: Run `.\workflow\update.ps1` from your existing checkout to pull and deploy. Use `-Redeploy` to retry installation from the current checkout.
 - **`v2.9.7`**: Excluded `requesty` (paid balance wall), removed `llm7` and stale `kilo/nvidia/nemotron-3-ultra-550b-a55b:free`, added failover for `"balance is too low"` (6h provider cooldown) and `"Model/Endpoint is unavailable"` (`400`/`404`/`422` model-only cooldown), fixed `[30/26]` wizard numbering & `deploy.ps1` self-copy, fixed sticky `Auto` restore on terminal failures and background-child completion, and bundled portable `prompt-master` (`18` core skills).
 - **`v2.9.6`**: Excluded `aihubmix` (10-try unpaid recharge paywall), auto-fallback on recharge/top-up/insufficient-balance errors (`6h` provider cooldown), forbade top-up & audit-skip suggestions in `maestro.md`, added 1-command incremental updater (`workflow/update.ps1` + `-CheckOnly`), and added passive cached update notice in `/factory-status`.
 - **`v2.9.2`–`v2.9.5`**: Live telemetry fixes, Planner/Coder/Reviewer labels, runtime-capped 2-round Planner↔Reviewer debate (`DEADLOCK` escalation), Windows headless Chrome/Edge zombie prevention (`--do-not-de-elevate`, tree-kill, `--cleanup-orphans`), and NTFS transient lock-open retry.

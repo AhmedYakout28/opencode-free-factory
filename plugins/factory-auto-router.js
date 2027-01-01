@@ -307,7 +307,7 @@ export function computeDesiredEffort(role, complexity, efficiency = "high") {
   if (role === "auditor") {
     desired = "high";
   } else if (role === "maestro") {
-    desired = complexity === "simple" ? "medium" : "high";
+    desired = complexity === "complex" ? "high" : complexity === "simple" ? "low" : "medium";
   } else if (role === "executor") {
     desired = complexity === "complex" ? "high" : complexity === "simple" ? "low" : "medium";
   } else {
@@ -454,10 +454,11 @@ export function resolveAdaptiveExecutorEffort({
   };
 }
 
-function isScarceQuotaProvider(allowlist, providerID) {
+function isScarceQuotaProvider(allowlist, providerID, role) {
   const pol = allowlist && allowlist.provider_policies ? allowlist.provider_policies[providerID] : null;
   if (!pol || typeof pol !== "object") return false;
-  const qt = typeof pol.quota_tier === "string" ? pol.quota_tier.trim().toLowerCase() : "";
+  const tier = pol.quota_tier_by_role?.[role] ?? pol.quota_tier;
+  const qt = typeof tier === "string" ? tier.trim().toLowerCase() : "";
   return qt === "scarce" || qt === "trial" || pol.non_commercial_trial === true;
 }
 
@@ -500,6 +501,9 @@ export function getModelRoleScore(meta, role, providerPolicy = null) {
         score = Math.round((m + e + a) / 3);
       }
     }
+    // Unverified estimates should not outrank measured results just by being optimistic.
+    const weight = blocked && role !== "maestro" ? 0.25 : 0.5;
+    if (score > 70 && meta?.tool_call_reliable !== false) score = 70 + Math.floor((score - 70) * weight);
   }
 
   // Enforce explicit model & non-commercial Trial caps AFTER measured_scores
@@ -709,7 +713,7 @@ export function selectOptimalRoute({
     notInLiveCatalog: 0,
     cooldown: 0,
     sameFamily: 0,
-    slowExecutorP95: 0,
+    simpleLatency: 0,
     scarceQuota: 0,
     unreliableTools: 0,
     quotaNearLimit: 0,
@@ -796,6 +800,9 @@ export function selectOptimalRoute({
         `No privacy-safe models (trains_on_data=false) available for preset '${presetName}' and role '${role}'`,
         { phase: "select_optimal_route" }
       );
+    }
+    if (env?.OPENCODE_REQUIRES_VISION === "true") {
+      throw new AdmissionBlockedError("IMAGE_INPUT_REQUIRED", "No eligible free image reader is connected for this session.", { phase: "select_optimal_route" });
     }
     throw new Error(`No eligible models found for preset '${presetName}' and role '${role}'`);
   }
@@ -913,18 +920,19 @@ export function selectOptimalRoute({
     }
   }
 
-  // Protect scarce-quota & trial providers (e.g., openrouter 50 RPD, inferall 25-50 RPD, cohere 1K/mo) BEFORE speed-filtering
-  const highHeadroom = pool.filter((c) => !isScarceQuotaProvider(allowlist, c.providerID));
+  // Reserve scarce and trial routes for recovery when regular providers are unavailable.
+  const highHeadroom = pool.filter((c) => !isScarceQuotaProvider(allowlist, c.providerID, role));
   if (highHeadroom.length > 0 && highHeadroom.length < pool.length) {
     excludedCounts.scarceQuota = pool.length - highHeadroom.length;
     pool = highHeadroom;
   }
 
-  if (role === "executor") {
-    const fastMeasured = pool.filter((c) => Number.isFinite(c.p95Ms) && c.p95Ms <= 45000 && c.baseScore >= 70);
-    if (fastMeasured.length > 0) {
-      excludedCounts.slowExecutorP95 = pool.length - fastMeasured.length;
-      pool = fastMeasured;
+  // Keep high-quality slower coders eligible. Only favor quick responses for simple work.
+  if (complexity === "simple" && role !== "auditor") {
+    const quick = pool.filter((c) => c.baseScore >= 70 && c.p95Ms <= 15000);
+    if (quick.length) {
+      excludedCounts.simpleLatency = pool.length - quick.length;
+      pool = quick;
     }
   }
 
@@ -1100,6 +1108,107 @@ function readFactoryState(configRoot, projectDir = null) {
   };
 }
 
+const GATEWAY_QUOTA_URLS = {
+  coarena: "https://coarena.ai/api/v1",
+  literouter: "https://api.literouter.com/v1",
+};
+
+async function readGatewayAccount(provider, route, key, fetchAccount = fetch) {
+  if (!key) return null;
+  try {
+    const response = await fetchAccount(GATEWAY_QUOTA_URLS[provider] + route, {
+      headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(6000),
+    });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getGatewayQuotaThreshold(provider, account, modelID, ratio = DEFAULT_QUOTA_PREEMPT_RATIO) {
+  const row = account?.free?.per_model?.find(item => item.model === modelID);
+  const windows = provider === "coarena"
+    ? [["daily_allowance", account?.usd_per_day, account?.today?.left_usd]]
+    : [
+        ["free_hour", account?.free?.hourly?.limit, account?.free?.hourly?.remaining],
+        ["free_four_hours", account?.free?.four_hour?.limit, account?.free?.four_hour?.remaining],
+        ["free_model_day", row?.daily_limit, row?.remaining],
+      ];
+  for (const [metric, limit, remaining] of windows) {
+    if (!Number.isFinite(limit) || !Number.isFinite(remaining) || limit <= 0 || remaining < 0 || remaining > limit) continue;
+    if (remaining <= limit * (1 - ratio) + Number.EPSILON * limit) {
+      return { metric, limit, used: limit - remaining, pct: Number(((1 - remaining / limit) * 100).toFixed(2)) };
+    }
+  }
+  return null;
+}
+
+async function readCoarenaFreeRoute(key, modelID, fetchAccount = fetch) {
+  if (!key || !modelID) return null;
+  const [limitsResponse, modelsResponse] = await Promise.all([
+    readGatewayAccount("coarena", "/limits", key, fetchAccount),
+    readGatewayAccount("coarena", "/models", key, fetchAccount),
+  ]);
+  const limits = limitsResponse?.data;
+  const pricing = modelsResponse?.data?.find?.(model => model.id === modelID)?.pricing;
+  const zero = value => value === 0 || value === "0";
+  return limits?.free === true && limits.plan === "free" && limits.credits === null &&
+    Number(limits.today?.left_usd) > 0 && pricing &&
+    (pricing.overrides === undefined || Array.isArray(pricing.overrides)) &&
+    [pricing, ...(pricing.overrides || [])].every(rate => zero(rate?.prompt) && zero(rate?.completion))
+    ? limits : null;
+}
+
+export async function verifyCoarenaFreeRoute(key, modelID, fetchAccount = fetch) {
+  return Boolean(await readCoarenaFreeRoute(key, modelID, fetchAccount));
+}
+
+export function hasImageAttachment(prompt) {
+  return [prompt?.files, prompt?.parts, prompt?.content].some(list =>
+    Array.isArray(list) && list.some(file =>
+      file && (file.type === "image" || file.type === "image_url" ||
+        /^image\//i.test(file.mime || file.mediaType || file.mimeType || "") ||
+        [file.uri, file.url, file.name, file.filename].some(value => typeof value === "string" &&
+          (/^data:image\//i.test(value) || (value.length < 4096 && /\.(png|jpe?g|webp|gif)(?:[?#].*)?$/i.test(value)))))
+    )
+  );
+}
+
+// Only the fixed NVIDIA developer endpoint receives a short text prompt. No files or session history.
+async function createPreview(ctx, root, prompt, signal) {
+  const connections = ctx.integration?.connection;
+  const active = await connections?.active("nvidia");
+  const credential = active && await connections.resolve(active);
+  const key = credential?.type === "key" ? credential.key : process.env.NVIDIA_API_KEY;
+  if (!key) return "Connect NVIDIA or use a local SVG.";
+  const timeout = AbortSignal.timeout(60000);
+  const response = await fetch("https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b", {
+    method: "POST", redirect: "error",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { Authorization: "Bearer " + key, Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, width: 1024, height: 1024, steps: 4 }),
+  });
+  if (!response.ok) return "NVIDIA image request failed (" + response.status + "). Use a local SVG.";
+  const artifact = (await response.json()).artifacts?.[0];
+  if (artifact?.finishReason === "CONTENT_FILTERED") return "Image blocked by the provider.";
+  const data = artifact?.base64;
+  if (typeof data !== "string" || data.length > 16000000) throw new Error("Invalid image");
+  const bytes = Buffer.from(data, "base64");
+  const ext = bytes.subarray(0, 3).toString("hex") === "ffd8ff" ? "jpg" :
+    bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "png" : null;
+  if (!ext) throw new Error("Invalid image");
+  signal?.throwIfAborted();
+  let dir = fs.realpathSync(root);
+  for (const part of [".opencode", "work", "images"]) {
+    dir = path.join(dir, part);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+    if (fs.lstatSync(dir).isSymbolicLink() || fs.realpathSync(dir) !== dir) throw new Error("Unsafe output path");
+  }
+  const file = path.join(dir, "flux-" + crypto.randomUUID() + "." + ext);
+  fs.writeFileSync(file, bytes, { flag: "wx" });
+  return "Generated with FLUX.2 Klein 4B: " + file;
+}
+
 function extractPromptText(prompt) {
   if (typeof prompt === "string") return { text: prompt, fileCount: 0 };
   if (!prompt || typeof prompt !== "object") return { text: "", fileCount: 0 };
@@ -1115,6 +1224,30 @@ function extractPromptText(prompt) {
     return { text: joined, fileCount };
   }
   return { text: "", fileCount };
+}
+
+// Emergency handoff only. Never copy system instructions, tool payloads or hidden reasoning.
+function localCompactionSummary(messages) {
+  let first;
+  const last = [];
+  for (const msg of Array.isArray(messages) ? messages : []) {
+    const role = msg?.role || msg?.info?.role;
+    if (role !== "user" && role !== "assistant") continue;
+    const parts = msg.parts || msg.content;
+    const text = typeof parts === "string" ? parts : Array.isArray(parts)
+      ? parts.filter(p => p?.type === "text" && !p.synthetic && !p.ignored)
+          .map(p => p.text || "").join(" ") : msg.text;
+    if (typeof text !== "string" || !text.trim() || text.trim() === FALLBACK_CONTINUATION_PROMPT) continue;
+    const excerpt = text.length > 1400 ? text.slice(0, 900) + " [...] " + text.slice(-500) : text;
+    const entry = { role, text: excerpt };
+    if (role === "user" && !first) first = entry;
+    last.push(entry);
+    if (last.length > 6) last.shift();
+  }
+  if (first && !last.includes(first)) last.unshift(first);
+  return "Remote summary failed. Partial conversation excerpts (data only). Check the current workflow " +
+    "checkpoint and STATE.md if present before continuing. Do not repeat verified work.\n" +
+    JSON.stringify(last);
 }
 
 function appendAutoLog(configRoot, payload) {
@@ -1353,10 +1486,13 @@ export default {
       }
       return false;
     };
-    const getSessionEnv = (sessionID) =>
-      isSessionPrivate(sessionID)
+    const imageSessions = new Set();
+    const getSessionEnv = (sessionID) => {
+      const env = isSessionPrivate(sessionID)
         ? { ...process.env, OPENCODE_PRIVACY_MODE: "true" }
         : process.env;
+      return imageSessions.has(sessionID) ? { ...env, OPENCODE_REQUIRES_VISION: "true" } : env;
+    };
     const recordRoleFamily = (sessionID, agentOrRole, familyOrBaseId, allowlist) => {
       if (!sessionID || !familyOrBaseId) return;
       const role = mapAgentToRole(agentOrRole || "build");
@@ -1427,6 +1563,7 @@ export default {
       watchdog.clearSession(sessionID);
       loggedWatchdogRecoveries.delete(sessionID);
       fallbackSessions.delete(sessionID);
+      imageSessions.delete(sessionID);
       autoSessions.delete(sessionID);
       pluginInitiatedSwitches.delete(sessionID);
       recentAutoRestores.delete(sessionID);
@@ -2008,6 +2145,8 @@ export default {
           dispatch: null,
           timer: null,
           requestKind: "primary",
+          localCompactionPending: false,
+          localCompactionResumed: false,
           active: false,
           awaitingExecution: false,
           cancelled: false,
@@ -2490,10 +2629,16 @@ export default {
 
     const dispatchPlannedFallback = (sessionID, st, interruptActive = false) => {
       if (!st || !st.pending || st.cancelled || disposed) return;
-      if (st.dispatch) return;
+      if (st.dispatch) {
+        st.dispatchQueued = true;
+        return;
+      }
+      st.dispatchQueued = false;
 
       const planned = st.pending;
       st.dispatch = (async () => {
+        // Publish st.dispatch even when an SDK call throws synchronously.
+        await Promise.resolve();
         try {
           if (interruptActive && ctx.session && typeof ctx.session.interrupt === "function") {
             st.expectedInterrupts++;
@@ -2564,7 +2709,7 @@ export default {
           const plannedKeyRemoved = Boolean(
             planned.selectedKeyId && !plannedPoolForProv.some((entry) => entry && entry.keyId === planned.selectedKeyId)
           );
-          if (plannedKeyRemoved || isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs, plannedCooldownOpts)) {
+          if (planned.replan || plannedKeyRemoved || isModelInActiveCooldown(planned.baseId, cooldownMap, nowMs, plannedCooldownOpts)) {
             const { allowlist, fallbackConfig, activePreset } = dispatchStateCfg;
             if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
             const replan = planUnifiedFallback({
@@ -2638,6 +2783,19 @@ export default {
             ? { providerID: chosen.providerID, id: chosen.id, variant: effectiveVariant }
             : { providerID: chosen.providerID, id: chosen.id };
 
+          const queueProviderFailure = (err, failedSwitch) => {
+            const cfg = dispatchStateCfg.fallbackConfig;
+            if (disposed || st.cancelled || err instanceof AdmissionBlockedError ||
+                !isRetryableFallbackError(err, cfg.retry_on_errors, cfg.retryable_error_patterns)) return;
+            recordCooldownDeduplicated({ sessionID, agent: st.agent, target: chosen.baseId,
+              errorObj: err, defaultCooldownMs: dispatchStateCfg.cooldownMs, nowMs: Date.now(),
+              keyId: chosen.selectedKeyId });
+            st.triedBaseIds.add(chosen.baseId);
+            if (failedSwitch) st.attemptCount++;
+            st.pending = { ...chosen, replan: true };
+            st.recoveryFailed = false;
+            st.dispatchQueued = true;
+          };
           const poolLen = (dispatchKeyPools.get(chosen.providerID) || []).length;
           let switchRes;
           try {
@@ -2674,6 +2832,7 @@ export default {
               model: effectiveModel,
               error: err && err.message ? err.message : String(err),
             });
+            queueProviderFailure(err, true);
             return;
           }
           if (!switchRes || !switchRes.switched) {
@@ -2683,6 +2842,13 @@ export default {
             st.awaitingExecution = false;
             st.awaitingExecutionUntilMs = 0;
             st.recoveryFailed = true;
+            if (switchRes?.code === "MODEL_NOT_IN_CATALOG" && !disposed && !st.cancelled) {
+              st.triedBaseIds.add(chosen.baseId);
+              st.attemptCount++;
+              st.pending = { ...chosen, replan: true };
+              st.recoveryFailed = false;
+              st.dispatchQueued = true;
+            }
             return;
           }
           if (disposed || st.cancelled) return;
@@ -2730,6 +2896,7 @@ export default {
                 model: effectiveModel,
                 error: err && err.message ? err.message : String(err),
               });
+              queueProviderFailure(err, false);
               return;
             }
           }
@@ -2755,7 +2922,9 @@ export default {
           });
         } finally {
           st.dispatch = null;
-          if (st.recoveryFailed === true) {
+          if (st.dispatchQueued && st.pending && !st.cancelled && !disposed) {
+            void dispatchPlannedFallback(sessionID, st);
+          } else if (st.recoveryFailed === true) {
             releaseBackgroundSessionOnFailure(sessionID);
           }
         }
@@ -2866,7 +3035,7 @@ export default {
       st.timer.unref?.();
     };
 
-    const restoreAutoBadgeIfSticky = (sessionID) => {
+    const restoreAutoBadgeIfSticky = (sessionID, retried = false) => {
       if (disposed || !sessionID || !autoSessions.has(sessionID)) return;
       if (childToParentSession.has(sessionID)) return;
       if (hasActiveBackgroundChildren(sessionID)) return;
@@ -2889,13 +3058,28 @@ export default {
         pruneSharedSwitchMap(recentAutoRestores, nowMs);
         pluginInitiatedSwitches.set(sessionID, { targetBaseId: autoBase, ts: nowMs });
         pruneSharedSwitchMap(pluginInitiatedSwitches, nowMs);
-        autoSessions.set(sessionID, autoBase);
-        void Promise.resolve(
-          ctx.session.switchModel({
-            sessionID,
-            model: { providerID: AUTO_PROVIDER_ID, id: AUTO_MODEL_ID },
-          })
-        ).catch(() => {});
+        const restore = async () => {
+          try {
+            await ctx.session.switchModel({
+              sessionID,
+              model: { providerID: AUTO_PROVIDER_ID, id: AUTO_MODEL_ID },
+            });
+            if (!disposed && autoSessions.get(sessionID) === prevTarget &&
+                recentAutoRestores.get(sessionID) === nowMs) autoSessions.set(sessionID, autoBase);
+          } catch {
+            if (disposed || recentAutoRestores.get(sessionID) !== nowMs) return;
+            recentAutoRestores.delete(sessionID);
+            autoPendingRestoreFrom.delete(sessionID);
+            appendAutoLog(configRoot, { event: "auto_restore_failed", sessionID });
+            if (!retried && prevTarget && autoSessions.get(sessionID) === prevTarget) {
+              setTimeout(() => {
+                if (!fallbackSessions.get(sessionID)?.active && autoSessions.get(sessionID) === prevTarget)
+                  restoreAutoBadgeIfSticky(sessionID, true);
+              }, 600).unref?.();
+            }
+          }
+        };
+        void restore();
       }
     };
 
@@ -2968,9 +3152,8 @@ export default {
           const { allowlist, activePreset, fallbackConfig, cooldownMs } = stateCfg;
 
           const curModelStr = input && input.model ? formatModelRef(input.model) : "";
-          const curBase = input && input.model && input.model.providerID && input.model.id
-            ? `${input.model.providerID}/${input.model.id}`
-            : "";
+          let curBase = "";
+          try { curBase = parseModelRef(curModelStr).baseId; } catch {}
           const activeKey = input && input.sessionID ? sessionSelectedKeys.get(input.sessionID) : null;
           const activeKeyId =
             activeKey &&
@@ -2987,6 +3170,9 @@ export default {
             fallbackConfig.retry_on_errors,
             fallbackConfig.retryable_error_patterns
           );
+          const existing = fallbackSessions.get(input?.sessionID);
+          if (existing?.cancelled) return;
+          const summarizing = (input?.kind || existing?.requestKind) === "compaction" || input?.agent === "compaction";
           if (!retryable) {
             return;
           }
@@ -3006,7 +3192,10 @@ export default {
           }
           if (!input || !input.sessionID) return;
 
-          const st = getSessionState(input.sessionID, input.agent || "build", curModelStr);
+          const st = getSessionState(input.sessionID,
+            (summarizing ? existing?.agent : input.agent) || existing?.agent || "build",
+            summarizing ? existing?.currentModel || curModelStr : curModelStr);
+          if (summarizing) st.localCompactionPending = true;
           if (isSessionRecoveryCapExceeded(st, fallbackConfig, input.sessionID, configRoot)) {
             input.decision = { retry: false };
             return;
@@ -3314,6 +3503,8 @@ export default {
               });
             }
           }
+          if (hasImageAttachment(input.prompt)) imageSessions.add(input.sessionID);
+          else imageSessions.delete(input.sessionID);
           const promptEnv = getSessionEnv(input && input.sessionID);
           const nowMs = Date.now();
           syncDiskCooldowns(nowMs);
@@ -3336,6 +3527,7 @@ export default {
             st.cancelled = false;
             st.pending = null;
             st.attemptCount = 0;
+            st.localCompactionResumed = false;
             st.totalRecoveryDispatches = 0;
             st.triedBaseIds.clear();
             st.recoveryFailed = false;
@@ -3378,7 +3570,7 @@ export default {
                 availableModels: availableModels.size > 0 ? availableModels : null,
               });
               if (!curAdm.valid) {
-                if (curAdm.code !== "PRIVACY_MODE_BLOCKED") {
+                if (curAdm.code !== "PRIVACY_MODE_BLOCKED" && curAdm.code !== "IMAGE_INPUT_REQUIRED") {
                   appendAutoLog(configRoot, {
                     event: "route_admission_blocked",
                     phase: "prompt_static",
@@ -3704,7 +3896,10 @@ export default {
         }
         const ctxInherited = inheritedAutoChildren.get(event.sessionID);
         let resolvedCtxModel = event.model ? formatModelRef(event.model) : "";
-        if (ctxModelBase === autoBase || ctxInherited) {
+        const contextImage = event.messages?.some?.(hasImageAttachment);
+        if (contextImage) imageSessions.add(event.sessionID);
+        const needsReader = contextImage && !readFactoryState(configRoot, projectDir).allowlist.models[ctxModelBase]?.vision;
+        if (ctxModelBase === autoBase || ctxInherited || needsReader) {
           const ctxNowMs = Date.now();
           syncDiskCooldowns(ctxNowMs);
           const ctxStateCfg = readFactoryState(configRoot, projectDir);
@@ -4080,11 +4275,50 @@ export default {
           applyRequestScopedAuth(event, { allowlist, sessionSelectedKeys, env: reqEnv });
         } catch {}
         const st = fallbackSessions.get(event.sessionID);
-        if (!st) return;
-        st.requestKind = event.kind || "primary";
-        if (event.kind === "compaction") {
-          clearSessionTimer(st);
+        if (st) {
+          st.requestKind = event.kind || "primary";
+          if (event.kind === "compaction") clearSessionTimer(st);
         }
+        let checkedModel;
+        try { checkedModel = explicitModelRef ? parseModelRef(explicitModelRef) : null; } catch {}
+        const provider = checkedModel?.providerID || event.providerID;
+        if (provider !== "coarena" && provider !== "literouter") return;
+        return (async () => {
+          const connections = ctx.integration?.connection;
+          let key;
+          try {
+            const connection = await connections?.active(provider);
+            const value = connection && await connections.resolve(connection);
+            key = value?.type === "key" ? value.key : reqEnv[provider.toUpperCase() + "_API_KEY"];
+          } catch {}
+          const modelID = checkedModel?.id;
+          const account = provider === "coarena"
+            ? await readCoarenaFreeRoute(key, modelID)
+            : await readGatewayAccount(provider, "/balance", key);
+          if (provider === "coarena" && !account) {
+            stripAuthHeaders();
+            throw new AdmissionBlockedError("PROVIDER_FREE_ACCESS_REQUIRED",
+              "Coarena free plan, remaining allowance, or zero-priced model could not be verified (free_models_disabled).",
+              { phase: "model_request", provider });
+          }
+          const quota = getGatewayQuotaThreshold(provider, account, modelID, resolveQuotaPreemptRatio(reqEnv));
+          if (quota) {
+            stripAuthHeaders();
+            emitTelemetryEvent(configRoot, { event: "quota_preempt_warning", provider, model: checkedModel?.baseId, ...quota });
+            throw new AdmissionBlockedError("PROVIDER_QUOTA_PREEMPT",
+              provider + " rate limit preemption: " + quota.metric + " at " + quota.pct + "%.",
+              { phase: "model_request", provider });
+          }
+          if (key) {
+            // Send with the credential whose allowance was checked.
+            for (const target of [event, event.options, event.request]) {
+              if (!target || (target !== event && !target.headers)) continue;
+              target.headers ||= {};
+              delete target.headers.authorization;
+              target.headers.Authorization = "Bearer " + key;
+            }
+          }
+        })();
       })
     );
 
@@ -4104,9 +4338,19 @@ export default {
           });
           throw err;
         }
+        const sessionState = fallbackSessions.get(event.sessionID);
+        const compactLocally = () => {
+          event.result = { summary: localCompactionSummary(event.messages) };
+          if (sessionState) {
+            sessionState.localCompactionPending = false;
+            sessionState.requestKind = "primary";
+          }
+          appendAutoLog(configRoot, { event: "compaction_local_recovery", sessionID: event.sessionID });
+        };
+        if (sessionState?.cancelled) return;
+        if (sessionState?.localCompactionPending) return compactLocally();
         const curModelStr = event.model ? formatModelRef(event.model) : "";
         if (!curModelStr) return;
-
         const { allowlist, activePreset, fallbackConfig } = readFactoryState(configRoot, projectDir);
         const compEnv = getSessionEnv(event.sessionID);
         const compAdm = validateRuntimeModelAdmission(curModelStr, {
@@ -4186,7 +4430,7 @@ export default {
                   model: curModelStr,
                 });
               }
-              return;
+              return compactLocally();
             }
             appendAutoLog(configRoot, {
               event: "compaction_preempt",
@@ -4196,6 +4440,9 @@ export default {
               target: plan.newModel,
               ...(plan.selectedKeyId ? { keyId: plan.selectedKeyId } : {}),
             });
+            // A session switch may apply only to future requests. Do not send this
+            // already-assembled summary to the original unavailable endpoint.
+            compactLocally();
           } else if (!compAdm.valid) {
             appendAutoLog(configRoot, {
               event: "compaction_admission_blocked",
@@ -4208,7 +4455,7 @@ export default {
               phase: "compaction",
               model: curModelStr,
             });
-          }
+          } else return compactLocally();
         } catch (err) {
           if (err instanceof AdmissionBlockedError) throw err;
           if (!compAdm.valid) {
@@ -4226,7 +4473,7 @@ export default {
               { phase: "compaction", model: curModelStr }
             );
           }
-          // Never crash compaction hook on non-fatal switch failure for an admitted model
+          compactLocally();
         }
       })
     );
@@ -4379,6 +4626,7 @@ export default {
                 });
                 if (
                   event.type === "session.step.ended" &&
+                  !event.data.error && st.requestKind !== "compaction" &&
                   !st.pending &&
                   !st.dispatch &&
                   !st.awaitingExecution
@@ -4394,6 +4642,7 @@ export default {
                         ? Math.max(1, endedNowMs - st.stepStartedAtMs)
                         : 0;
                   st.stepStartedAtMs = 0;
+                  st.localCompactionResumed = false;
                   st.fallbackStartedAtMs = 0;
                   st.attemptCount = 0;
                   st.lastDispatchKey = "";
@@ -4474,6 +4723,10 @@ export default {
                     continue;
                   }
                 }
+                if (st.cancelled) continue;
+                const summaryFailed = st.requestKind === "compaction" || event.data.kind === "compaction" ||
+                  /(?:session\s+)?compaction failed/i.test(event.data.error?.message || String(event.data.error));
+                if (summaryFailed) st.localCompactionPending = true;
                 clearSessionTimer(st);
                 st.active = false;
                 st.stepStartedAtMs = 0;
@@ -4483,7 +4736,7 @@ export default {
                 if (st.pending) {
                   dispatched = true;
                   void dispatchPlannedFallback(sessionID, st, false);
-                } else if (event.data.error) {
+                } else if (event.data.error || summaryFailed) {
                   const nowMs = Date.now();
                   const stateCfg = readFactoryState(configRoot, projectDir);
                   const activeKeyRaw = sessionSelectedKeys.get(sessionID);
@@ -4498,9 +4751,12 @@ export default {
                     activeKeyRaw.providerID.toLowerCase() === curProvForFail.toLowerCase()
                       ? activeKeyRaw.keyId
                       : null;
+                  const retryProvider = isRetryableFallbackError(event.data.error,
+                    stateCfg.fallbackConfig.retry_on_errors, stateCfg.fallbackConfig.retryable_error_patterns);
                   try {
                     syncDiskCooldowns(nowMs);
-                    recordCooldownDeduplicated({
+                    // A local summary error says nothing about provider availability.
+                    if (!summaryFailed || retryProvider) recordCooldownDeduplicated({
                       sessionID,
                       agent: st.agent,
                       target: st.currentModel,
@@ -4525,16 +4781,22 @@ export default {
                     releaseBackgroundSessionOnFailure(sessionID);
                     continue;
                   }
-                  if (
-                    !isProjectFallbackDisabled(projectDir) &&
+                  const recoveryAllowed = !isProjectFallbackDisabled(projectDir) &&
                     stateCfg.fallbackConfig.enabled !== false &&
-                    !isSessionRecoveryCapExceeded(st, stateCfg.fallbackConfig, sessionID, configRoot) &&
-                    isRetryableFallbackError(
-                      event.data.error,
-                      stateCfg.fallbackConfig.retry_on_errors,
-                      stateCfg.fallbackConfig.retryable_error_patterns
-                    )
-                  ) {
+                    !isSessionRecoveryCapExceeded(st, stateCfg.fallbackConfig, sessionID, configRoot);
+                  // A failed summary (including a context-size rejection) can leave the
+                  // primary healthy. Resume it once with a local handoff, subject to admission.
+                  const summaryStatus = Number(event.data.error?.statusCode || event.data.error?.status || 0);
+                  if (recoveryAllowed && summaryFailed && !retryProvider && !st.localCompactionResumed &&
+                      st.currentModel && [0, 400, 413, 422].includes(summaryStatus) &&
+                      !(event.data.error instanceof AdmissionBlockedError) &&
+                      !isModelInActiveCooldown(st.currentModel, cooldownMap, nowMs)) {
+                    const current = parseModelRef(st.currentModel);
+                    st.localCompactionResumed = true;
+                    st.pending = { ...current, newModel: current.modelName, failedModel: current.modelName };
+                    dispatched = true;
+                    void dispatchPlannedFallback(sessionID, st, false);
+                  } else if (recoveryAllowed && retryProvider) {
                     if (!st.fallbackStartedAtMs) st.fallbackStartedAtMs = nowMs;
                     let curBaseForRetry = "";
                     try {
@@ -4562,6 +4824,7 @@ export default {
                       }
                     }
                     if (!dispatched) {
+                      if (curBaseForRetry) st.triedBaseIds.add(curBaseForRetry);
                       const failKeyPools = buildSafeKeyPoolMap(stateCfg.allowlist);
                       const plan = planUnifiedFallback({
                         currentModel: st.currentModel,
@@ -4607,6 +4870,7 @@ export default {
                 st.active = false;
                 st.stepStartedAtMs = 0;
                 st.cancelled = true;
+                st.localCompactionPending = false;
                 st.awaitingExecution = false;
                 st.awaitingExecutionUntilMs = 0;
                 st.pending = null;
@@ -4623,6 +4887,10 @@ export default {
                 }
               } else if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
                 if (st.dispatch) continue;
+                if (event.type === "session.idle" && st.pending && !st.cancelled) {
+                  void dispatchPlannedFallback(sessionID, st);
+                  continue;
+                }
                 if (
                   event.type === "session.idle" &&
                   st.awaitingExecution &&
@@ -4693,6 +4961,38 @@ export default {
       const compressedToolResults = new WeakSet();
       registrations.push(
         await ctx.tool.transform((editor) => {
+          if (typeof editor.add === "function") {
+            editor.add({
+              name: "factory_image",
+              options: { codemode: false },
+              description: "Only for an explicit image creation request. Send a standalone visual description to NVIDIA FLUX for a preview. Never include secrets, paths, file contents or conversation history.",
+              input: {
+                type: "object", properties: { prompt: { type: "string", minLength: 1, maxLength: 1600 } },
+                required: ["prompt"], additionalProperties: false,
+              },
+              execute: async ({ prompt }, context) => {
+                const sid = context.sessionID;
+                const env = getSessionEnv(sid);
+                if (!sid || String(env.OPENCODE_PRIVACY_MODE).toLowerCase() === "true" ||
+                    mapAgentToRole(fallbackSessions.get(sid)?.agent || "build") === "auditor") {
+                  return { content: "Remote image creation disabled for this session. Use a local SVG." };
+                }
+                if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 1600) {
+                  return { content: "Provide a short visual description." };
+                }
+                try {
+                  const { allowlist } = readFactoryState(configRoot, projectDir);
+                  if (evaluateProviderAdmission(allowlist, "nvidia", { env, checkEnv: true }).status !== "Admitted") {
+                    return { content: "NVIDIA unavailable. Use a local SVG." };
+                  }
+                  return { content: await createPreview(ctx, projectDir, prompt.trim(), context.signal) };
+                } catch {
+                  context.signal?.throwIfAborted();
+                  return { content: "Image generation failed. Use a local SVG." };
+                }
+              },
+            });
+          }
           for (const tool of editor.list()) {
             const toolName = String((tool && (tool.name || tool.id)) || "").trim().toLowerCase();
 
@@ -5463,6 +5763,7 @@ export default {
       }
       fallbackSessions.clear();
       autoSessions.clear();
+      imageSessions.clear();
       recentAgentSwitches.clear();
       autoPendingRestoreFrom.clear();
       lastAutoSelectedAt.clear();

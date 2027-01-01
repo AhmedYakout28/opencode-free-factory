@@ -151,8 +151,144 @@
   },
   "pending_unverified_candidates": {},
   "models": {
+    "coarena/gpt-6-2-sol": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 1,
+      "family": "gpt",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 95,
+        "executor": 96,
+        "auditor": 94
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 956 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "coarena/gpt-6-1-terra": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 2,
+      "family": "gpt",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 91,
+        "executor": 92,
+        "auditor": 91
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 816 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "coarena/deepseek-v4-1-flash-1017": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 3,
+      "family": "deepseek",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 90,
+        "executor": 91,
+        "auditor": 88
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 718 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "coarena/gpt-6-luna": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 4,
+      "family": "gpt",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 88,
+        "executor": 88,
+        "auditor": 87
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 579 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "literouter/glm-5.4:free": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 1,
+      "family": "glm",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 94,
+        "executor": 94,
+        "auditor": 95
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 2188 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "literouter/deepseek-v4.1-flash-1214-thinking:free": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 2,
+      "family": "deepseek",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 91,
+        "executor": 93,
+        "auditor": 90
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 6478 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "literouter/qwen3-coder:free": {
+      "cost_class": "zero_billing",
+      "tier": 3,
+      "family": "qwen",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 84,
+        "executor": 89,
+        "auditor": 87
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 7815 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
+    "literouter/qwen3.8-flash:free": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 4,
+      "family": "qwen",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 87,
+        "executor": 88,
+        "auditor": 88
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "HTTP 200 echo(PONG), 11540 ms, free account verified.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      }
+    },
     "opencode/deepseek-v4.1-flash-free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 1,
       "family": "deepseek",
       "efficiency": "high",
@@ -303,6 +439,7 @@
     },
     "opencode/hy4-flash-free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 1,
       "family": "hy4",
       "efficiency": "high",
@@ -339,6 +476,7 @@
     },
     "opencode/mimo-v2.6-flash-free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 1,
       "family": "mimo",
       "efficiency": "high",
@@ -383,6 +521,7 @@
     },
     "openrouter/nvidia/nemotron-3.5-super-vl:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -419,6 +558,7 @@
     },
     "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -437,6 +577,7 @@
     },
     "openrouter/google/gemma-4-26b-a4b-it:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "gemma",
       "efficiency": "high",
@@ -649,6 +790,7 @@
     },
     "cohere/command-a-plus-05-2026": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 3,
       "family": "cohere",
       "efficiency": "medium",
@@ -714,6 +856,7 @@
     },
     "kilo/nvidia/nemotron-3.5-super-vl:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -732,6 +875,7 @@
     },
     "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -928,6 +1072,7 @@
     },
     "nvidia/minimaxai/minimax-m3.1-flash": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "minimax",
       "efficiency": "high",
@@ -1014,6 +1159,7 @@
     },
     "nvidia/stepfun-ai/step-5-preview": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "step",
       "efficiency": "high",
@@ -1032,6 +1178,7 @@
     },
     "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -1069,6 +1216,7 @@
     },
     "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -1205,6 +1353,7 @@
     },
     "inferx/gemma-4-31B-it-fp8": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "gemma",
       "efficiency": "medium",
@@ -1223,6 +1372,7 @@
     },
     "inferx/Agents-A1": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "other",
       "efficiency": "medium",
@@ -1241,6 +1391,7 @@
     },
     "tokenharbor/deepseek-v4.1-flash:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "deepseek",
       "efficiency": "high",
@@ -1327,6 +1478,7 @@
     },
     "tokenharbor/mimo-v2.5:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "mimo",
       "efficiency": "high",
@@ -1345,6 +1497,7 @@
     },
     "tokenharbor/mimo-v2.6-flash:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "mimo",
       "efficiency": "high",
@@ -1399,6 +1552,7 @@
     },
     "amd-tokenlab/DeepSeek-V4.1-Flash": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "deepseek",
       "efficiency": "high",
@@ -1487,6 +1641,7 @@
     },
     "amd-tokenlab/Qwen3.8-27B": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "qwen",
       "efficiency": "high",
@@ -1531,6 +1686,7 @@
     },
     "amd-tokenlab/Gemma-4-31B-IT": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "gemma",
       "efficiency": "medium",
@@ -1550,6 +1706,7 @@
     },
     "amd-tokenlab/MiniCPM-V-4.7-35B-A3B": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "other",
       "efficiency": "high",
@@ -1613,6 +1770,7 @@
     },
     "inferall/nvidia/nemotron-3.5-super-vl-120b-a12b": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -1676,6 +1834,7 @@
     },
     "agnes/agnes-3.0-flash": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "agnes",
       "efficiency": "high",
@@ -1694,6 +1853,7 @@
     },
     "agnes/agnes-2.5-flash": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 3,
       "family": "agnes",
       "efficiency": "medium",
@@ -1766,6 +1926,7 @@
     },
     "kenari/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "nemotron",
       "efficiency": "high",
@@ -1784,6 +1945,7 @@
     },
     "meganova/mistralai/Mistral-Small-3.2-24B-Instruct-2506": {
       "cost_class": "zero_billing",
+      "vision": true,
       "tier": 2,
       "family": "mistral",
       "efficiency": "high",
@@ -1799,9 +1961,218 @@
         "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
       },
       "notes": "MegaNova Tier-1 free Mistral Small 3.2 24B (5.1s PONG, cost=0, 32K ctx; excluded under /private)."
+    },
+    "openrouter/z-ai/glm-5.3:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "glm",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 91,
+        "executor": 93,
+        "auditor": 92
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 direct HTTP 200, exact model, echo(PONG) tool call, 5885ms including catalog lookup, usage.cost=0 with zero price caps.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Shared OpenRouter free quota. Reserve for complex code and review."
+    },
+    "kenari/glm-4-6v-flash:free": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 2,
+      "family": "glm",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 77,
+        "executor": 79,
+        "auditor": 82
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 direct HTTP 200, exact model, echo(PONG) tool call, 27070ms including catalog lookup, catalog pricing.free=true, :free route, no per-call receipt.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Shared Kenari free quota. Slow in this single sample."
+    },
+    "kenari/nemotron-3-5-lightning:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "nemotron",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 76,
+        "executor": 81,
+        "auditor": 75
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 direct HTTP 200, exact model, echo(PONG) tool call, 1481ms including catalog lookup, catalog pricing.free=true, :free route, no per-call receipt.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Shared Kenari free quota. Fast in this single sample."
+    },
+    "nvidia/qwen/qwen4-35b-a3b": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 2,
+      "family": "qwen",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 81,
+        "executor": 85,
+        "auditor": 80
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 direct HTTP 200, exact model, echo(PONG) tool call, 3280ms including catalog lookup, NVIDIA free developer endpoint, catalog $0 input/output, no per-call receipt.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Developer prototyping only. Inherit NVIDIA role-specific limits."
+    },
+    "apisfreellm/free-ai": {
+      "cost_class": "zero_billing",
+      "tier": 3,
+      "family": "free-ai",
+      "efficiency": "medium",
+      "role_scores": {
+        "maestro": 64,
+        "executor": 66,
+        "auditor": 63
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 anonymous free-ai HTTP 200, exact identity, echo(PONG), streamed tool call and final PONG. Isolated OpenCode 2.7.0 exit 0, cost=0 (local catalog).",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Automatic recovery for small text tasks. 32K combined context. Unknown model lineage and data practices. No credential. Blocked in private mode."
+    },
+    "inferdex/inferdex/deepseek-v4.1-flash-1214-flex:free": {
+      "cost_class": "zero_billing",
+      "tier": 2,
+      "family": "deepseek",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 89,
+        "executor": 90,
+        "auditor": 89
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 HTTP 200, exact model, echo(PONG) in 3326ms. API reported zero cost. OpenCode 2.7.0 PONG, exit 0, local cost=0 in 12627ms.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Free Flex route. Use only while available. Shared allowance with Batch."
+    },
+    "inferdex/inferdex/deepseek-v4.1-flash-1214-batch:free": {
+      "cost_class": "zero_billing",
+      "vision": true,
+      "tier": 2,
+      "family": "deepseek",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 88,
+        "executor": 89,
+        "auditor": 88
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 HTTP 200, exact model, echo(PONG) in 2876ms. API reported zero cost. OpenCode 2.7.0 PONG, exit 0, local cost=0 in 4816ms.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Free queued Batch route. Keep separate from the paid marketplace."
+    },
+    "flop-broker/qwen/qwen3-14b": {
+      "cost_class": "zero_billing",
+      "tier": 3,
+      "family": "qwen",
+      "efficiency": "high",
+      "role_scores": {
+        "maestro": 70,
+        "executor": 72,
+        "auditor": 69
+      },
+      "score_provenance": {
+        "type": "live_probe_plus_heuristic",
+        "live_probe": "2027-01-01 HTTP 200, exact model, echo(PONG) in 5961ms. Sponsored testnet, zero catalog rates, no per-call dollar receipt. OpenCode 2.7.0 PONG, exit 0, local cost=0 in 6318ms.",
+        "role_score_basis": "heuristic_routing_weight_not_measured_benchmark"
+      },
+      "notes": "Testnet reserve for small tool tasks. Uses max_tokens."
     }
   },
   "provider_policies": {
+    "literouter": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "quota_tier": "high",
+      "base_url": "https://api.literouter.com/v1",
+      "notes": "Explicit :free IDs only. Basic account returned 200 calls/hour, 600/four hours and 100/day per admitted model. Separate free credits. https://docs.literouter.com/credits"
+    },
+    "coarena": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": true,
+      "quota_tier": "scarce",
+      "base_url": "https://coarena.ai/api/v1",
+      "notes": "Free plan only. Factory checks plan, no paid credits and exact zero-priced model on each request. Coarena may use requests in datasets. https://coarena.ai/developers"
+    },
+    "inferdex": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "quota_tier": "scarce",
+      "base_url": "https://inferdex.dev/v1",
+      "notes": "https://inferdex.dev/docs - only direct :free IDs. Never spend prepaid balance. Account verification and daily fair use apply. Batch starts with one queued session. Flex availability varies. Blocked in private mode."
+    },
+    "flop-broker": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "quota_tier": "scarce",
+      "base_url": "https://broker.testnet.flop.network/v1",
+      "limits": {
+        "rpm": 10,
+        "concurrency": 4
+      },
+      "notes": "Sponsored testnet only. 10 FLOP per rolling 24 hours per key from a shared pool. No wallet or deposit. No mainnet or paid counterpart. Blocked in private mode. https://docs.flop.network/docs/testnet-free-broker"
+    },
+    "apisfreellm": {
+      "classification": "free_daily_quota",
+      "admission": "admitted",
+      "tos_policy": "allowed",
+      "hard_stop_verified": true,
+      "card_required": false,
+      "billing_required": false,
+      "trains_on_data": "unknown",
+      "quota_tier": "scarce",
+      "send_authorization_header": false,
+      "limits": {
+        "rpd": 10000,
+        "tpd": 10000000,
+        "rpm": 60,
+        "concurrency": 2
+      },
+      "notes": "Anonymous public API, no wallet or account. https://apisfreellm.com/ lists 1 request/s, 2 concurrent, shared IP cap reset at 00:00 UTC. Quota is an upper bound."
+    },
     "opencode": {
       "classification": "free_daily_quota",
       "notes": "Built-in OpenCode free tier; resets 00:00 UTC; burst limits observed during back-to-back Stage 2 sequential stress.",
@@ -1822,18 +2193,20 @@
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": false,
+      "quota_tier_by_role": { "maestro": "scarce" },
       "quota_tier": "high"
     },
     "tokenharbor": {
       "classification": "free_daily_quota",
-      "notes": "Free gateway :free models; per-model rate windows; deepseek-v4.1-flash:free & v4-flash:free sustained 8/8 runs.",
+      "notes": "Verify email, then opt in under Dashboard > Data & privacy > Free models only if data use is acceptable. :free only, shared rolling 7-day allowance.",
       "card_required": false,
       "billing_required": false,
       "admission": "admitted",
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "quota_tier_by_role": { "auditor": "high" },
+      "quota_tier": "scarce"
     },
     "openrouter": {
       "classification": "free_daily_quota",
@@ -1844,6 +2217,7 @@
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": true,
+      "limits": { "rpm": 20, "rpd": 50 },
       "quota_tier": "scarce"
     },
     "kilo": {
@@ -1866,22 +2240,23 @@
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "quota_tier": "scarce"
     },
     "amd-tokenlab": {
       "classification": "free_trial_credit",
-      "notes": "AMD AI Developer Program (notebooks.amd.com/tokenlab): 30-day access period with points budget & ~20 RPM (tl- key prefix).",
+      "notes": "AMD Developer Program Token Lab: 5 starting points over 30 days, no daily refill. Check the key dashboard for RPM and expiry.",
       "card_required": false,
       "billing_required": false,
       "admission": "admitted",
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "quota_tier": "trial"
     },
     "inferall": {
       "classification": "free_trial_credit",
-      "notes": "25 trial calls then 25-50 open NIM req/day resetting 00:00 UTC; HTTP 402 billing_required observed live once 25/25 exhausted.",
+      "notes": "25 initial NIM calls, then budget 25/day without a paid top-up. Resets 00:00 UTC.",
+      "limits": { "rpd": 25 },
       "card_required": false,
       "billing_required": false,
       "admission": "admitted",
@@ -1903,6 +2278,7 @@
     "cohere": {
       "classification": "free_trial_credit",
       "monthly_request_cap": 1000,
+      "limits": { "monthly_request_cap": 1000 },
       "non_commercial_trial": true,
       "notes": "Non-commercial Trial key capped at 1,000 requests/month (rate-limited evaluation); demoted to Tier 3 overflow backup so default primary routing does not silently drain monthly quota. north-mini-code-1.0 passed 7/8 Stage 1+2 (p50=7.5s).",
       "card_required": false,
@@ -1965,7 +2341,7 @@
       "tos_policy": "allowed",
       "hard_stop_verified": true,
       "trains_on_data": "unknown",
-      "quota_tier": "high"
+      "quota_tier": "scarce"
     },
     "google": {
       "classification": "free_daily_quota",
@@ -2137,10 +2513,11 @@
       "hard_stop_verified": true,
       "card_required": false,
       "billing_required": false,
-      "notes": "Zero-card free tier (~50 RPD, kn- keys); 3 :free models live-verified 2026-12-29 via --standalone PONG cost=0; kept in scarce reserve wave; excluded under /private.",
+      "notes": "Zero-card free tier (~50 RPD, kn- keys); 5 :free models verified (3 standalone PONG, 2 direct tool calls); kept in scarce reserve wave; excluded under /private.",
       "trains_on_data": "unknown",
       "quota_tier": "scarce",
       "limits": {
+        "rpm": 5,
         "rpd": 50
       }
     },

@@ -11,6 +11,7 @@ import {
   DEFAULT_COOLDOWN_MS,
   isRetryableFallbackError,
   parseCooldownFromError,
+  validateRuntimeModelAdmission,
 } from "../lib/cooldown-fallback.js";
 import { selectSkillsForTask } from "../lib/skill-router.js";
 
@@ -108,7 +109,7 @@ test("v2.9.7 upstream unavailable errors on 400/404/422/status-less trigger mode
   }
 });
 
-test("v2.9.7 excludes requesty, removes llm7 & stale kilo nemotron-ultra, and orders Wave 0 before Wave 1 in all fallback chains", () => {
+test("v2.9.7 excludes requesty, removes llm7 & stale kilo nemotron-ultra, and prioritizes headroom within each complete provider round", () => {
   const al = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
   assert.equal(al.provider_policies.requesty.admission, "excluded");
   assert.equal(al.provider_policies.requesty.billing_required, true);
@@ -132,18 +133,30 @@ test("v2.9.7 excludes requesty, removes llm7 & stale kilo nemotron-ultra, and or
   }
 
   const checkWaveOrder = (label, chain) => {
-    let seenWave1 = false;
-    for (const ref of chain) {
-      const prov = ref.split("/")[0];
-      const pol = al.provider_policies[prov] || {};
-      const isWave1 = pol.quota_tier === "scarce" || pol.quota_tier === "trial" || pol.non_commercial_trial === true;
-      if (isWave1) seenWave1 = true;
-      else assert.equal(seenWave1, false, `Wave 0 model '${ref}' appeared after Wave 1 in ${label}`);
+    const role = ({ plan: "maestro", build: "executor" })[label] || label;
+    const expected = new Set(Object.keys(al.models)
+      .filter(id => al.models[id].cost_class === "zero_billing" && al.models[id].tool_call_reliable !== false)
+      .map(id => id.split("/")[0]));
+    const providers = chain.map(id => id.split("/")[0]);
+    assert.deepEqual(new Set(providers.slice(0, expected.size)), expected, label);
+    const remaining = new Set(providers);
+    const order = [...remaining];
+    for (let i = 0; i < providers.length;) {
+      let seenReserve = false;
+      for (const prov of order) {
+        if (!remaining.has(prov)) continue;
+        assert.equal(providers[i++], prov, label);
+        const policy = al.provider_policies[prov];
+        const tier = policy.quota_tier_by_role?.[role] || policy.quota_tier;
+        if (["scarce", "trial"].includes(tier)) seenReserve = true;
+        else assert.equal(seenReserve, false, label);
+        if (!providers.includes(prov, i)) remaining.delete(prov);
+      }
     }
   };
   checkWaveOrder("global", fbJson.fallback_models);
   for (const [role, entry] of Object.entries(fbJson.agents || {})) {
-    checkWaveOrder(`agent:${role}`, entry.fallback_models || []);
+    checkWaveOrder(role, entry.fallback_models || []);
   }
 
   const wizRaw = fs.readFileSync(path.join(REPO_ROOT, "workflow", "connect-free-providers.ps1"), "utf8");
@@ -176,6 +189,12 @@ test("v2.9.7 connect-free-providers.ps1 displays sequential 1/N..N/N numbering w
       { encoding: "utf8", timeout: 25000 }
     );
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    assert.match(run.stdout, /apisfreellm\s+\| AUTO \/ NO KEY/);
+    for (const id of ["aethercomputee", "munito", "inferdex", "flop-broker"]) {
+      assert.ok(run.stdout.includes(id), "missing connection guide for " + id);
+    }
+    assert.match(run.stdout, /Claim Daily 5M Quota/);
+    assert.match(run.stdout, /grant Inference only/);
     const nums = [...run.stdout.matchAll(/^\s+(\d+)\.\s+[a-z0-9-]+\s+\|/gm)].map((m) => Number(m[1]));
     const nonZero = nums.filter((n) => n > 0);
     assert.ok(nonZero.length >= 15, `Expected >= 15 providers listed, got ${nonZero.length}`);
@@ -349,6 +368,239 @@ test("v2.9.7 factory-auto-router restores Auto on terminal execution.failed and 
     if (prevCfgEnv === undefined) delete process.env.OPENCODE_CONFIG_DIR;
     else process.env.OPENCODE_CONFIG_DIR = prevCfgEnv;
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Factory run confirms the recovered reply and keeps unrelated or incomplete failures", () => {
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    . .\workflow\common.ps1
+    $failed = @{ type='idle'; outcome='failed'; error=@{ type='provider.auth' } }
+    $resume = @{ type='user'; metadata=@{ 'factory-auto-router'=$true } }
+    $reply = @{ type='assistant'; id='msg_done'; finish='stop'; time=@{ completed=42 } }
+    $done = @{ type='idle'; outcome='succeeded' }
+    $session = @{ info=@{ id='ses_current' }; messages=@($failed, $resume, $reply, $done, @{type='model-switched'}) }
+    function Confirm-RunResult { Test-FactoryRunRecovery $session 'ses_current' 'msg_done' 'provider.auth' }
+    if (-not (Confirm-RunResult)) { throw 'verified recovery rejected' }
+    if (Test-FactoryRunRecovery $session 'ses_other' 'msg_done' 'provider.auth') { throw 'wrong session' }
+    if (Test-FactoryRunRecovery $session 'ses_current' 'msg_done' 'provider.timeout') { throw 'wrong error' }
+    if (Test-FactoryRunRecovery $session 'ses_current' 'msg_old' 'provider.auth') { throw 'stale response' }
+    $session.messages = @($failed, $resume, $reply, $done, $failed)
+    if (Confirm-RunResult) { throw 'terminal failure hidden' }
+    $session.messages = @($failed, $resume, $reply)
+    if (Confirm-RunResult) { throw 'missing success' }
+    $session.messages += $done
+    $reply.finish = 'tool-calls'
+    if (Confirm-RunResult) { throw 'unfinished tools' }
+    $reply.finish = 'stop'
+    $resume.metadata = @{}
+    if (Confirm-RunResult) { throw 'manual reply' }
+  `;
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-Command", script], {
+    cwd: REPO_ROOT, encoding: "utf8", timeout: 20000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("verified free gateways preserve exact IDs, free-only restrictions and privacy", () => {
+  const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
+  const cfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode.json"), "utf8"));
+  const fb = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "opencode-fallback.jsonc"), "utf8").replace(/^\/\/.*$/gm, ""));
+  assert.equal(cfg.providers["flop-broker"].compatibility.maxTokensField, "max_tokens");
+  assert.equal(cfg.providers["flop-broker"].settings.baseURL, "https://broker.testnet.flop.network/v1");
+  for (const provider of ["inferdex", "flop-broker"]) {
+    const entry = cfg.providers[provider];
+    assert.equal(entry.settings.baseURL, allowlist.provider_policies[provider].base_url);
+    for (const [model, spec] of Object.entries(entry.models)) {
+      if (provider === "inferdex") assert.match(model, /^inferdex\/.+:free$/);
+      const id = provider + "/" + model;
+      assert.deepEqual(spec.cost, { input: 0, output: 0 });
+      assert.equal(validateRuntimeModelAdmission(id, { allowlist, env: {} }).valid, true);
+      assert.equal(validateRuntimeModelAdmission(id, { allowlist, env: { OPENCODE_PRIVACY_MODE: "true" } }).valid, false);
+      for (const chain of [fb, ...Object.values(fb.agents)]) assert.ok(chain.fallback_models.includes(id), id);
+    }
+  }
+  const paid = "inferdex/inferdex/paid";
+  allowlist.models[paid] = { cost_class: "zero_billing" };
+  assert.equal(validateRuntimeModelAdmission(paid, { allowlist, env: {} }).code, "INFERDEX_NON_FREE");
+});
+
+test("anonymous free endpoint works by default and remains blocked in private mode", () => {
+  const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow", "allowlist.json"), "utf8"));
+  const admit = env => validateRuntimeModelAdmission("apisfreellm/free-ai", { allowlist, env });
+  assert.equal(admit({}).valid, true);
+  assert.equal(admit({ OPENCODE_PRIVACY_MODE: "true" }).valid, false);
+});
+
+test("verified free gateways block Coarena billing and LiteRouter paid IDs", async () => {
+  const { verifyCoarenaFreeRoute } = await import("../plugins/factory-auto-router.js");
+  const limits = { free: true, plan: "free", credits: null, today: { left_usd: 1 } };
+  const pricing = { prompt: "0", completion: "0" };
+  const route = model => verifyCoarenaFreeRoute("fixture", model, async url => ({
+    ok: true,
+    json: async () => ({ data: url.endsWith("/limits") ? limits : [{ id: "gpt-6-2-sol", pricing }] }),
+  }));
+  assert.equal(await route("gpt-6-2-sol"), true);
+  assert.equal(await route("gpt-6-2-astra"), false);
+  pricing.overrides = [{ prompt: "0", completion: "0.0001" }];
+  assert.equal(await route("gpt-6-2-sol"), false);
+  delete pricing.overrides;
+  limits.credits = 1;
+  assert.equal(await route("gpt-6-2-sol"), false);
+  limits.credits = null;
+  limits.today.left_usd = 0;
+  assert.equal(await route("gpt-6-2-sol"), false);
+  const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow/allowlist.json"), "utf8"));
+  assert.equal(validateRuntimeModelAdmission("literouter/glm-5.4:free", { allowlist, env: {} }).valid, true);
+  assert.equal(validateRuntimeModelAdmission("literouter/glm-5.4:payg", { allowlist, env: {} }).code, "LITEROUTER_NON_FREE");
+  assert.equal(validateRuntimeModelAdmission("coarena/gpt-6-2-sol", { allowlist, env: { OPENCODE_PRIVACY_MODE: "true" } }).valid, false);
+});
+
+test("verified free gateways preempt server counters at exactly 90 percent", async () => {
+  const { getGatewayQuotaThreshold } = await import("../plugins/factory-auto-router.js");
+  const coarena = left_usd => ({ usd_per_day: 1, today: { left_usd } });
+  assert.equal(getGatewayQuotaThreshold("coarena", coarena(0.11), "gpt-6-2-sol"), null);
+  assert.equal(getGatewayQuotaThreshold("coarena", coarena(0.10), "gpt-6-2-sol")?.metric, "daily_allowance");
+  const model = "glm-5.4:free";
+  const free = {
+    hourly: { limit: 200, remaining: 21 },
+    four_hour: { limit: 600, remaining: 61 },
+    per_model: [{ model, daily_limit: 100, remaining: 11 }],
+  };
+  assert.equal(getGatewayQuotaThreshold("literouter", { free }, model), null);
+  free.per_model[0].remaining = 10;
+  assert.equal(getGatewayQuotaThreshold("literouter", { free }, model)?.metric, "free_model_day");
+  assert.equal(getGatewayQuotaThreshold("literouter", { free }, "qwen3.8-flash:free"), null);
+  free.four_hour.remaining = 60;
+  assert.equal(getGatewayQuotaThreshold("literouter", { free }, model)?.metric, "free_four_hours");
+  free.hourly.remaining = 20;
+  assert.equal(getGatewayQuotaThreshold("literouter", { free }, model)?.metric, "free_hour");
+  assert.equal(getGatewayQuotaThreshold("literouter", null, model), null);
+  assert.equal(isRetryableFallbackError({ message: "literouter rate limit preemption: free_hour at 90%." }), true);
+});
+
+test("vision routing excludes text-only providers on initial and backup selection", async () => {
+  const { hasImageAttachment, selectOptimalRoute } = await import("../plugins/factory-auto-router.js");
+  assert.ok(hasImageAttachment({ files: [{ uri: "data:image/png;base64,AA" }] }));
+  assert.ok(hasImageAttachment({ parts: [{ type: "file", mime: "image/jpeg" }] }));
+  assert.ok(hasImageAttachment({ content: [{ type: "image_url" }] }));
+  assert.equal(hasImageAttachment({ text: "read photo.jpg", files: [{ name: "doc.txt" }] }), false);
+  const allowlist = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "workflow/allowlist.json"), "utf8"));
+  const text = "flop-broker/qwen/qwen3-14b";
+  const vision = "inferdex/inferdex/deepseek-v4.1-flash-1214-batch:free";
+  const env = { OPENCODE_REQUIRES_VISION: "true" };
+  const opts = { agent: "maestro", allowlist, env, availableModels: new Map([[text, []], [vision, []]]) };
+  assert.equal(validateRuntimeModelAdmission(text, opts).code, "IMAGE_INPUT_REQUIRED");
+  assert.equal(selectOptimalRoute(opts).baseId, vision);
+  opts.availableModels.delete(vision);
+  assert.throws(() => selectOptimalRoute(opts), /image reader/);
+  assert.equal(selectOptimalRoute({ ...opts, env: {} }).baseId, text);
+});
+
+test("Auto recovers a failed summary, rotates through all eligible providers and returns after success", async () => {
+  const cfg = makeTempDir("ocf-recovery-");
+  const prev = process.env.OPENCODE_CONFIG_DIR;
+  const sessionID = "s-recovery";
+  const session = { agent: "maestro", model: { providerID: "opencode", id: "auto" } };
+  const bus = makeEventBus();
+  const hooks = {};
+  let imageTool;
+  const resumes = [];
+  const emit = (type, data = {}) => bus.broadcast({
+    type: "session." + type, data: { sessionID, ...session, ...data },
+  });
+  const waitFor = async (check, message) => {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise(r => setTimeout(r, 15));
+    assert.ok(check(), message);
+  };
+  let disp;
+  try {
+    for (const file of ["workflow/allowlist.json", "plugins/factory-auto-router.js", "opencode-fallback.jsonc", "lib"]) {
+      fs.cpSync(path.join(REPO_ROOT, file), path.join(cfg, file), { recursive: true });
+    }
+    process.env.OPENCODE_CONFIG_DIR = cfg;
+    const config = JSON.parse(fs.readFileSync(path.join(cfg, "opencode-fallback.jsonc"), "utf8").replace(/^\/\/.*$/gm, ""));
+    const inventory = new Map();
+    for (const ref of config.agents.maestro.fallback_models) {
+      const provider = ref.slice(0, ref.indexOf("/"));
+      const id = ref.slice(provider.length + 1);
+      if (!inventory.has(provider)) inventory.set(provider, { provider: { id: provider }, models: new Map() });
+      inventory.get(provider).models.set(id, { id, variants: [] });
+    }
+    const plugin = await import(pathToFileURL(path.join(cfg, "plugins/factory-auto-router.js")).href);
+    disp = await plugin.default.setup({
+      location: { directory: cfg },
+      session: {
+        hook: async (name, fn) => { hooks[name] = fn; return { dispose() {} }; },
+        get: async () => session,
+        switchModel: async ({ model }) => { session.model = model; },
+        wait: async () => {},
+        prompt: async input => { await hooks.prompt(input); resumes.push(input); },
+      },
+      provider: { transform: async fn => {
+        fn({ list: () => [...inventory.values()], get: id => inventory.get(id), models: { set() {} } });
+        return { dispose() {} };
+      } },
+      tool: { transform: async fn => {
+        fn({ list: () => [], add: tool => { if (tool.name === "factory_image") imageTool = tool; } });
+        return { dispose() {} };
+      } },
+      event: { subscribe: bus.subscribe() },
+    });
+    await hooks.prompt({ sessionID: "private-preview", prompt: { text: "/private on" } });
+    const denied = await imageTool.execute({ prompt: "A square" }, { sessionID: "private-preview" });
+    assert.match(denied.content, /disabled/);
+    session.model = { providerID: "opencode", id: "auto" };
+    await hooks.prompt({ sessionID, prompt: { text: "plan step" } });
+    assert.notEqual(session.model.id, "auto");
+    const compact = async () => {
+      const event = { sessionID, model: session.model, messages: [
+        { role: "user", parts: [{ type: "text", text: "Keep original goal" }] },
+        { role: "assistant", parts: [{ type: "reasoning", text: "private" }, { type: "text", text: "Phase done" }] },
+        { role: "tool", content: "private" },
+      ] };
+      await hooks.compaction(event);
+      assert.match(event.result?.summary, /Keep original goal.*Phase done/);
+      assert.doesNotMatch(event.result.summary, /private/);
+    };
+    const first = session.model;
+    emit("step.started");
+    emit("execution.failed", { kind: "compaction", error: { status: 413, message: "Session compaction failed" } });
+    await waitFor(() => resumes.length === 1, "context rejection should resume once");
+    assert.equal(session.model.id, first.id);
+    await compact();
+    const visited = new Set([session.model.providerID]);
+    const failures = [
+      { status: 403, message: "Free models are turned off for your account. Turn them on in your dashboard to use this route." },
+      { status: 404, message: "service failure: endpoint not found" },
+      { status: 503, message: "Upstream request failed: Model is unavailable." },
+    ];
+    for (let i = 0; i < inventory.size - 1; i++) {
+      emit("step.started");
+      await new Promise(resolve => setImmediate(resolve));
+      const error = failures[i] || { status: 429, message: "Provider rate limit" };
+      const kind = i === 2 ? "compaction" : "primary";
+      const input = { sessionID, ...session, error, kind };
+      await hooks.retry(input);
+      assert.equal(input.decision?.retry, false);
+      emit("execution.failed", { error, kind });
+      await waitFor(() => resumes.length === i + 2, "no resume after " + session.model.providerID);
+      assert.ok(!visited.has(session.model.providerID), "repeated " + session.model.providerID);
+      visited.add(session.model.providerID);
+      if (kind === "compaction") await compact();
+    }
+    assert.deepEqual(visited, new Set(inventory.keys()));
+    emit("step.started");
+    emit("step.ended");
+    emit("execution.succeeded");
+    await waitFor(() => session.model.id === "auto", "Auto not restored");
+    assert.equal(resumes.length, inventory.size);
+    assert.ok(resumes.every(input => input.resume));
+  } finally {
+    await disposePlugin(disp);
+    if (prev === undefined) delete process.env.OPENCODE_CONFIG_DIR;
+    else process.env.OPENCODE_CONFIG_DIR = prev;
+    fs.rmSync(cfg, { recursive: true, force: true });
   }
 });
 

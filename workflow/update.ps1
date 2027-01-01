@@ -9,6 +9,7 @@
 [CmdletBinding()]
 param(
     [switch]$CheckOnly,
+    [switch]$Redeploy,
     [switch]$NoReload,
     [string]$Remote = 'origin',
     [string]$Branch = 'main',
@@ -145,7 +146,7 @@ if (-not [int]::TryParse($behindRaw, [ref]$behind)) {
     exit 1
 }
 
-if ($behind -le 0) {
+if ($behind -le 0 -and ($CheckOnly -or -not $Redeploy)) {
     Write-Host ("[PASS] OpenCode Free Factory is already up to date (v" + $localVer + " @ " + $localSha + ").") -ForegroundColor Green
     exit 0
 }
@@ -172,18 +173,22 @@ if ($dirtyLines.Count -gt 0) {
     exit 1
 }
 
-Write-Host ("[INFO] Pulling " + $behind + " new commit(s) from " + $Remote + "/" + $Branch + " (fast-forward diff only)...") -ForegroundColor Cyan
-$prevErrPref = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-try {
-    $pullOut = (& $gitCmd.Source -C $repoRoot pull --ff-only $Remote $Branch 2>&1 | Out-String)
-    $pullExit = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $prevErrPref
-}
-if ($pullExit -ne 0) {
-    Write-Host ("[FAIL] git pull --ff-only failed: " + $pullOut.Trim()) -ForegroundColor Red
-    exit 1
+if ($behind -gt 0) {
+    Write-Host ("[INFO] Pulling " + $behind + " new commit(s) from " + $Remote + "/" + $Branch + " (fast-forward diff only)...") -ForegroundColor Cyan
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $pullOut = (& $gitCmd.Source -C $repoRoot pull --ff-only $Remote $Branch 2>&1 | Out-String)
+        $pullExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    if ($pullExit -ne 0) {
+        Write-Host ("[FAIL] git pull --ff-only failed: " + $pullOut.Trim()) -ForegroundColor Red
+        exit 1
+    }
+} else {
+    Write-Host '[INFO] Reapplying the installed configuration from the current checkout.' -ForegroundColor Cyan
 }
 
 $newVer = Get-FactoryPackageVersion -Root $repoRoot
