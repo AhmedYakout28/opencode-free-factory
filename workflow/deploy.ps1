@@ -13,6 +13,7 @@ param(
     [string]$Rollback,
     [switch]$ReloadService,
     [switch]$OfflineCatalogOnly,
+    [switch]$AllowDisconnectedProviders,
     [switch]$IncludeGeminiSkills
 )
 
@@ -194,6 +195,7 @@ if ($missingManaged.Count -gt 0) {
 $hcPath = Join-Path $SourceRoot 'workflow\health-check.ps1'
 $hcArgs = $psBaseArgs + @('-File', $hcPath, '-ConfigRoot', $SourceRoot)
 if ($OfflineCatalogOnly) { $hcArgs += '-OfflineCatalogOnly' }
+if ($AllowDisconnectedProviders) { $hcArgs += '-AllowDisconnectedProviders' }
 & $psExe @hcArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Host '[FAIL] Source health-check failed. Aborting deployment before touching target or backup.' -ForegroundColor Red
@@ -370,6 +372,7 @@ Write-Host "[PASS] Dynamic Skill Auto-Discovery: injected $($disc.ActiveSkills.C
 $targetHc = Join-Path $TargetRoot 'workflow\health-check.ps1'
 $targetHcArgs = $psBaseArgs + @('-File', $targetHc, '-ConfigRoot', $TargetRoot)
 if ($OfflineCatalogOnly) { $targetHcArgs += '-OfflineCatalogOnly' }
+if ($AllowDisconnectedProviders) { $targetHcArgs += '-AllowDisconnectedProviders' }
 & $psExe @targetHcArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[FAIL] Post-deploy health check failed on '$TargetRoot'. You can restore via: .\workflow\deploy.ps1 -Rollback '$backupDir'" -ForegroundColor Red

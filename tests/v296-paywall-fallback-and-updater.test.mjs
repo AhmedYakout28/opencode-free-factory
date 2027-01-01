@@ -153,7 +153,7 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     git(["checkout", "-b", "main"], seedDir);
     fs.mkdirSync(path.join(seedDir, "workflow"), { recursive: true });
     fs.writeFileSync(path.join(seedDir, "workflow", "deploy.ps1"), "# stub deploy\n", "utf8");
-    fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ version: "2.9.6" }), "utf8");
+    fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ name: "opencode-free-factory", version: "2.9.6" }), "utf8");
     git(["add", "."], seedDir);
     git(["commit", "-m", "initial"], seedDir);
     git(["push", "-u", "origin", "main"], seedDir);
@@ -175,7 +175,7 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     assert.match(redeploy.stdout, /Reapplying the installed configuration/);
 
     // 2. Remote advances by 1 commit -> CheckOnly reports 1 new commit without modifying clone
-    fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ version: "2.9.7" }), "utf8");
+    fs.writeFileSync(path.join(seedDir, "package.json"), JSON.stringify({ name: "opencode-free-factory", version: "2.9.7" }), "utf8");
     git(["add", "package.json"], seedDir);
     git(["commit", "-m", "bump 2.9.7"], seedDir);
     git(["push", "origin", "main"], seedDir);
@@ -186,7 +186,7 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     assert.equal(JSON.parse(fs.readFileSync(path.join(cloneDir, "package.json"), "utf8")).version, "2.9.6");
 
     // 3. Tracked uncommitted edit -> refuses update cleanly
-    fs.writeFileSync(path.join(cloneDir, "package.json"), JSON.stringify({ version: "2.9.6-dirty" }), "utf8");
+    fs.writeFileSync(path.join(cloneDir, "package.json"), JSON.stringify({ name: "opencode-free-factory", version: "2.9.6-dirty" }), "utf8");
     const dirtyRun = runPs(["-RepoDir", cloneDir, "-NoReload"]);
     assert.notEqual(dirtyRun.status, 0, "update.ps1 must refuse when tracked local edits exist");
     assert.match(dirtyRun.stdout + dirtyRun.stderr, /Uncommitted local changes/i);
@@ -209,6 +209,18 @@ test("v2.9.6 workflow/update.ps1 is registered, pure ASCII, checks updates incre
     assert.equal(fromElsewhere.status, 0, fromElsewhere.stderr || fromElsewhere.stdout);
     assert.match(fromElsewhere.stdout, /1 new commit\(s\) available/i);
     assert.ok(fromElsewhere.stdout.includes(cloneDir), "expected auto-resolved repo path printed");
+
+    const profile = path.join(tmp, "isolated profile");
+    const savedConfig = path.join(profile, ".config", "opencode");
+    fs.mkdirSync(savedConfig, { recursive: true });
+    fs.writeFileSync(path.join(savedConfig, "factory-source-repo.state.json"), JSON.stringify({ sourceRoot: cloneDir }));
+    const bootstrap = spawnSync("powershell.exe", [
+      "-NoProfile", "-Command",
+      "& ([scriptblock]::Create([IO.File]::ReadAllText($env:FACTORY_TEST_UPDATER))) -Redeploy -NoReload",
+    ], { cwd: tmp, env: { ...process.env, USERPROFILE: profile, FACTORY_TEST_UPDATER: updPath }, encoding: "utf8", timeout: 20_000 });
+    assert.equal(bootstrap.status, 0, bootstrap.stderr || bootstrap.stdout);
+    assert.match(bootstrap.stdout, /Updated OpenCode Free Factory/);
+    assert.equal(git(["rev-parse", "HEAD"], cloneDir), git(["rev-parse", "HEAD"], seedDir));
 
     // 5. deploy.ps1 records factory-source-repo.state.json when SourceRoot has .git
     assert.ok(

@@ -55,9 +55,16 @@ Optional commands:
 .\workflow\update.ps1
 .\workflow\update.ps1 -CheckOnly     # Preview updates
 .\workflow\update.ps1 -Redeploy      # Reapply a checkout that is already current
-& "$env:USERPROFILE\.config\opencode\workflow\update.ps1"     # Update from ANY PowerShell directory
 .\workflow\install-community-skills.ps1 -Pack Capability    # On-demand Pack (incl. agent-reach)
 ```
+**Update an existing installation from any PowerShell folder**, including when the installed updater is out of date:
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/AhmedYakout28/opencode-free-factory/main/workflow/update.ps1').Content)) -Redeploy
+```
+
+The updater locates the saved Git checkout, fetches a fast-forward update, and deploys it. It keeps credentials and service settings. It backs up managed files, including manually edited `opencode.json`, before replacing them. If the checkout was moved and cannot be located, append `-RepoDir 'D:\path\to\opencode-free-factory'`.
+
 
 In OpenCode: `/brainstorm <idea>` · `/build <task>` · `/resume` · `/private` · `/factory-status` · `/stop`.
 

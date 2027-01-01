@@ -22,7 +22,11 @@ $ErrorActionPreference = 'Stop'
 function Test-ValidFactoryRepo {
     param([string]$Candidate)
     if (-not $Candidate) { return $false }
-    return ((Test-Path (Join-Path $Candidate '.git')) -and (Test-Path (Join-Path $Candidate 'workflow\deploy.ps1')))
+    $package = Join-Path $Candidate 'package.json'
+    if (-not (Test-Path -LiteralPath (Join-Path $Candidate '.git')) -or
+        -not (Test-Path -LiteralPath (Join-Path $Candidate 'workflow\deploy.ps1')) -or
+        -not (Test-Path -LiteralPath $package)) { return $false }
+    try { return ((Get-Content -LiteralPath $package -Raw -Encoding UTF8 | ConvertFrom-Json).name -eq 'opencode-free-factory') } catch { return $false }
 }
 
 function Resolve-FactoryRepoRoot {
@@ -33,11 +37,8 @@ function Resolve-FactoryRepoRoot {
     if ($ExplicitRepoDir) {
         return (Resolve-Path -Path $ExplicitRepoDir).Path
     }
-
-    $parent = Split-Path -Parent $ScriptDir
-    if (Test-Path (Join-Path $parent '.git')) {
-        return $parent
-    }
+    $parent = if ($ScriptDir) { Split-Path -Parent $ScriptDir } else { '' }
+    if (Test-ValidFactoryRepo -Candidate $parent) { return $parent }
 
     $stateDirs = @($parent, (Join-Path $env:USERPROFILE '.config\opencode')) | Select-Object -Unique
     foreach ($dir in $stateDirs) {
@@ -52,6 +53,14 @@ function Resolve-FactoryRepoRoot {
             } catch {}
         }
     }
+    $current = (Get-Location).ProviderPath
+    while ($current) {
+        if (Test-ValidFactoryRepo -Candidate $current) { return $current }
+        $previous = $current
+        $current = Split-Path -Parent $current
+        if ($current -eq $previous) { break }
+    }
+
 
     $commonRoots = @(
         'D:\Projects\opencode-free-factory',
@@ -83,7 +92,7 @@ function Resolve-FactoryRepoRoot {
     return $null
 }
 
-$scriptParent = Split-Path -Parent $PSScriptRoot
+$scriptParent = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '' }
 $repoRoot = Resolve-FactoryRepoRoot -ExplicitRepoDir $RepoDir -ScriptDir $PSScriptRoot
 if (-not $repoRoot) {
     Write-Host '[FAIL] Could not locate your opencode-free-factory git clone. Pass -RepoDir <path> or cd into the repo first.' -ForegroundColor Red
@@ -219,7 +228,7 @@ if ($shouldReload -and (Test-Path $lockPath)) {
     }
 }
 
-$deployArgs = @()
+$deployArgs = @('-AllowDisconnectedProviders')
 if ($shouldReload) { $deployArgs += '-ReloadService' }
 & $deployScript @deployArgs
 if ($LASTEXITCODE -ne 0) {

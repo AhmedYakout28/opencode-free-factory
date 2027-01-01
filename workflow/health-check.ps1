@@ -5,7 +5,8 @@
 
 param(
     [string]$ConfigRoot = (Split-Path -Parent $PSScriptRoot),
-    [switch]$OfflineCatalogOnly
+    [switch]$OfflineCatalogOnly,
+    [switch]$AllowDisconnectedProviders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -590,22 +591,42 @@ if ($OfflineCatalogOnly) {
     Report-Check -Status 'WARN' -Label '12-LiveCatalogCheck' -Detail 'Skipped because -OfflineCatalogOnly was specified.'
 } elseif ($cliPath -and $allowlist) {
     try {
-        $snap = Get-LiveCatalogSnapshot -CliPath $cliPath
+        $previousConfigDir = $env:OPENCODE_CONFIG_DIR
+        try {
+            $env:OPENCODE_CONFIG_DIR = (Resolve-Path -LiteralPath $ConfigRoot).Path
+            $snap = Get-LiveCatalogSnapshot -CliPath $cliPath
+        } finally {
+            $env:OPENCODE_CONFIG_DIR = $previousConfigDir
+        }
         $missingLive = [System.Collections.Generic.List[string]]::new()
         $checkedBases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $absentProviders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $catalogProviders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($m in $snap.Set) { [void]$catalogProviders.Add(($m -split '/', 2)[0]) }
+        $verifiedLive = 0
         foreach ($item in $allConfigured) {
             try {
                 $b = (Split-ModelRef -ModelRef $item.Ref).BaseId
-                if ($checkedBases.Add($b) -and -not $snap.Set.Contains($b)) {
-                    $missingLive.Add("$($item.Source)='$b'")
+                if (-not $checkedBases.Add($b)) { continue }
+                if ($snap.Set.Contains($b)) {
+                    $verifiedLive++
+                } else {
+                    $provider = ($b -split '/', 2)[0]
+                    if ($AllowDisconnectedProviders -and $provider -ne 'opencode' -and -not $catalogProviders.Contains($provider)) {
+                        [void]$absentProviders.Add($provider)
+                    } else {
+                        $missingLive.Add("$($item.Source)='$b'")
+                    }
                 }
             } catch {}
         }
-
+        if ($absentProviders.Count) {
+            Report-Check -Status 'WARN' -Label '12a-DisconnectedProviders' -Detail ("Provider catalogs unavailable; connect the relevant providers to enable their routes: " + (($absentProviders | Sort-Object) -join ', '))
+        }
         if ($missingLive.Count -gt 0) {
             Report-Check -Status 'FAIL' -Label '12-LiveCatalogCheck' -Detail ("Configured models missing from live catalog: " + ($missingLive -join ', '))
         } else {
-            Report-Check -Status 'PASS' -Label '12-LiveCatalogCheck' -Detail "All $($checkedBases.Count) unique configured BaseIds verified present in live catalog ($($snap.Count) models)."
+            Report-Check -Status 'PASS' -Label '12-LiveCatalogCheck' -Detail "Verified $verifiedLive connected configured BaseIds in the live catalog ($($snap.Count) models)."
         }
 
         $pinnedHash = [string]$allowlist.catalog_snapshot.sha256
